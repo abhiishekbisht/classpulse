@@ -300,6 +300,9 @@ def app_benchmark():
                 report_rows = json.loads(body).get("reports", [])
                 if code != 200:
                     raise RuntimeError("Report retrieval failed")
+                if any(row.get("session_id") != sid or row.get("lecture_id") != sid
+                       for row in report_rows):
+                    raise RuntimeError("Synthetic report crossed its session/lecture boundary")
                 all_report_ids.extend(row["report_id"] for row in report_rows)
                 _, event_body = request_json(base + f"/api/monitor/{sid}/events")
                 event_rows = json.loads(event_body)
@@ -322,6 +325,7 @@ def app_benchmark():
                          "all_completed": all(row["lifecycle"] == "COMPLETED" for row in sessions),
                          "all_source_modes_synthetic": all(row["source_mode"] == "synthetic_demo" for row in sessions),
                          "all_session_ids_match_lecture_ids": all(row["session_id"] == row["lecture_id"] for row in sessions),
+                         "all_reports_match_their_session": True,
                          "duplicate_report_ids": len(all_report_ids) - len(set(all_report_ids)),
                          "duplicate_event_ids": len(all_event_ids) - len(set(all_event_ids)),
                          "total_observations": total_observations,
