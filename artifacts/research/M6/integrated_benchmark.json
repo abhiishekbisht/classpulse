@@ -1,0 +1,546 @@
+{
+  "acceptance_targets": [
+    {
+      "measurement": 2.0,
+      "result": "PASS",
+      "target": "At least 2 sampled frames/second"
+    },
+    {
+      "measurement_ms": 15.904396295081824,
+      "result": "PASS",
+      "target": "Steady-state p95 below 500 ms"
+    },
+    {
+      "peak_process_memory_bytes": 557776896,
+      "result": "PASS",
+      "target": "Whole-application memory below 3 GB"
+    },
+    {
+      "measurement_ms": 320.0655000109691,
+      "result": "PASS",
+      "target": "Cold application startup below 5 seconds"
+    },
+    {
+      "completed_synthetic_sessions": 10,
+      "generated_video_lifecycle": "COMPLETED",
+      "result": "PASS",
+      "target": "Zero unhandled application crashes"
+    },
+    {
+      "duplicates": 0,
+      "result": "PASS",
+      "target": "Zero duplicate reports"
+    },
+    {
+      "result": "PASS",
+      "target": "Zero cross-session contamination",
+      "unique_sessions": 10
+    },
+    {
+      "actual_device": "mps",
+      "result": "PASS",
+      "source_mode": "recorded_neural",
+      "target": "Zero silent simulation fallback"
+    }
+  ],
+  "accuracy_boundary": "All new workloads are generated non-person inputs or synthetic scenarios; no real classroom accuracy is measured.",
+  "accuracy_evidence": {
+    "automated_software_verification": {
+      "status": "recorded after M6 test run; see docs and unittest output"
+    },
+    "generated_video_performance": {
+      "accuracy_claim": false,
+      "frames": 20,
+      "sample_fps": 2.0,
+      "source_mode": "recorded_neural",
+      "teacher_candidates": 0
+    },
+    "historical_scb5_validation": {
+      "domain": "SCB5 validation; historical and not repeated in M6",
+      "ground_truth_instances": 3011,
+      "images": 2999,
+      "map50": 0.96891,
+      "map50_95": 0.78328,
+      "precision": 0.94759,
+      "recall": 0.93666
+    },
+    "independent_college_domain": {
+      "status": "PENDING; no authorized independent college recordings evaluated"
+    },
+    "synthetic_lecture_policy": {
+      "source": "M4 hand-authored observation intervals; no detector",
+      "summary": {
+        "all_start_status_match": true,
+        "arrival_mae_seconds": 0.0,
+        "departure_mae_seconds": 0.0,
+        "duplicate_start_reports": 0,
+        "presence_duration_mae_seconds": 0.0,
+        "presence_ratio_mae_percentage_points": 0.0,
+        "publication_delay_denominator": 7,
+        "publication_delay_mae_seconds": 1.0,
+        "punctuality_correct": 10,
+        "punctuality_denominator": 10,
+        "report_cases_with_start_report": 9,
+        "return_mae_seconds": 0.0,
+        "start_report_count": 9,
+        "unknown_duration_total_seconds": 150.0
+      }
+    },
+    "synthetic_role_ablation": {
+      "counts": {
+        "cases": 21,
+        "correct_nonconfirmations": 1,
+        "correct_role_confirmations": 15,
+        "evaluated_role_cases": 21,
+        "false_role_confirmations": 3,
+        "missed_role_confirmations": 0,
+        "negative_denominator": 4,
+        "overall_accuracy": null,
+        "positive_denominator": 17,
+        "role_metrics_applicable": true,
+        "scenario_case_denominator": 21,
+        "unresolved_positive": 2
+      },
+      "known_false_confirmation_cases": [
+        "teacher/student identical observation",
+        "student presenter/seated/moving scenarios cannot establish role",
+        "multi-candidate identity transfer lacks ground truth"
+      ],
+      "scenario_cases": 21,
+      "source": "M3.5 cached predictions; no neural inference"
+    }
+  },
+  "application": {
+    "api_latency_ms": {
+      "export_csv": {
+        "mean": 0.9831915987888351,
+        "n": 10,
+        "p50": 0.9719165027490817,
+        "p95": 1.049223096924834
+      },
+      "export_html": {
+        "mean": 0.9592540984158404,
+        "n": 10,
+        "p50": 0.966187501035165,
+        "p95": 0.9943746998033021
+      },
+      "export_json": {
+        "mean": 1.0847083001863211,
+        "n": 10,
+        "p50": 1.040645998727996,
+        "p95": 1.402068753668572
+      },
+      "health": {
+        "mean": 3.640398600449165,
+        "n": 30,
+        "p50": 3.620333503931761,
+        "p95": 3.760306553158443
+      },
+      "options": {
+        "mean": 0.6830763668403961,
+        "n": 30,
+        "p50": 0.6632290023844689,
+        "p95": 0.7221642496006097
+      },
+      "report_retrieval": {
+        "mean": 1.3564124004915357,
+        "n": 10,
+        "p50": 1.3253330034785904,
+        "p95": 1.5623520492226817
+      },
+      "status": {
+        "mean": 0.6156250999386733,
+        "n": 30,
+        "p50": 0.6124585052020848,
+        "p95": 0.681614555651322
+      }
+    },
+    "generated_video": {
+      "actual_device": "mps",
+      "api_start_latency_ms": 3.6706249957205728,
+      "empty_detections_only": true,
+      "fps": 10,
+      "frame_count": 100,
+      "frames_processed": 20,
+      "height": 480,
+      "initialization_latency_ms": 95.38541600340977,
+      "lifecycle": "COMPLETED",
+      "mps_allocated_after_teardown_bytes": 0,
+      "p50_total_latency_ms": 14.850000006845221,
+      "p95_total_latency_ms": 75.26985204313036,
+      "path": "temporary; removed on exit",
+      "peak_process_memory_bytes": 557776896,
+      "requested_device": "mps",
+      "session_id": "ddc3d1e2-39ae-4550-8ec3-0c1133cd30c0",
+      "source_mode": "recorded_neural",
+      "steady_state_latency_ms_after_five_initial_frames": {
+        "mean": 14.49066946709839,
+        "n": 15,
+        "p50": 14.83025000197813,
+        "p95": 15.904396295081824
+      },
+      "teardown_backend_released": true,
+      "unknown_seconds": 10.0,
+      "width": 640
+    },
+    "health": {
+      "actual_device": "Reported after first successful model inference; weights are not loaded during startup.",
+      "checkpoint_sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515",
+      "database": "/var/folders/_v/k2kx101x6rvdj26rfwf561640000gn/T/classpulse-m6-8e1am2ip/private-data/runtime/reports.sqlite3",
+      "database_initialized": true,
+      "issues": [],
+      "requested_device": "mps",
+      "selected_model": "teacher_yolo11n_E02_recovered_v1",
+      "status": "ready"
+    },
+    "idle_process_rss_kib": 157584,
+    "integrity": {
+      "all_completed": true,
+      "all_reports_match_their_session": true,
+      "all_session_ids_match_lecture_ids": true,
+      "all_source_modes_synthetic": true,
+      "database_bytes": 102400,
+      "database_bytes_before_sessions": 12288,
+      "database_is_temporary": true,
+      "duplicate_event_ids": 0,
+      "duplicate_report_ids": 0,
+      "generated_video_frames": 100,
+      "process_rss_after_sessions_kib": 197456,
+      "sessions": 10,
+      "total_observations": 3435,
+      "unique_lecture_ids": 10,
+      "unique_session_ids": 10
+    },
+    "latency_sample_counts": {
+      "export_csv": 10,
+      "export_html": 10,
+      "export_json": 10,
+      "health": 4,
+      "options": 4,
+      "report_retrieval": 10,
+      "status": 4
+    },
+    "repeated_sessions": [
+      {
+        "events": 0,
+        "lecture_id": "22e7c3ab-aa01-457f-a98d-c8c2696eda0a",
+        "lifecycle": "COMPLETED",
+        "reports": 2,
+        "role_confirmed_at": 2,
+        "session_id": "22e7c3ab-aa01-457f-a98d-c8c2696eda0a",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "dbe2194b-d8ae-4760-ae51-ff95532cb5ef",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "dbe2194b-d8ae-4760-ae51-ff95532cb5ef",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "7d017e2f-9986-4ad5-8b35-dd250c43b586",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "7d017e2f-9986-4ad5-8b35-dd250c43b586",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "eb06f90c-8aaa-44bb-bb47-013209430484",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "eb06f90c-8aaa-44bb-bb47-013209430484",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "b0da3a6e-b47f-41e7-b983-ff447e030f46",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "b0da3a6e-b47f-41e7-b983-ff447e030f46",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "709b2a10-f7b6-4d68-a505-26fc4bd6db28",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "709b2a10-f7b6-4d68-a505-26fc4bd6db28",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "c363d2df-4686-4b93-bbc8-d0407d0ba776",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "c363d2df-4686-4b93-bbc8-d0407d0ba776",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "98a7581e-2d07-485f-849c-8b983807f46f",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "98a7581e-2d07-485f-849c-8b983807f46f",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "5508671c-9b19-45f1-b962-ca53659e29e3",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "5508671c-9b19-45f1-b962-ca53659e29e3",
+        "source_mode": "synthetic_demo"
+      },
+      {
+        "events": 0,
+        "lecture_id": "cb2aa31e-068b-49bf-8481-d886f4eb97b3",
+        "lifecycle": "COMPLETED",
+        "reports": 3,
+        "role_confirmed_at": 2,
+        "session_id": "cb2aa31e-068b-49bf-8481-d886f4eb97b3",
+        "source_mode": "synthetic_demo"
+      }
+    ],
+    "session_completion_ms": {
+      "mean": 58.744879299774766,
+      "n": 10,
+      "p50": 42.76356250193203,
+      "p95": 131.64229999965738
+    },
+    "session_start_ms": {
+      "mean": 1.3845540990587324,
+      "n": 10,
+      "p50": 1.2705625049420632,
+      "p95": 1.917097543628187
+    },
+    "session_total_start_to_completion_ms": {
+      "mean": 60.1294333988335,
+      "n": 10,
+      "p50": 44.02654200384859,
+      "p95": 133.55939754328557
+    },
+    "startup_ms_single_observation": 20.720708009321243,
+    "sustained_simulation": {
+      "effective_observations_per_second": 16283.741731689028,
+      "events": 0,
+      "lifecycle": "COMPLETED",
+      "max_track_history_observations": 256,
+      "mode": "synthetic_demo",
+      "processed_observations": 3300,
+      "reports": 2,
+      "session_id": "22e7c3ab-aa01-457f-a98d-c8c2696eda0a",
+      "simulated_source_seconds": 3300,
+      "wall_seconds": 0.20265612500952557
+    }
+  },
+  "cold_start": {
+    "cold_process_to_healthy_response_ms": 320.0655000109691,
+    "idle_process_rss_kib": 55632,
+    "loopback_port": 8001,
+    "temporary_database_bytes": 12288,
+    "workers": 1
+  },
+  "created_utc": "2026-12-08T09:52:24Z",
+  "environment": {
+    "logical_cpus": 8,
+    "machine": "arm64",
+    "mps_available": true,
+    "mps_built": true,
+    "opencv": "4.14.0",
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "python": "3.11.18 (main, Oct 25 2026, 19:41:29) [Clang 21.0.0 (clang-2100.3.34.2)]",
+    "torch": "2.15.0"
+  },
+  "git_commit": "c2affa2b7c2715aa1099aae708308a238da9dcf2",
+  "milestone": "M6",
+  "model": {
+    "generated_blank_image_runs": {
+      "cpu": {
+        "backend_stages_ms": {
+          "inference": {
+            "mean": 44.623115199404616,
+            "n": 30,
+            "p50": 44.938479004486,
+            "p95": 46.611218599718995
+          },
+          "postprocessing": {
+            "mean": 0.14782913591867933,
+            "n": 30,
+            "p50": 0.14395850303117186,
+            "p95": 0.17150655621662736
+          },
+          "preprocessing": {
+            "mean": 0.47717500031770516,
+            "n": 30,
+            "p50": 0.4726664992631413,
+            "p95": 0.5634213513985741
+          }
+        },
+        "checkpoint_sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515",
+        "device_actual": "cpu",
+        "device_requested": "cpu",
+        "init_wall_ms_including_five_warmups": 1524.2894169932697,
+        "input": {
+          "channels": 3,
+          "height": 640,
+          "kind": "generated all-zero RGB array",
+          "width": 640
+        },
+        "model_initialization_ms": 370.35141700471286,
+        "mps_allocated_bytes_after_close": null,
+        "peak_process_rss_kib": 409984,
+        "returned_detection_count": 0,
+        "samples": 30,
+        "steady_state_wall_ms": {
+          "mean": 45.485836100609355,
+          "n": 30,
+          "p50": 45.858208504796494,
+          "p95": 47.50371425107005
+        },
+        "warmups": 5
+      },
+      "mps": {
+        "backend_stages_ms": {
+          "inference": {
+            "mean": 4.880638999748044,
+            "n": 30,
+            "p50": 4.726937499071937,
+            "p95": 5.61301059788093
+          },
+          "postprocessing": {
+            "mean": 10.441377667302731,
+            "n": 30,
+            "p50": 10.263395495712757,
+            "p95": 13.79485784782446
+          },
+          "preprocessing": {
+            "mean": 0.3446710009787542,
+            "n": 30,
+            "p50": 0.3255420015193522,
+            "p95": 0.44130625319667155
+          }
+        },
+        "checkpoint_sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515",
+        "device_actual": "mps",
+        "device_requested": "mps",
+        "init_wall_ms_including_five_warmups": 2005.1879999955418,
+        "input": {
+          "channels": 3,
+          "height": 640,
+          "kind": "generated all-zero RGB array",
+          "width": 640
+        },
+        "model_initialization_ms": 143.01483299641404,
+        "mps_allocated_bytes_after_close": 10342144,
+        "peak_process_rss_kib": 478096,
+        "returned_detection_count": 0,
+        "samples": 30,
+        "steady_state_wall_ms": {
+          "mean": 15.855427767868,
+          "n": 30,
+          "p50": 16.227520507527515,
+          "p95": 18.97616044516326
+        },
+        "warmups": 5
+      }
+    },
+    "license_scope_confirmed_from_existing_audit": true,
+    "sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515",
+    "version": "teacher_yolo11n_E02_recovered_v1"
+  },
+  "robustness_matrix": [
+    {
+      "actual": "PASS: ModelError/config rejection; bad checksum test confirms loader was not called.",
+      "expected": "Reject before backend load; never substitute demo inference.",
+      "failure": "Missing checkpoint, bad SHA-256, invalid/out-of-project selection",
+      "recovery": "Restore trusted registry/checkpoint pair and retry.",
+      "safe": "No inference result or teacher absence is reported.",
+      "verification": "tests.test_managed_train.ManagedTrainingTests.test_bad_checksum_missing_checkpoint_and_invalid_selection",
+      "visible": "Actionable loader/config error; a background monitored session ends FAILED."
+    },
+    {
+      "actual": "PASS: ModelError; synthetic regression asserts failure instead of a substitute model.",
+      "expected": "Fail closed and retain the inference error.",
+      "failure": "Wrong teacher class map or detector initialization failure",
+      "recovery": "Use a trusted checkpoint with the required teacher class map.",
+      "safe": "No silent synthetic success.",
+      "verification": "tests.test_managed_train.ManagedTrainingTests.test_class_map_validation_and_no_simulated_fallback",
+      "visible": "Error propagates from LocalDetector; monitor writes FAILED snapshot."
+    },
+    {
+      "actual": "PASS: actionable ValueError for unopened/no-decodable-frame input; capture released.",
+      "expected": "Visible decode error and release video capture.",
+      "failure": "Unsupported and empty recording",
+      "recovery": "Select a decodable authorized MP4 and start a new session.",
+      "safe": "No detections become absence.",
+      "verification": "tests.test_m6_robustness.M6RobustnessTests",
+      "visible": "Error is stored in failed session snapshot."
+    },
+    {
+      "actual": "PASS: strict timestamp validation raises; session snapshot lifecycle is FAILED.",
+      "expected": "Fail the session without bridging invalid samples into attendance.",
+      "failure": "Duplicate or out-of-order source timestamp",
+      "recovery": "Start a new session with a valid monotonic source clock.",
+      "safe": "Invalid interval is not converted to absence.",
+      "verification": "tests.test_session_pipeline.PipelineTests.test_failure_cancel_and_invalid_restart",
+      "visible": "Stored failure status/error."
+    },
+    {
+      "actual": "PASS: synthetic interruption scenarios preserve no-data/unknown; 3,285 seconds no-data in integration fixture.",
+      "expected": "Represent no-data/unknown and clear stale continuity.",
+      "failure": "Camera interruption, skipped/missing observations",
+      "recovery": "Reacquire with fresh observations; prior session is retained.",
+      "safe": "No-data is not confirmed absence.",
+      "verification": "tests.test_session_pipeline.PipelineTests.test_public_monitor_to_persisted_final_report; tests.test_continuity",
+      "visible": "Coverage and uncertainty intervals in session/report."
+    },
+    {
+      "actual": "PASS: duplicate start rejected, cooperative stop tested, interrupted RUNNING snapshot becomes FAILED.",
+      "expected": "Reject concurrent duplicate start; cancel/mark interrupted run safely.",
+      "failure": "Repeated start/stop and interrupted worker",
+      "recovery": "Start a fresh session after the worker is no longer active.",
+      "safe": "Session UUID isolates event and report history.",
+      "verification": "tests.test_session_pipeline.PipelineTests.test_duplicate_start_and_cooperative_stop; tests.test_session_pipeline.PipelineTests.test_restarted_running_session_is_failed",
+      "visible": "HTTP conflict or FAILED session state."
+    },
+    {
+      "actual": "PASS: injected unwritable parent raises; FAILED snapshot remains readable with error.",
+      "expected": "Fail visibly and never claim successful report persistence or absence.",
+      "failure": "SQLite persistence path failure",
+      "recovery": "Repair local runtime directory/database and start a new session.",
+      "safe": "No successful completion/report claim.",
+      "verification": "tests.test_m6_robustness.M6RobustnessTests.test_sqlite_failure_leaves_failed_session_visible_not_absent",
+      "visible": "Session state FAILED with persistence error."
+    },
+    {
+      "actual": "PASS: concurrent stale writes preserve newest record; event CAS retry is idempotent.",
+      "expected": "Keep newest revision and make event retries idempotent.",
+      "failure": "Stale producer retry/report event duplication",
+      "recovery": "Refresh current report/revision before amendments.",
+      "safe": "Session/report IDs remain scoped.",
+      "verification": "tests.test_session_pipeline.PipelineTests.test_stale_producer_and_concurrent_reads; tests.test_session_pipeline.PipelineTests.test_event_cas_and_retry",
+      "visible": "Current revision and history remain queryable."
+    },
+    {
+      "actual": "NOT MEASURED as separate integrated scenarios in M6.",
+      "expected": "Distinguish truncation from EOF, reconnect safely, and reject old UI response updates.",
+      "failure": "Corrupt bitstream after at least one valid video frame; physical camera reconnection; stale browser UI response ordering",
+      "recovery": "Manual review and future authorized hardware/browser acceptance required.",
+      "safe": "Do not claim these failure modes were validated.",
+      "verification": "No dedicated M6 integration fixture",
+      "visible": "Not established beyond existing source-clock and stale-ledger tests."
+    }
+  ],
+  "workspace": "/Users/datalynx/Downloads/classpulse_starter"
+}

@@ -1,0 +1,49 @@
+{
+  "updated_utc": "2026-12-07T12:28:26.074466+00:00",
+  "assets": {
+    "scb5_model": {
+      "status": "downloaded",
+      "path": "artifacts/models/scb5_yolov7.pt",
+      "url": "https://huggingface.co/datasets/wintonYF/SCB-Dataset/resolve/main/SCB5_Teacher_Behavior_Stand_BlackBoard_Sreen_20250406/exp/weights/best.pt",
+      "bytes": 74872085,
+      "sha256": "e7cce4413c58be2302914f49864482e72b7f9f11ab54ab22584e79d4fc98a875",
+      "publisher_hash_verified": true
+    },
+    "yolo11n": {
+      "status": "downloaded",
+      "path": "artifacts/models/yolo11n.pt",
+      "url": "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt",
+      "bytes": 5613764,
+      "sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "publisher_hash_verified": false
+    },
+    "yolo11s": {
+      "status": "downloaded",
+      "path": "artifacts/models/yolo11s.pt",
+      "url": "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11s.pt",
+      "bytes": 19313732,
+      "sha256": "85a76fe86dd8afe384648546b56a7a78580c7cb7b404fc595f97969322d502d5",
+      "publisher_hash_verified": false
+    },
+    "scb5_yaml": {
+      "status": "downloaded",
+      "path": "private-data/downloads/scb5-original.yaml",
+      "url": "https://huggingface.co/datasets/wintonYF/SCB-Dataset/resolve/main/SCB5_Teacher_Behavior_Stand_BlackBoard_Sreen_20250406/SCB5_Teacher_Behavior_Stand_BlackBoard_Sreen_20250406.yaml",
+      "bytes": 312,
+      "sha256": "74eea468eb8de3eec3630781d6b475fad07835cd83a8b16a53a8fdc58ab4629f",
+      "publisher_hash_verified": false
+    },
+    "scb5_data": {
+      "status": "downloaded",
+      "path": "private-data/downloads/scb5.zip",
+      "url": "https://huggingface.co/datasets/wintonYF/SCB-Dataset/resolve/main/SCB5_Teacher_Behavior_Stand_BlackBoard_Sreen_20250406/SCB5_Teacher_Behavior_Stand_BlackBoard_Sreen_20250406-2.zip",
+      "bytes": 1656472073,
+      "sha256": "86f7e8dea15aa325b76cd5183cfb5b4a5306da845960460c0ce6b177d6879162",
+      "publisher_hash_verified": true
+    },
+    "pose": {
+      "status": "failed_or_missing",
+      "error": "artifacts/models/yolo11n-pose.pt"
+    }
+  }
+}

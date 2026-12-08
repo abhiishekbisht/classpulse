@@ -5,11 +5,10 @@ __pycache__/
 /.mypy_cache/
 /.ruff_cache/
 /private-data/
-/artifacts/
-/runs/
-/notebooks/
 /docs/SCB5_PERMISSION_REQUEST.md
 *.pt
+!/artifacts/**/*.pt
+!/runs/**/*.pt
 *.onnx
 *.engine
 *.mp4
