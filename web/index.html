@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>ClassPulse AI · Operations Console</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230b8a78'/><circle cx='16' cy='16' r='6' fill='white'/></svg>">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -172,6 +173,7 @@
               <div class="btn-row">
                 <button type="button" id="upload-video" class="btn btn-primary">Upload video</button>
                 <button type="button" id="cancel-upload" class="btn" disabled>Cancel upload</button>
+                <button type="button" id="generate-blank" class="btn">Generate blank test clip</button>
                 <button type="button" id="refresh-recordings" class="btn">Refresh library</button>
               </div>
             </div>
@@ -237,7 +239,9 @@
               <button type="button" id="monitor-select" class="btn">View current session</button>
               <button type="button" id="monitor-stop" class="btn btn-danger" disabled>Stop session</button>
               <span id="worker-status" class="badge" role="status" aria-live="polite">Idle</span>
+              <span class="small">Baseline sampling: 2.0 FPS</span>
             </div>
+            <p id="monitor-error" class="small" style="color:var(--red);margin:6px 0 0" role="alert" hidden></p>
           </article>
 
           <div class="grid-asym">
@@ -437,7 +441,7 @@
         <section class="view" id="reports">
           <article class="card">
             <h2>Official reports &amp; evidence review</h2>
-            <div class="form-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));align-items:end">
+            <div class="form-grid reports-filters">
               <div class="field">
                 <label for="report-type-filter">Filter by report type</label>
                 <select id="report-type-filter">
@@ -462,18 +466,15 @@
                 <button type="button" id="reports-refresh" class="btn">Refresh reports</button>
               </div>
             </div>
-            <div class="table-wrap">
-              <table>
+            <div class="table-wrap reports-table-wrap">
+              <table class="reports-table">
                 <thead>
                   <tr>
-                    <th>Report</th>
-                    <th>Status</th>
-                    <th>Occurrence (Date · Period · Room · Teacher)</th>
-                    <th>Scheduled</th>
-                    <th>Observed / Confirmed</th>
+                    <th>Report &amp; Status</th>
+                    <th>Occurrence</th>
+                    <th>Scheduled &amp; Observed</th>
                     <th>Published UTC</th>
-                    <th>Return</th>
-                    <th>Metrics / Details</th>
+                    <th>Details &amp; Return</th>
                     <th>Saved Evidence</th>
                     <th>Review</th>
                     <th>Action &amp; Exports</th>

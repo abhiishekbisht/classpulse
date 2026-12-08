@@ -617,6 +617,40 @@ th {
   display: block;
 }
 
+.reports-filters {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+}
+
+.reports-table {
+  font-size: 12px;
+  table-layout: auto;
+}
+
+.reports-table th,
+.reports-table td {
+  padding: 8px 6px;
+}
+
+.reports-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 150px;
+}
+
+.reports-actions input,
+.reports-actions select {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  min-height: 30px;
+}
+
+.reports-actions .btn-row {
+  gap: 4px;
+}
+
 .evidence-thumb {
   width: 128px;
   height: 84px;
@@ -701,7 +735,8 @@ footer.app-foot {
     padding: 14px 16px 28px;
   }
   .grid-4,
-  .form-grid {
+  .form-grid,
+  .reports-filters {
     grid-template-columns: 1fr;
   }
   .durations-grid {

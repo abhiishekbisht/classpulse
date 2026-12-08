@@ -55,12 +55,24 @@ app=FastAPI(title='ClassPulse AI', lifespan=single_worker)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '[::1]', 'testserver'])
 ledger = Ledger(ROOT/'private-data'/'runtime'/'reports.sqlite3')
 
+def _is_allowed_upload_origin(request) -> bool:
+    """Allow direct same-origin loopback browser uploads on any local dashboard port."""
+    origin = request.headers.get('origin')
+    if not origin:
+        return True
+    from urllib.parse import urlparse
+    parsed = urlparse(origin)
+    if parsed.scheme != 'http' or parsed.hostname not in {'127.0.0.1', 'localhost', '::1'}:
+        return False
+    host = (request.headers.get('host') or '').strip()
+    return not host or parsed.netloc == host
+
+
 @app.middleware('http')
 async def upload_request_limit(request, call_next):
     if request.url.path == '/api/recordings/upload' and request.method == 'POST':
         from starlette.responses import JSONResponse
-        origin = request.headers.get('origin')
-        if origin and origin not in {'http://127.0.0.1:8000', 'http://localhost:8000'}:
+        if not _is_allowed_upload_origin(request):
             return JSONResponse({'detail':'Upload origin is not permitted'}, status_code=403)
         try:
             length = int(request.headers.get('content-length', ''))
@@ -762,6 +774,10 @@ def rescan_recordings():
     catalog = recording_catalog()
     return {'discovered': catalog.scan(), 'recordings': catalog.list()}
 
+@app.post('/api/recordings/generate-blank')
+def generate_blank_recording():
+    return {'recording': recording_catalog().generate_blank()}
+
 @app.get('/api/recordings/{recording_id}')
 def recording_details(recording_id: str):
     item = recording_catalog().get(recording_id)
@@ -840,8 +856,7 @@ def recording_media(request: Request, media=Depends(open_recording_media)):
 
 @app.post('/api/recordings/upload')
 async def upload_recording(request: Request, file: UploadFile = File(...)):
-    origin = request.headers.get('origin')
-    if origin and origin not in {'http://127.0.0.1:8000', 'http://localhost:8000'}:
+    if not _is_allowed_upload_origin(request):
         raise HTTPException(403, 'Upload origin is not permitted')
     name = file.filename or ''
     if not name or name != Path(name).name or '\\' in name or any(ord(c) < 32 for c in name):

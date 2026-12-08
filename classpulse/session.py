@@ -333,7 +333,7 @@ class Session:
         last_detections: list[dict] = []
         last_frame_size: tuple[int | None, int | None] = (None, None)
         last_pts_seconds: float | None = None
-        recent_frames: deque[dict] = deque(maxlen=25)
+        recent_frames: deque[dict] = deque(maxlen=200)
         last_end = 0.
         previous = -1.
         last_flush = -1.
@@ -445,7 +445,7 @@ class Session:
             teacher_present = "N/A" if frame_detected is None else ("YES" if frame_detected else "NO")
             active = tracker.tracks.get(latest_track if (role_detected or (pending and pending[1] == State.INFERRED)) else None)
             frame_detections = list(detections or []) if sampled else []
-            fw, fh = frame_size if sampled else (None, None)
+            fw, fh = frame_size if sampled else last_frame_size
             result.update(
                 first_teacher_observation=first_observation,
                 doorway_entry=doorway_entry,
@@ -1086,6 +1086,9 @@ class Session:
                 "confidence_percent": round(float(raw_score) * 100.0, 1) if raw_score is not None else None,
                 "confidence_color": _confidence_band(raw_score),
                 "candidate_count": len(frame_dets),
+                "detections": frame_dets,
+                "frame_width": last_frame_size[0],
+                "frame_height": last_frame_size[1],
                 "role_confirmed": bool(detected),
                 "observation_state": state.value,
                 "camera_health": "healthy",

@@ -119,6 +119,9 @@ class PackageCTests(unittest.TestCase):
         self.assertEqual(final["frame"]["camera_health"], "no_data")
         self.assertEqual(final["frame"]["detections"], [])
         self.assertGreaterEqual(len(final["recent_frames"]), 2)
+        self.assertEqual(final["recent_frames"][0]["frame_width"], 160)
+        self.assertEqual(final["recent_frames"][0]["frame_height"], 96)
+        self.assertEqual(final["recent_frames"][0]["detections"][0]["box_xyxy"], [20.0, 10.0, 60.0, 50.0])
 
     def test_exam_diagnostic_multi_candidate_workflow_and_report_isolation(self):
         opts = self.client.get("/api/exam-diagnostics/options").json()
@@ -171,3 +174,51 @@ class PackageCTests(unittest.TestCase):
         info = self.client.get(f"/api/recordings/{up['id']}").json()
         self.assertTrue(info["can_diagnose_exam"])
         self.assertFalse(info["can_analyze"])
+
+    def test_upload_origin_allows_matching_loopback_port_and_rejects_foreign_origin(self):
+        gen_res = self.client.post("/api/recordings/generate-blank")
+        self.assertEqual(gen_res.status_code, 200)
+        gen = gen_res.json()["recording"]
+        self.assertEqual(gen["ingestion_source"], "application_generated_test")
+        with self.catalog.connect() as db:
+            payload = Path(db.execute("SELECT path FROM recordings WHERE id=?", (gen["id"],)).fetchone()[0]).read_bytes()
+
+        ok = self.client.post(
+            "/api/recordings/upload",
+            files={"file": ("same_port.mp4", payload, "video/mp4")},
+            headers={"Host": "127.0.0.1:8012", "Origin": "http://127.0.0.1:8012"},
+        )
+        self.assertEqual(ok.status_code, 200)
+
+        for bad_origin in ("https://evil.example", "http://127.0.0.1:9999"):
+            bad = self.client.post(
+                "/api/recordings/upload",
+                files={"file": ("bad_origin.mp4", payload, "video/mp4")},
+                headers={"Host": "127.0.0.1:8012", "Origin": bad_origin},
+            )
+            self.assertEqual(bad.status_code, 403)
+
+    def test_timetable_put_allows_appending_new_occurrence_when_existing_offset_canonicalizes(self):
+        from classpulse.occurrences import save_rows
+        row1 = {
+            "lecture_id": "OCC-1",
+            "date": "2026-12-08",
+            "timezone": "Asia/Kolkata",
+            "period": "1",
+            "room": "Room 204",
+            "classroom_id": "Room 204",
+            "teacher": "Faculty A",
+            "subject": "CV",
+            "monitoring_mode": "recorded_neural",
+            "start": "09:00",
+            "end": "09:30",
+            "source": "a" * 32,
+            "capture_offset_seconds": 0,
+        }
+        save_rows(self.root, [row1])
+        row2 = {**row1, "lecture_id": "OCC-2", "period": "2", "start": "10:00", "end": "10:30"}
+        res = self.client.put("/api/timetable", json=[row1, row2])
+        self.assertEqual(res.status_code, 200)
+        mutated = {**row1, "teacher": "Faculty B"}
+        bad = self.client.put("/api/timetable", json=[mutated, row2])
+        self.assertEqual(bad.status_code, 422)

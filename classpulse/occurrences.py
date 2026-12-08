@@ -65,6 +65,14 @@ def get_occurrence(root, ident):
     raise ValueError("Occurrence is no longer scheduled. Refresh the timetable.")
 
 
+def _canonical_occurrence(row):
+    normalized = dict(row)
+    offset = normalized.get("capture_offset_seconds")
+    if isinstance(offset, (int, float)) and not isinstance(offset, bool):
+        normalized["capture_offset_seconds"] = float(offset)
+    return json.dumps(normalized, sort_keys=True, allow_nan=False)
+
+
 def save_rows(root, rows):
     runtime = root / "private-data/runtime"
     runtime.mkdir(parents=True, exist_ok=True)
@@ -77,7 +85,7 @@ def save_rows(root, rows):
             data = json.dumps(row, sort_keys=True, allow_nan=False)
             key = row["lecture_id"]
             prior = db.execute("SELECT data FROM occurrences WHERE id=?", (key,)).fetchone()
-            if prior and prior[0] != data:
+            if prior and _canonical_occurrence(json.loads(prior[0])) != _canonical_occurrence(row):
                 raise ValueError("A dated occurrence is immutable. Assign a new lecture_id for a correction.")
             if row.get("date") and not prior:
                 db.execute("INSERT INTO occurrences VALUES (?,?)", (key, data))

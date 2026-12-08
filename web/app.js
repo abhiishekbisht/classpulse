@@ -22,12 +22,20 @@ let mode = 'demo';
 let busy = false;
 let current = null;
 let lastLoadedVideoSource = null;
+let lastSyncedSessionId = null;
+let legacySessionChecked = false;
 let timetableEntries = [];
 let uploadRequest = null;
 let selectedUpload = null;
 let refreshTimer = null;
 let examTimer = null;
 let currentExamRun = null;
+
+const formatPeriod = p => {
+  if (!p) return null;
+  const s = String(p).trim();
+  return /^P/i.test(s) ? s : `P${s}`;
+};
 
 function td(row, value) {
   const cell = document.createElement('td');
@@ -140,52 +148,28 @@ function clearStaleSessionState(message) {
   clearLiveStage();
 }
 
-function drawLiveOverlay(sessionData) {
-  const canvas = $('live-overlay');
-  const video = $('live-video');
-  const ctx = canvas.getContext('2d');
-  const frame = sessionData.frame || {};
-  const detections = Array.isArray(frame.detections) ? frame.detections : [];
-  const sourceMode = sessionData.source_mode || (sessionData.scripted ? 'synthetic_demo' : 'recorded_neural');
-
-  if (sourceMode === 'recorded_neural' && sessionData.source_id) {
-    const mediaUrl = `/api/recordings/${encodeURIComponent(sessionData.source_id)}/media`;
-    if (lastLoadedVideoSource !== mediaUrl) {
-      lastLoadedVideoSource = mediaUrl;
-      video.src = mediaUrl;
-      video.hidden = false;
+function findFrameNearTime(sessionData, tSec, maxDelta = 0.75) {
+  if (!sessionData || tSec == null || !Number.isFinite(tSec)) return null;
+  const candidates = [];
+  if (Array.isArray(sessionData.recent_frames)) candidates.push(...sessionData.recent_frames);
+  if (sessionData.frame && sessionData.frame.source_video_seconds != null) candidates.push(sessionData.frame);
+  let best = null;
+  let bestDiff = Infinity;
+  for (const item of candidates) {
+    if (item?.source_video_seconds == null) continue;
+    const diff = Math.abs(item.source_video_seconds - tSec);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = item;
     }
-    if (
-      frame.source_video_seconds != null &&
-      Number.isFinite(frame.source_video_seconds) &&
-      video.readyState >= 1 &&
-      Math.abs(video.currentTime - frame.source_video_seconds) > 0.35
-    ) {
-      try {
-        video.currentTime = Math.max(0, frame.source_video_seconds);
-      } catch (_) {}
-    }
-    put('live-stage-note', `Recorded playback · video timestamp ${frame.source_video_seconds != null ? `${frame.source_video_seconds.toFixed(2)}s` : '—'}`);
-  } else {
-    if (video.hasAttribute('src')) {
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-    }
-    video.hidden = true;
-    lastLoadedVideoSource = null;
-    put('live-stage-note', sessionData.scripted ? 'SIMULATED GEOMETRY — NO VIDEO DECODED' : 'No playable video attached');
   }
+  return bestDiff <= maxDelta ? best : null;
+}
 
-  const fw = frame.frame_width || (video.videoWidth || 640);
-  const fh = frame.frame_height || (video.videoHeight || 480);
-  if (canvas.width !== fw || canvas.height !== fh) {
-    canvas.width = fw;
-    canvas.height = fh;
-  }
+function paintLiveCanvas(ctx, canvas, detections, cameraHealth, teacherPresent, { drawGrid = false } = {}) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  if (video.hidden) {
+  if (drawGrid) {
     ctx.fillStyle = '#121c21';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = '#24353d';
@@ -202,7 +186,7 @@ function drawLiveOverlay(sessionData) {
     }
   }
 
-  if (frame.camera_health === 'no_data' || frame.teacher_present === 'N/A') {
+  if (cameraHealth === 'no_data' || teacherPresent === 'N/A') {
     ctx.fillStyle = 'rgba(19, 32, 38, 0.85)';
     ctx.fillRect(10, 10, 290, 28);
     ctx.fillStyle = '#e5edf0';
@@ -229,6 +213,110 @@ function drawLiveOverlay(sessionData) {
   }
 }
 
+function syncLiveOverlayToCurrentVideoTime() {
+  const video = $('live-video');
+  const canvas = $('live-overlay');
+  const ctx = canvas.getContext('2d');
+  if (!current || video.hidden || current.source_mode !== 'recorded_neural' || !current.source_id) return;
+  const fw = video.videoWidth || current.frame?.frame_width || 640;
+  const fh = video.videoHeight || current.frame?.frame_height || 480;
+  $('live-stage').style.aspectRatio = `${fw} / ${fh}`;
+  if (canvas.width !== fw || canvas.height !== fh) {
+    canvas.width = fw;
+    canvas.height = fh;
+  }
+  const vTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  const match = findFrameNearTime(current, vTime, 0.75);
+  if (match) {
+    const dets = Array.isArray(match.detections) ? match.detections : [];
+    paintLiveCanvas(ctx, canvas, dets, match.camera_health || 'healthy', match.teacher_present ?? 'NO', { drawGrid: false });
+    put('live-stage-note', `Recorded playback · video ${vTime.toFixed(2)}s (sample ${match.source_video_seconds.toFixed(2)}s)`);
+    put('bounding-box', dets.length
+      ? dets.map(d => `${d.track_id || 'cand'} ${d.confidence_percent}% [${d.box_xyxy.join(', ')}]`).join(' | ')
+      : `Video ${vTime.toFixed(2)}s: No active detection box on sampled frame.`);
+  } else {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    put('live-stage-note', `Recorded playback · video ${vTime.toFixed(2)}s (no sample at this timestamp)`);
+    put('bounding-box', 'No active detection box on current video timestamp.');
+  }
+}
+
+$('live-video').onloadeddata = syncLiveOverlayToCurrentVideoTime;
+$('live-video').onseeked = syncLiveOverlayToCurrentVideoTime;
+$('live-video').ontimeupdate = syncLiveOverlayToCurrentVideoTime;
+
+function drawLiveOverlay(sessionData) {
+  const canvas = $('live-overlay');
+  const video = $('live-video');
+  const stage = $('live-stage');
+  const ctx = canvas.getContext('2d');
+  const frame = sessionData.frame || {};
+  const detections = Array.isArray(frame.detections) ? frame.detections : [];
+  const sourceMode = sessionData.source_mode || (sessionData.scripted ? 'synthetic_demo' : 'recorded_neural');
+  const fw = (sourceMode === 'recorded_neural' && video.videoWidth) || frame.frame_width || 640;
+  const fh = (sourceMode === 'recorded_neural' && video.videoHeight) || frame.frame_height || 480;
+
+  stage.style.aspectRatio = `${fw} / ${fh}`;
+  if (canvas.width !== fw || canvas.height !== fh) {
+    canvas.width = fw;
+    canvas.height = fh;
+  }
+
+  if (sourceMode === 'recorded_neural' && sessionData.source_id) {
+    const mediaUrl = `/api/recordings/${encodeURIComponent(sessionData.source_id)}/media`;
+    const sourceChanged = lastLoadedVideoSource !== mediaUrl || lastSyncedSessionId !== sessionData.session_id;
+    if (lastLoadedVideoSource !== mediaUrl) {
+      lastLoadedVideoSource = mediaUrl;
+      video.src = mediaUrl;
+      video.hidden = false;
+    } else if (video.hidden) {
+      video.hidden = false;
+    }
+    lastSyncedSessionId = sessionData.session_id;
+
+    if (sessionData.lifecycle === 'RUNNING') {
+      if (
+        frame.source_video_seconds != null &&
+        Number.isFinite(frame.source_video_seconds) &&
+        video.readyState >= 1 &&
+        Math.abs(video.currentTime - frame.source_video_seconds) > 0.35
+      ) {
+        try {
+          video.currentTime = Math.max(0, frame.source_video_seconds);
+        } catch (_) {}
+      }
+      if (video.readyState >= 1) {
+        syncLiveOverlayToCurrentVideoTime();
+      } else {
+        paintLiveCanvas(ctx, canvas, detections, frame.camera_health, frame.teacher_present, { drawGrid: false });
+        put('live-stage-note', `Recorded playback · video timestamp ${frame.source_video_seconds != null ? `${frame.source_video_seconds.toFixed(2)}s` : '—'}`);
+      }
+      return;
+    }
+
+    if (sourceChanged && video.readyState >= 1) {
+      syncLiveOverlayToCurrentVideoTime();
+    } else if (video.readyState >= 1) {
+      syncLiveOverlayToCurrentVideoTime();
+    } else {
+      paintLiveCanvas(ctx, canvas, detections, frame.camera_health, frame.teacher_present, { drawGrid: false });
+      put('live-stage-note', `Recorded playback · video ${video.currentTime ? `${video.currentTime.toFixed(2)}s` : 'ready'}`);
+    }
+    return;
+  }
+
+  if (video.hasAttribute('src')) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  video.hidden = true;
+  lastLoadedVideoSource = null;
+  lastSyncedSessionId = sessionData.session_id || null;
+  put('live-stage-note', sessionData.scripted ? 'SIMULATED GEOMETRY — NO VIDEO DECODED' : 'No playable video attached');
+  paintLiveCanvas(ctx, canvas, detections, frame.camera_health, frame.teacher_present, { drawGrid: true });
+}
+
 /* ---------- Core Overview + Live Render ---------- */
 
 function render(s) {
@@ -238,7 +326,7 @@ function render(s) {
   const rawConf = frame.highest_box_confidence ?? frame.confidence;
   const isDemo = mode === 'demo' || s.scripted;
   const assigned = s.teacher && s.teacher !== 'Unassigned'
-    ? `Assigned: ${s.teacher} (timetable metadata only)`
+    ? `${/^Assigned\b/i.test(s.teacher) ? s.teacher : `Assigned: ${s.teacher}`} (timetable metadata only)`
     : 'No teacher assigned';
 
   put('session-subtitle', `${s.classroom_id || s.room || 'Room —'} · ${s.schedule || 'Relative schedule'} · ${assigned}`);
@@ -356,27 +444,50 @@ async function load() {
   busy = true;
   const selected = mode;
   try {
-    const endpoint = selected === 'demo'
-      ? `/api/demo?scenario=${encodeURIComponent($('scenario').value)}`
-      : selected === 'monitor'
-        ? '/api/monitor'
-        : '/api/session';
-    const resp = await fetch(endpoint, { cache: 'no-store' });
-    if (!resp.ok) throw Error('No local inference session is available yet.');
+    if (selected === 'demo') {
+      const resp = await fetch(`/api/demo?scenario=${encodeURIComponent($('scenario').value)}`, { cache: 'no-store' });
+      if (!resp.ok) throw Error('Simulation snapshot unavailable.');
+      const s = await resp.json();
+      if (mode !== selected) return;
+      render(s);
+      if ($('reports').classList.contains('active') && !$('reports-table').matches(':focus-within')) {
+        await loadReports();
+      }
+      return;
+    }
+
+    const resp = await fetch('/api/monitor', { cache: 'no-store' });
+    if (!resp.ok) throw Error('Monitor service unavailable.');
     const s = await resp.json();
     if (mode !== selected) return;
-    if (selected === 'monitor') {
-      put('worker-status', s.error || s.lifecycle || 'Idle');
-      $('monitor-stop').disabled = s.lifecycle !== 'RUNNING';
-      if (!s.frame || s.lifecycle === 'FAILED') {
-        throw Error(s.error || `Session ${s.lifecycle}`);
-      }
+
+    put('worker-status', s.error || s.lifecycle || 'Idle');
+    $('monitor-stop').disabled = s.lifecycle !== 'RUNNING';
+    if (s.lifecycle === 'FAILED') {
+      throw Error(s.error || 'Session FAILED');
     }
+    if (!s.frame) {
+      let msg = 'No active local inference session. Select a source in Live Monitor or open Session History.';
+      try {
+        const histRes = await fetch('/api/history', { cache: 'no-store' });
+        if (histRes.ok) {
+          const hist = await histRes.json();
+          const count = Array.isArray(hist) ? hist.length : (hist.sessions || []).length;
+          if (count) {
+            msg = `Worker idle · ${count} historical local session(s) available in Session History.`;
+          }
+        }
+      } catch (_) {}
+      clearStaleSessionState(msg);
+      $('banner').className = 'banner';
+      return;
+    }
+
     render(s);
-    if (selected === 'monitor' && s.session_id) {
+    if (s.session_id) {
       await showEvents(s.session_id);
     }
-    if ($('reports').classList.contains('active') && !$('reports-table').contains(document.activeElement)) {
+    if ($('reports').classList.contains('active') && !$('reports-table').matches(':focus-within')) {
       await loadReports();
     }
   } catch (err) {
@@ -391,6 +502,7 @@ async function load() {
 
 function selectMode(nextMode) {
   mode = nextMode;
+  if (nextMode !== 'actual') legacySessionChecked = false;
   $('demo').classList.toggle('active', nextMode === 'demo');
   $('actual').classList.toggle('active', nextMode !== 'demo');
   $('scenario-group').hidden = nextMode !== 'demo';
@@ -407,7 +519,7 @@ async function showEvents(sessionId) {
   const res = await fetch(`/api/monitor/${encodeURIComponent(sessionId)}/events`, { cache: 'no-store' });
   if (res.ok) {
     const events = await res.json();
-    if (mode === 'monitor' && current?.session_id === sessionId) {
+    if (mode !== 'demo' && current?.session_id === sessionId) {
       put('worker-events', JSON.stringify(events, null, 2));
     }
   }
@@ -602,14 +714,30 @@ $('upload-video').onclick = () => {
     $('cancel-upload').disabled = true;
     let data;
     try { data = JSON.parse(xhr.responseText); } catch { data = { detail: 'Upload failed.' }; }
+    if (xhr.status >= 300) $('upload-progress').value = 0;
     put('recording-message', xhr.status < 300
       ? (data.duplicate ? 'Duplicate upload matched existing catalog record.' : 'Upload complete. Authorization pending.')
       : (data.detail || 'Upload failed.'));
     refreshRecordings(false);
   };
-  xhr.onerror = () => { uploadRequest = null; $('cancel-upload').disabled = true; put('recording-message', 'Upload failed.'); };
-  xhr.onabort = () => { uploadRequest = null; $('cancel-upload').disabled = true; put('recording-message', 'Upload cancelled.'); };
+  xhr.onerror = () => { uploadRequest = null; $('cancel-upload').disabled = true; $('upload-progress').value = 0; put('recording-message', 'Upload failed.'); };
+  xhr.onabort = () => { uploadRequest = null; $('cancel-upload').disabled = true; $('upload-progress').value = 0; put('recording-message', 'Upload cancelled.'); };
   xhr.send(form);
+};
+$('generate-blank').onclick = async () => {
+  $('generate-blank').disabled = true;
+  put('recording-message', 'Generating local blank test MP4 fixture…');
+  try {
+    const res = await fetch('/api/recordings/generate-blank', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw Error(data.detail || 'Could not generate blank test clip.');
+    put('recording-message', `Generated test clip ${data.recording?.display_name || 'blank.mp4'} (${data.recording?.id?.slice(0, 8) || ''}). Validate or preview below.`);
+    await refreshRecordings(false);
+  } catch (err) {
+    put('recording-message', err.message);
+  } finally {
+    $('generate-blank').disabled = false;
+  }
 };
 $('cancel-upload').onclick = () => uploadRequest?.abort();
 $('video-upload').onchange = () => { selectedUpload = null; };
@@ -633,7 +761,7 @@ async function loadSlots() {
   const menu = $('slot-choice');
   menu.replaceChildren(new Option('Unassigned', ''));
   for (const row of data.entries) {
-    const label = [row.date, row.period ? `P${row.period}` : null, row.room, row.start, row.teacher, data.statuses?.[row.lecture_id]].filter(Boolean).join(' · ');
+    const label = [row.date, formatPeriod(row.period), row.room, row.start, row.teacher, data.statuses?.[row.lecture_id]].filter(Boolean).join(' · ');
     const opt = new Option(label, row.lecture_id);
     opt.dataset.source = row.source || '';
     menu.add(opt);
@@ -655,6 +783,9 @@ async function loadMonitorOptions() {
   $('model-choice').replaceChildren(new Option(data.selected_model || 'Selection unavailable', data.selected_model || ''));
 }
 
+$('source-choice').onchange = () => { $('monitor-error').hidden = true; put('monitor-error', ''); };
+$('slot-choice').onchange = () => { $('monitor-error').hidden = true; put('monitor-error', ''); };
+
 $('monitor-start').onclick = async () => {
   const src = $('source-choice').value;
   const occ = $('slot-choice').value || null;
@@ -669,11 +800,15 @@ $('monitor-start').onclick = async () => {
     });
     const d = await res.json();
     if (!res.ok) throw Error(d.detail || 'Could not start monitoring');
+    $('monitor-error').hidden = true;
+    put('monitor-error', '');
     put('worker-status', `Started ${d.session_id.slice(0, 8)}…`);
     selectMode('monitor');
   } catch (err) {
-    put('worker-status', err.message);
-    clearStaleSessionState(err.message);
+    mode = 'monitor';
+    put('worker-status', 'Validation error');
+    put('monitor-error', err.message);
+    $('monitor-error').hidden = false;
   }
 };
 
@@ -721,6 +856,7 @@ function drawExamVisuals(d) {
   const ctx = canvas.getContext('2d');
   const fw = frame.frame_width || 640;
   const fh = frame.frame_height || 480;
+  if (canvas.parentElement) canvas.parentElement.style.aspectRatio = `${fw} / ${fh}`;
   if (canvas.width !== fw || canvas.height !== fh) {
     canvas.width = fw;
     canvas.height = fh;
@@ -846,7 +982,7 @@ async function loadTimetable() {
       const row = timetableEntries[i];
       const tr = document.createElement('tr');
       td(tr, row.lecture_id);
-      td(tr, `${row.date || 'Undated'} · P${row.period || '—'}`);
+      td(tr, `${row.date || 'Undated'} · ${formatPeriod(row.period) || '—'}`);
       td(tr, `${row.room} · ${row.subject || '—'}`);
       td(tr, row.teacher);
       td(tr, `${row.start}–${row.end} (${row.capture_offset_seconds ?? 0}s offset)`);
@@ -1002,11 +1138,12 @@ async function loadReports() {
       return (typeFilter === 'ALL' || rType === typeFilter) && (revFilter === 'ALL' || rev === revFilter);
     });
 
-    for (const item of filtered) {
+    for (let rIdx = 0; rIdx < filtered.length; rIdx++) {
+      const item = filtered[rIdx];
       const r = item.report;
       const off = item.official_fields || {};
       const tr = document.createElement('tr');
-      const occ = [off.date, off.period ? `P${off.period}` : null, off.room, off.teacher].filter(Boolean).join(' · ') || '—';
+      const occ = [off.lecture_id || item.lecture_id || off.occurrence_id || r.occurrence_id, off.date, formatPeriod(off.period), off.room, off.teacher].filter(Boolean).join(' · ') || '—';
       const sched = (off.scheduled_start && off.scheduled_end) ? `${off.scheduled_start}–${off.scheduled_end}` : '—';
       const obs = off.actual_start != null
         ? `${off.actual_start} / conf ${tm(r.confirmed_at)}`
@@ -1020,15 +1157,13 @@ async function loadReports() {
           : off.present_minutes != null
             ? `${off.present_minutes}m / ${off.scheduled_duration_minutes}m (${off.presence_percent}%) · 75%: ${off.meets_75_criterion}`
             : (r.reason || '—');
+      const retStr = off.return_time ?? (r.return_at != null ? tm(r.return_at) : null);
 
-      td(tr, r.type);
-      td(tr, r.status);
+      td(tr, `${r.type} — ${r.status}`);
       td(tr, occ);
-      td(tr, sched);
-      td(tr, obs);
-      td(tr, item.published_at_utc || '—');
-      td(tr, off.return_time ?? tm(r.return_at));
-      td(tr, metric);
+      td(tr, `${sched}\nObs: ${obs}`).style.whiteSpace = 'pre-line';
+      td(tr, (item.published_at_utc || '—').replace('T', ' ').replace(/\.\d+\+00:00$/, ' UTC'));
+      td(tr, retStr && retStr !== '—' ? `${metric}\nReturn: ${retStr}` : metric).style.whiteSpace = 'pre-line';
 
       const evCell = document.createElement('td');
       renderEvidenceCell(evCell, item.evidence);
@@ -1037,7 +1172,11 @@ async function loadReports() {
       td(tr, item.review_status || 'pending');
 
       const actCell = document.createElement('td');
+      const actWrap = document.createElement('div');
+      actWrap.className = 'reports-actions';
       const select = document.createElement('select');
+      select.id = `rev-status-${rIdx}`;
+      select.name = `review_status_${item.report_id}`;
       select.setAttribute('aria-label', `Review decision for ${r.type}`);
       for (const [val, label] of [['confirmed', 'Confirm'], ['dismissed', 'Dismiss'], ['needs_more_evidence', 'Needs evidence']]) {
         const opt = new Option(label, val);
@@ -1046,15 +1185,15 @@ async function loadReports() {
       }
       const noteInput = document.createElement('input');
       noteInput.type = 'text';
+      noteInput.id = `rev-note-${rIdx}`;
+      noteInput.name = `review_note_${item.report_id}`;
       noteInput.placeholder = 'Reviewer note…';
       noteInput.value = item.reviewer_note || '';
-      noteInput.style.marginTop = '4px';
       noteInput.setAttribute('aria-label', `Reviewer note for ${r.type}`);
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
       saveBtn.className = 'btn btn-primary';
       saveBtn.textContent = 'Save review';
-      saveBtn.style.marginTop = '4px';
       saveBtn.onclick = async () => {
         const resp = await fetch(`/api/reports/${encodeURIComponent(item.report_id)}/review`, {
           method: 'POST',
@@ -1066,7 +1205,6 @@ async function loadReports() {
       };
       const links = document.createElement('div');
       links.className = 'btn-row';
-      links.style.marginTop = '6px';
       for (const fmt of ['json', 'csv', 'html']) {
         const a = document.createElement('a');
         a.className = 'btn';
@@ -1076,7 +1214,8 @@ async function loadReports() {
         a.textContent = fmt === 'html' ? 'Print HTML' : fmt.toUpperCase();
         links.append(a);
       }
-      actCell.append(select, noteInput, saveBtn, links);
+      actWrap.append(select, noteInput, saveBtn, links);
+      actCell.append(actWrap);
       tr.append(actCell);
       tbody.append(tr);
     }
@@ -1084,7 +1223,7 @@ async function loadReports() {
     if (!filtered.length) {
       const tr = document.createElement('tr');
       const cell = document.createElement('td');
-      cell.colSpan = 11;
+      cell.colSpan = 8;
       cell.textContent = 'No reports match the current session or filters.';
       tr.append(cell);
       tbody.append(tr);
