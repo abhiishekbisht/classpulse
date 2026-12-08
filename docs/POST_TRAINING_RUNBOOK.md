@@ -112,3 +112,33 @@ Browser automation was not performed because permission to open the local dashbo
 ### M5 results and boundaries
 
 `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v`: 188 tests, 188 passed, 0 failed, 0 skipped. The first attempt overlapped the live single-worker dashboard lease and correctly failed the health-test app startup; after stopping the server, the exact suite passed. Inline dashboard JavaScript passed `node --check`. Single local startup-to-listening observation was about 1.2 s; an idle server snapshot after startup was 52,688 KiB RSS; SQLite report database measured 12,288 bytes. These are host-specific observations, not benchmarks. Torch 2.15.0 reports MPS built and available on this host, but M5 did not run neural inference, so actual detector device, inference throughput/memory, and inference-session resource release were not measured. Prior M3.4 actual MPS blank-image results remain historical. E02 remains selected at SHA-256 `2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515`; no weight was changed. Historical checkpoint identity/training provenance remains uncertain. Independent college-domain accuracy and real lecture event/report accuracy are pending, as are generic model licensing and SCB5 reuse permissions, authorized footage, and real ByteTrack backend verification.
+
+## M6 integrated benchmark reproduction
+
+Stop any existing ClassPulse server before invoking the runner because the application intentionally enforces one worker per project. From the authoritative root:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m ml.m35_ablation
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m ml.m4_lecture_eval
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m ml.m6_benchmark
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+M3.5 regenerates cached synthetic ablation outputs; M4 regenerates authored policy arithmetic results. M6 starts a cold one-worker app on loopback with temp DB/runtime, then benchmarks the integrated routes/session paths and uses generated non-person inputs for local E02 CPU/MPS and video smoke. It writes ignored `artifacts/research/M6/integrated_benchmark.json` and `integrated_benchmark.md`; source is `ml/m6_benchmark.py`. It must not use private recordings or dataset images. Existing local-only model smoke acknowledgment permits only this local synthetic use; project distribution or network-service permission is separate and unresolved.
+
+M6 measured cold process-to-healthy response at 320.07 ms, idle app RSS 55,632 KiB. E02 on generated blank 640×640 inputs (five warmups, 30 timed): CPU actual, initialization 370.35 ms, total mean/p50/p95 45.49/45.86/47.50 ms; MPS actual, initialization 143.01 ms, synchronized total mean/p50/p95 15.86/16.23/18.98 ms. CPU and MPS process peaks: 409,984 and 478,096 KiB. Generated video actual MPS: 10 seconds, 20 frames sampled at 2 fps, zero teacher candidates and unknown/no-data throughout; overall total p50/p95 14.85/75.27 ms; after first five samples p95 15.90 ms; peak process RSS 557,776,896 bytes. Backend reference was released. These are local functional/performance observations and not accuracy or CCTV performance.
+
+The accelerated synthetic run used 3,300 observations over 3,300 source seconds (55 simulated minutes) in 0.203 wall seconds. Ten consecutive synthetic sessions all completed, had ten unique session/lecture IDs, session-scoped reports and zero duplicate report/event IDs; temp SQLite grew by 90,112 bytes. Source fixture cadence was 1 fps; generated video cadence was 2 fps. No real-time field workload was measured. All proposed M6 engineering targets passed on these specific synthetic workloads; raw distributions and failure outcomes are in the JSON. Full suite is 191 passed, 0 failed, 0 skipped.
+
+### Browser acceptance status: NOT RUN
+
+M5 local-origin permission was declined. Do not bypass that decision. When browser testing is authorized, manually:
+
+1. Load the local dashboard and `/api/health`; confirm E02 version/hash and healthy status.
+2. Confirm Simulation and Live monitoring labels are distinct.
+3. Run one clearly synthetic session; inspect source time, unknown/no-data, status, events and report.
+4. Inspect report revision and publication metadata; export JSON, CSV and HTML.
+5. Complete/stop, start a second synthetic session and confirm session/lecture/report isolation.
+6. Verify responsive layout and visible errors for invalid source, missing model and timetable mismatch; confirm actual inference errors never switch to simulation.
+
+Do not use unauthorized classroom footage. Keep the three synthetic student-role false-confirmation cases documented (seated, presenting, moving). Independent college accuracy, real event/report accuracy, generic model deployment terms, SCB5 permissions, real ByteTrack verification and original competition-brief confirmation remain release blockers.

@@ -102,3 +102,16 @@ Ground-truth denominator: 10 cases, 8 arrivals, 2 departures, 1 return; two case
 Do not merge these metrics with M3.5 role-confirmation cases. The latter demonstrate an integrated failure mode: some student-only synthetic candidates are confirmed as teacher; ambiguous two-person/doorway cases can abstain. They lack physical event ground truth for false/missed event counts. Field event, presence and reporting accuracy remains pending authorized, independently annotated college-domain lectures.
 
 The complete lightweight regression command completed 180 tests: 180 passed, 0 failed, 0 skipped, including nine focused M4 tests. M4 engineering and automated verification are **PASS**; synthetic reporting evaluation is **PASS**, real-world validation **PENDING**, and external dependency readiness **UNRESOLVED**.
+
+## M6 integration benchmark · 8 December 2026
+
+| Workload | Mode / samples | Result | Interpretation |
+|---|---|---|---|
+| Registered E02 generated blank tensor, CPU | 5 warmups + 30 samples, 640×640 | Actual CPU; init 370.35 ms; steady total p50/p95 45.86/47.50 ms; peak 409,984 KiB | Latency/runtime only; zero boxes; no accuracy claim. |
+| Registered E02 generated blank tensor, MPS | 5 warmups + 30 synchronized samples, 640×640 | Actual MPS; init 143.01 ms; steady p50/p95 16.23/18.98 ms; peak 478,096 KiB | Local smoke permission only; no accuracy claim. |
+| Generated MP4 through actual monitor | 10 s, 640×480, 10 fps, 20 sampled frames at 2 fps | Actual MPS; COMPLETED; zero candidates; 10 s unknown/no-data; total p50/p95 14.85/75.27 ms; peak 557,776,896 B | Functional decoding/report test; blank generated input, not teacher/video accuracy. |
+| Accelerated synthetic sustained session | 3,300 source seconds; 3,300 fixture observations; 0.203 s wall | COMPLETED; 2 reports; max track history 256 | Source time and wall time differ; not sampled video or CCTV throughput. |
+| Repeated API lifecycle | 10 sessions; 3,435 observations total | 10 unique session/lecture IDs; 0 duplicate reports/events; temporary DB 12,288 → 102,400 B | Synthetic isolation and persistence test. |
+| M4 policy replay | 10 authored intervals | 10/10 statuses; event/duration/ratio MAE 0; duplicate start reports 0 | Conditional policy/report arithmetic only. |
+
+Runner `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m ml.m6_benchmark`; raw timings, API distributions, environment and robustness matrix are in ignored `artifacts/research/M6/integrated_benchmark.json`. Human summary: `artifacts/research/M6/integrated_benchmark.md`. `ml.m35_ablation` and `ml.m4_lecture_eval` reproduce the prior separate synthetic experiments. Historical SCB5 validation is a separate historical dataset-domain result. The three known student false-confirmation cases (seated, presenting, moving) remain. Independent college detection and lecture event/report accuracy remain pending.

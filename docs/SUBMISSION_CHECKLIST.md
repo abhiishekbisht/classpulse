@@ -76,3 +76,21 @@ Automated suite: **180 passed, 0 failed, 0 skipped**; nine M4 tests were added t
 - [ ] Verify optional ByteTrack backend against its installed real implementation.
 
 Registered E02 remains selected with SHA-256 `2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515`; historical checkpoint/training provenance remains uncertain. Synthetic API tests are not field accuracy evidence. M5 implementation and automated verification pass; experimental validation remains pending; external readiness remains unresolved.
+
+## M6 integration and release verification
+
+- [x] Verify authoritative repository root, M5 baseline commit ancestry, clean starting tree and ignored private/weight/runtime artifacts; no remote or push.
+- [x] Reproduce M3.5 cached synthetic ablation and M4 independent synthetic policy evaluation; keep them separate from historical SCB5 validation and M6 performance.
+- [x] Run one-worker loopback app benchmark with temporary database/runtime; cold process to health 320.07 ms, idle RSS 55,632 KiB.
+- [x] Measure health/options/status/report/export API latency, ten consecutive synthetic session lifecycles, report/event duplication and session/lecture isolation.
+- [x] Exercise 55 simulated source minutes (3,300 synthetic observations), clearly labelled accelerated workload; no real-time/CCTV claim.
+- [x] Under existing local-only model smoke permission, run E02 CPU and MPS five warmups/30 measurements on generated blank 640×640 inputs; verify actual device and unchanged SHA-256.
+- [x] Run generated 10-second blank MP4 through the recorded-neural application path: actual MPS, 20 samples at 2 fps, zero candidates, unknown/no-data, final report and detector release.
+- [x] Add and run three M6 robustness tests for unsupported/empty video cleanup and injected SQLite failure. Existing tests cover registry/checksum/class-map, fail-closed inference, timestamps/gaps, start/stop, interrupted sessions, calibration, stale writes and event idempotency.
+- [x] Full lightweight regression: 191 passed, 0 failed, 0 skipped; inline dashboard JavaScript syntax check passed.
+- [ ] Browser acceptance — **NOT RUN** because the previous local-origin browser permission was declined. Use the manual checklist in POST_TRAINING_RUNBOOK when authorized; do not bypass the origin gate.
+- [ ] Obtain authorized college-domain video/ground truth and evaluate detection, teacher-role and lecture event/report accuracy.
+- [ ] Resolve generic YOLO/Ultralytics distribution/network use terms, SCB5 checkpoint/data rights and any production deployment license.
+- [ ] Validate optional ByteTrack against the actual supported backend and target classroom hardware if it is selected.
+
+Generated benchmark JSON/Markdown under ignored `artifacts/research/M6/`; exact reproduction command is in `ml/m6_benchmark.py`. Engineering and software verification pass; field validation remains pending and external readiness unresolved. Current E02 remains selected at the verified hash; historical training/checkpoint provenance remains uncertain. Recommended demo is local loopback, one worker, baseline configuration, explicit device and clearly labelled synthetic mode. Do not demonstrate with unauthorized footage or claim teacher identity/accuracy.
