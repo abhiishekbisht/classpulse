@@ -1,0 +1,41 @@
+{
+  "identifier": "YOLO11-teacher",
+  "version": "teacher_yolo11n_E02_recovered_v1",
+  "backend": "ultralytics",
+  "checkpoint": "artifacts/models/trained/teacher_yolo11n_E02.pt",
+  "label": "teacher",
+  "sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515",
+  "class_map_status": "validated on first trusted load",
+  "metrics": {
+    "standard": {
+      "precision": 0.94759,
+      "recall": 0.93666,
+      "map50": 0.96891,
+      "map50_95": 0.78328,
+      "images": 2999,
+      "ground_truth_instances": 3011,
+      "evaluation": "SCB5 validation",
+      "artifact": "runs/detect/artifacts/evaluation/E02_RECOVERY_A_STANDARD"
+    },
+    "operating_point": {
+      "confidence": 0.449,
+      "nms_iou": 0.7,
+      "imgsz": 640,
+      "device": "MPS",
+      "fp": 156,
+      "fn": 191,
+      "tp": 2820,
+      "precision": 0.94758,
+      "recall": 0.93657,
+      "f1": 0.94204,
+      "ground_truth_instances": 3011,
+      "conditional_on_instance_count": true,
+      "latency": "unavailable"
+    },
+    "provenance": {
+      "recovery_checkpoint": true,
+      "historical_checkpoint_identity": "unverified",
+      "independent_college_accuracy": "not evaluated"
+    }
+  }
+}

@@ -1,0 +1,359 @@
+"""Local session dashboard and report review API."""
+from contextlib import asynccontextmanager
+import hashlib
+import fcntl
+import json
+from pathlib import Path
+from dataclasses import asdict
+import sys
+from typing import Literal
+from .ledger import Ledger
+from typing import Any
+import uuid
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from .scenarios import snapshot as scenario_snapshot
+from .calibration import CameraCalibration
+from .reporting import EvidenceRecord, ReviewStatus
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+ROOT=Path(__file__).resolve().parents[1]
+@asynccontextmanager
+async def single_worker(app: FastAPI):
+    runtime = ROOT / "private-data" / "runtime"
+    runtime.mkdir(parents=True, exist_ok=True)
+    with (runtime / "dashboard.lock").open("a") as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Another dashboard worker owns this project. Use --workers 1.") from exc
+        try:
+            try:
+                with ledger.transaction():
+                    pass
+            except Exception as exc:
+                raise RuntimeError(f"Cannot initialize local report database at {ledger.path}: {exc}") from exc
+            yield
+        finally:
+            with monitor.lock:
+                if monitor.worker and monitor.worker.is_alive():
+                    monitor.active.cancel.set()
+                    monitor.worker.join()
+
+
+app=FastAPI(title='ClassPulse AI', lifespan=single_worker)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '[::1]', 'testserver'])
+ledger = Ledger(ROOT/'private-data'/'runtime'/'reports.sqlite3')
+
+def startup_health():
+    """Read-only local preflight; never deserializes or executes model weights."""
+    issues=[]
+    selected=None
+    try:
+        selected=json.loads((ROOT/'configs'/'selected-model.json').read_text())
+        version=selected['version']
+        registered=json.loads((ROOT/'configs'/'models'/f'{version}.json').read_text())
+        for key in ('identifier','version','backend','checkpoint','label','sha256'):
+            if selected.get(key)!=registered.get(key):
+                issues.append(f"Selected model field {key!r} differs from registry; reselect the registered version.")
+        checkpoint=(ROOT/selected['checkpoint']).resolve()
+        if not checkpoint.is_relative_to(ROOT.resolve()):
+            issues.append("Selected checkpoint resolves outside the project; correct configs/selected-model.json.")
+        elif not checkpoint.is_file():
+            issues.append(f"Selected checkpoint is missing: {checkpoint}")
+        elif selected.get('sha256'):
+            with checkpoint.open('rb') as stream:
+                actual=hashlib.file_digest(stream,'sha256').hexdigest()
+            if actual!=selected['sha256']:
+                issues.append("Selected checkpoint SHA-256 does not match the registry; restore the trusted checkpoint before inference.")
+    except (OSError,KeyError,TypeError,ValueError,json.JSONDecodeError) as exc:
+        issues.append(f"Model selection preflight failed: {exc}; inspect configs/selected-model.json and configs/models/.")
+    requested_device='unavailable'
+    try:
+        from .inference_config import load_profiles
+        profile_path=ROOT/'configs'/'inference_profiles.json'
+        profile_data=json.loads(profile_path.read_text())
+        baseline,_=load_profiles(profile_path)
+        requested_device=profile_data.get('defaults',{}).get('preferred_device','cpu')
+        if not baseline:
+            issues.append("No baseline inference profile is configured.")
+    except (OSError,KeyError,TypeError,ValueError,json.JSONDecodeError) as exc:
+        issues.append(f"Inference profile preflight failed: {exc}; inspect configs/inference_profiles.json.")
+    for asset in (ROOT/'web'/'index.html',ROOT/'web'/'guide.html'):
+        if not asset.is_file():
+            issues.append(f"Required web asset is missing: {asset}")
+    if sys.version_info < (3,11):
+        issues.append("Use the project virtual environment with Python 3.11 or newer.")
+    return dict(status="ready" if not issues else "degraded",issues=issues,
+                selected_model=selected.get('version') if selected else None,
+                checkpoint_sha256=selected.get('sha256') if selected else None,
+                requested_device=requested_device,
+                actual_device="Reported after first successful model inference; weights are not loaded during startup.",
+                database=str(ledger.path),database_initialized=ledger.path.is_file())
+
+@app.get('/api/health')
+def health():
+    return startup_health()
+
+@app.get('/')
+def index():
+    return FileResponse(ROOT/'web'/'index.html')
+
+@app.get('/api/demo')
+def demo(scenario: str = "early-return"):
+    try:
+        return scenario_snapshot(scenario)
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown simulation") from exc
+
+@app.get('/api/session')
+def session():
+    path=ROOT/'private-data'/'runtime'/'latest.json'
+    if not path.exists():
+        raise HTTPException(404,'No inference session has been run')
+    try:
+        value=json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(500,'Stored session snapshot is unreadable; inspect private-data/runtime/latest.json and start a new session after recovery') from exc
+    if not isinstance(value, dict) or not value.get('session_id') or not value.get('lifecycle'):
+        raise HTTPException(500,'Stored session snapshot is incomplete; inspect private-data/runtime/latest.json and start a new session')
+    return value
+
+@app.get('/api/calibration')
+def get_calibration():
+    path = ROOT/'configs'/'calibration.json'
+    if not path.exists():
+        return {'configured':False,'message':'No camera calibration is configured. Spatial assumptions are disabled.'}
+    return json.loads(path.read_text())
+
+@app.put('/api/calibration')
+def save_calibration(value: dict[str, Any]):
+    try:
+        normalized = CameraCalibration.from_dict(value).to_dict()
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise HTTPException(422, f'Invalid calibration: {exc}') from exc
+    result = {key: value[key] for key in ('room','coordinate_space') if isinstance(value.get(key),str)}
+    result.update(normalized)
+    path = ROOT/'configs'/'calibration.json'
+    from tempfile import NamedTemporaryFile
+    with NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as temporary:
+        json.dump(result, temporary, indent=2, allow_nan=False)
+    Path(temporary.name).replace(path)
+    return dict(result, configured=True)
+
+@app.get('/api/timetable')
+def timetable():
+    path = ROOT/'private-data'/'runtime'/'timetable.json'
+    entries = json.loads(path.read_text()) if path.exists() else []
+    return dict(configured=bool(entries), entries=entries, message=f"{len(entries)} timetable entries")
+
+@app.get('/api/evaluation')
+def evaluation():
+    return {'available': False, 'metrics': None, 'message': 'SCB5 validation from training CSVs (precision / recall / mAP50 / mAP50–95): E01 76.38 / 72.07 / 77.64 / 47.69%. E02 epoch 6 interim 84.9 / 81.6 / 87.7 / 61.2%. Independent college evaluation pending.'}
+
+@app.get('/api/reports')
+def reports(source: Literal["demo", "actual","monitor"] = "demo", scenario: str = "early-return"):
+    snapshot = monitor.status() if source == "monitor" else demo(scenario) if source == "demo" else session()
+    session_id = snapshot.get("session_id")
+    if not session_id:
+        raise HTTPException(409, "Legacy recording lacks a session identifier")
+    if source != "demo":
+        return {"reports": ledger.current(session_id)}
+    return {"reports": ledger.sync(session_id, snapshot["reports"],
+                                    lecture_id=snapshot.get("lecture_id",session_id),
+                                    source_mode=snapshot.get("source_mode","synthetic_demo"))}
+
+
+@app.get('/api/reports/{report_id}/history')
+def history(report_id: str):
+    return ledger.history(report_id)
+
+@app.post('/api/reports/{report_id}/review')
+def review_report(report_id: str, value: dict[str, Any]):
+    try:
+        status = ReviewStatus(value['status'])
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(422, 'Provide a valid review status') from exc
+    try:
+        record = ledger.amend(report_id, review_status=status.value, reviewer_note=str(value.get('note', '')))
+    except KeyError as exc:
+        raise HTTPException(404, 'Report not found; refresh the report list') from exc
+    return record
+
+@app.post('/api/reports/{report_id}/evidence')
+def attach_evidence(report_id: str, value: dict[str, Any]):
+    try:
+        evidence = EvidenceRecord(evidence_id=str(value['evidence_id']),
+                                  event_at=float(value['event_at']),
+                                  source=str(value['source']), reference=str(value['reference']),
+                                  content_sha256=value.get('content_sha256'), note=str(value.get('note', '')))
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(422, f'Invalid evidence metadata: {exc}') from exc
+    try:
+        ledger.amend(report_id, attachment=asdict(evidence))
+    except KeyError as exc:
+        raise HTTPException(404, 'Report not found') from exc
+    return {'report_id': report_id, 'evidence_id': evidence.evidence_id, 'attached': True}
+
+
+@app.get('/api/reports/{report_id}/export')
+def export_report(report_id: str, format: Literal['json','csv','html'] = 'json'):
+    import csv
+    import html
+    import io
+    from fastapi.responses import HTMLResponse, PlainTextResponse
+    revisions = ledger.history(report_id)
+    if not revisions:
+        raise HTTPException(404, 'Unknown report')
+    if format == 'json':
+        return revisions
+    rows = [(r['revision'], r.get('session_id'), r.get('lecture_id'), r.get('source_mode'),
+             r['report']['type'], r['report']['event_at'], r['report'].get('confirmed_at'),
+             r['report'].get('generated_at'), r.get('published_at_utc'),r['report']['status'],
+             r['review_status'], json.dumps(r['evidence'])) for r in revisions]
+    headings = ('Revision','Session ID','Lecture ID','Source mode','Report','Event seconds',
+                'Confirmed source seconds','Generated source seconds','Published UTC','Status','Review','Evidence')
+    if format == 'html':
+        body = ''.join('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in row)+'</tr>' for row in [headings,*rows])
+        return HTMLResponse('<!doctype html><title>ClassPulse report</title><h1>Report history</h1><table>'+body+'</table>')
+    output = io.StringIO()
+    csv.writer(output).writerows([headings,*rows])
+    return PlainTextResponse(output.getvalue(),media_type='text/csv')
+
+
+@app.get('/api/history')
+def session_history():
+    with ledger.transaction() as db:
+        sessions = db.execute("SELECT session, COUNT(DISTINCT id) FROM revisions GROUP BY session ORDER BY MAX(rowid) DESC LIMIT 100")
+        return [{'session': key, 'reports': count} for key, count in sessions]
+
+
+from pydantic import BaseModel, Field
+from .monitor import Monitor, DEMO, SCENARIOS
+
+monitor = Monitor(ROOT)
+
+
+class StartRequest(BaseModel):
+    source: str
+    model: str = ""
+    device: Literal["mps","cpu"] | None = None
+    timetable_slot: int | None = Field(default=None, ge=0)
+    approved: bool = False
+    duration: float = Field(default=3300, gt=0, le=86400)
+    room: str = Field(default="Unassigned room", max_length=120)
+
+
+@app.get('/api/monitor/options')
+def monitor_options():
+    videos, models = monitor.choices()
+    return dict(script=DEMO, scripts=SCENARIOS, recordings=sorted(videos), models=sorted(models))
+
+
+@app.post('/api/monitor',status_code=202)
+def start_monitor(request: StartRequest):
+    try:
+        options = request.model_dump(exclude={"timetable_slot"})
+        assignment = None
+        if request.timetable_slot is not None:
+            entries = timetable()["entries"]
+            if request.timetable_slot >= len(entries):
+                raise HTTPException(422,"Refresh the timetable and select an existing lecture")
+            assignment = entries[request.timetable_slot]
+            options["room"] = assignment["room"]
+            if assignment.get("source") and request.source != assignment["source"]:
+                raise HTTPException(422,"Select the video source assigned to this lecture slot")
+            expected_mode = assignment.get("monitoring_mode", "recorded_neural")
+            selected_mode = "synthetic_demo" if request.source in SCENARIOS else "recorded_neural"
+            if expected_mode != selected_mode:
+                raise HTTPException(422,f"This lecture slot requires {expected_mode} mode")
+            def minute(text):
+                h,m = map(int,text.split(":"))
+                return 60*h+m
+            options["duration"] = 60*(minute(assignment["end"])-minute(assignment["start"]))
+        session_id = monitor.start(**options, assignment=assignment)
+        return dict(session_id=session_id)
+    except RuntimeError as exc:
+        raise HTTPException(409,str(exc)) from exc
+    except (ValueError, KeyError, OSError) as exc:
+        raise HTTPException(422,str(exc)) from exc
+
+
+@app.get('/api/monitor')
+def monitor_status():
+    return monitor.status()
+
+
+@app.post('/api/monitor/{identifier}/stop')
+def stop_monitor(identifier: str):
+    try:
+        return monitor.stop(identifier)
+    except KeyError as exc:
+        raise HTTPException(404,'Unknown session') from exc
+
+
+class TimetableEntry(BaseModel):
+    room: str = Field(min_length=1,max_length=120)
+    teacher: str = Field(min_length=1,max_length=120)
+    start: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    end: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    lecture_id: str | None = Field(default=None,min_length=1,max_length=120)
+    classroom_id: str | None = Field(default=None,min_length=1,max_length=120)
+    subject: str = Field(default="Unspecified subject",min_length=1,max_length=160)
+    source: str | None = Field(default=None,max_length=240)
+    camera_id: str | None = Field(default=None,max_length=120)
+    monitoring_mode: Literal["recorded_neural","synthetic_demo"] = "recorded_neural"
+
+
+@app.put('/api/timetable')
+def save_timetable(entries: list[TimetableEntry]):
+    from tempfile import NamedTemporaryFile
+    if len(entries)>500 or any(e.end<=e.start for e in entries):
+        raise HTTPException(422,'Use at most 500 same-day lectures with end after start')
+    rows=[]
+    ids=set()
+    for entry in entries:
+        row=entry.model_dump(exclude_none=True)
+        row["lecture_id"]=row.get("lecture_id") or str(uuid.uuid4())
+        row["classroom_id"]=row.get("classroom_id") or row["room"]
+        if row["lecture_id"] in ids:
+            raise HTTPException(422,'Each timetable lecture_id must be unique')
+        ids.add(row["lecture_id"])
+        rows.append(row)
+    def minute(text):
+        h,m=map(int,text.split(":")); return h*60+m
+    for index,row in enumerate(rows):
+        for other in rows[index+1:]:
+            if (row["classroom_id"]==other["classroom_id"]
+                    and minute(row["start"])<minute(other["end"])
+                    and minute(other["start"])<minute(row["end"])):
+                raise HTTPException(422,f"Timetable entries {row['lecture_id']} and {other['lecture_id']} overlap in classroom {row['classroom_id']}")
+    path = ROOT/'private-data'/'runtime'/'timetable.json'
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with NamedTemporaryFile(mode='w',dir=path.parent,delete=False) as temp:
+        json.dump(rows,temp,indent=2)
+    Path(temp.name).replace(path)
+    return timetable()
+
+
+@app.get('/api/monitor/{identifier}/reports')
+def monitor_reports(identifier: str):
+    return {'reports': ledger.current(identifier)}
+
+
+@app.get('/api/monitor/{identifier}/events')
+def monitor_events(identifier: str):
+    return ledger.events(identifier)
+
+
+@app.get('/guide')
+def guide_page():
+    return FileResponse(ROOT / 'web' / 'guide.html')
+
+
+@app.get('/api/guide')
+def guide_playback(scenario: str = DEMO):
+    from .guide import playback
+    if scenario not in SCENARIOS:
+        raise HTTPException(404, "Unknown scripted scenario")
+    return playback(scenario)

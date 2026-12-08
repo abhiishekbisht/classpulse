@@ -1,0 +1,11 @@
+{
+  "room": "Example room",
+  "coordinate_space": "normalized_0_to_1",
+  "teaching_zone": [[0.30, 0.08], [0.70, 0.08], [0.72, 0.48], [0.28, 0.48]],
+  "seating_zone": [[0.08, 0.38], [0.92, 0.38], [0.96, 0.94], [0.04, 0.94]],
+  "entrance_exit_line": {
+    "start": [0.92, 0.30],
+    "end": [0.92, 0.88],
+    "positive_direction": "entry"
+  }
+}

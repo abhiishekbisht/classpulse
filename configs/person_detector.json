@@ -1,0 +1,22 @@
+{
+  "identifier": "ultralytics-yolo11n-coco-person",
+  "version": "8.2.100",
+  "backend": "ultralytics",
+  "checkpoint": "artifacts/models/yolo11n.pt",
+  "label": "person",
+  "class_id": 0,
+  "task": "detect",
+  "sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+  "candidate_confidence": 0.25,
+  "nms_iou": 0.7,
+  "image_size": 640,
+  "provenance": {
+    "source_url": "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt",
+    "asset_release": "v8.3.0",
+    "source_manifest": "artifacts/asset_manifest.json",
+    "publisher_hash_verified": false,
+    "checkpoint_training_library_version": "8.2.100",
+    "checkpoint_license": "AGPL-3.0",
+    "usage_permission": "unverified; confirm project license compatibility or other permission before real inference"
+  }
+}

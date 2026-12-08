@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "primary_model": "teacher_yolo11n_E02_recovered_v1",
+  "primary_sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515",
+  "generic_person_model": "ultralytics-yolo11n-coco-person",
+  "generic_person_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+  "profiles": {
+    "P0": {"description":"Original teacher-only operating configuration","teacher_candidate_confidence":0.449,"teacher_role_confidence":0.449,"teacher_nms_iou":0.7,"image_size":640,"sampling_fps":2,"person_enabled":false,"person_cadence":null},
+    "P1": {"description":"Teacher detector with low-confidence candidate retention","teacher_candidate_confidence":0.10,"teacher_role_confidence":0.449,"teacher_nms_iou":0.7,"image_size":640,"sampling_fps":2,"person_enabled":false,"person_cadence":null},
+    "P2": {"description":"Teacher detector plus generic person detection on each sampled frame","teacher_candidate_confidence":0.10,"teacher_role_confidence":0.449,"teacher_nms_iou":0.7,"image_size":640,"sampling_fps":2,"person_enabled":true,"person_cadence":1,"person_candidate_confidence":0.25,"person_nms_iou":0.7,"person_image_size":640,"association_iou":0.4,"minimum_containment":0.85,"max_center_distance":0.08,"max_relative_area":25,"ambiguity_margin":0.05},
+    "P3": {"description":"Teacher detector plus generic person detection at reduced cadence","teacher_candidate_confidence":0.10,"teacher_role_confidence":0.449,"teacher_nms_iou":0.7,"image_size":640,"sampling_fps":2,"person_enabled":true,"person_cadence":5,"person_candidate_confidence":0.25,"person_nms_iou":0.7,"person_image_size":640,"association_iou":0.4,"minimum_containment":0.85,"max_center_distance":0.08,"max_relative_area":25,"ambiguity_margin":0.05}
+  },
+  "note":"Experimental only. P0 remains the teacher-only behavior; do not make P2/P3 production defaults without authorized, independent evaluation and license clearance. P3 person detection runs on every fifth sampled teacher frame."
+}

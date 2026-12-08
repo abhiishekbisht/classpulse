@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "defaults": {
+    "baseline": "baseline",
+    "preferred_device": "mps",
+    "candidate_confidence": 0.10,
+    "role_confirmation_confidence": 0.449,
+    "tracking_association_iou": 0.35,
+    "visualization_bands": "unchanged"
+  },
+  "profiles": [
+    {"id":"baseline","image_size":640,"candidate_confidence":0.10,"role_confirmation_confidence":0.449,"nms_iou":0.70,"sampling_fps":2},
+    {"id":"cand_020","image_size":640,"candidate_confidence":0.20,"role_confirmation_confidence":0.449,"nms_iou":0.70,"sampling_fps":2},
+    {"id":"cand_030","image_size":640,"candidate_confidence":0.30,"role_confirmation_confidence":0.449,"nms_iou":0.70,"sampling_fps":2},
+    {"id":"img_800","image_size":800,"candidate_confidence":0.10,"role_confirmation_confidence":0.449,"nms_iou":0.70,"sampling_fps":2},
+    {"id":"img_960","image_size":960,"candidate_confidence":0.10,"role_confirmation_confidence":0.449,"nms_iou":0.70,"sampling_fps":2},
+    {"id":"nms_050","image_size":640,"candidate_confidence":0.10,"role_confirmation_confidence":0.449,"nms_iou":0.50,"sampling_fps":2},
+    {"id":"nms_060","image_size":640,"candidate_confidence":0.10,"role_confirmation_confidence":0.449,"nms_iou":0.60,"sampling_fps":2},
+    {"id":"fps_5","image_size":640,"candidate_confidence":0.10,"role_confirmation_confidence":0.449,"nms_iou":0.70,"sampling_fps":5},
+    {"id":"fps_10","image_size":640,"candidate_confidence":0.10,"role_confirmation_confidence":0.449,"nms_iou":0.70,"sampling_fps":10}
+  ],
+  "note": "Candidate settings only; no profile except the recorded 640/0.449/0.70 operating point is validated. Use on the same approved recording and report hardware, checksum, settings, latency and coverage. This is a small controlled matrix, not a Cartesian product."
+}

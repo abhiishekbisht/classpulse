@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "defaults": {"baseline": "baseline"},
+  "profiles": {
+    "baseline": {
+      "association_iou": 0.35,
+      "high_confidence_threshold": 0.449,
+      "low_confidence_threshold": 0.10,
+      "new_track_threshold": 0.10,
+      "confirmation_observations": 3,
+      "lost_track_retention_seconds": 8.0,
+      "occlusion_tolerance_seconds": 2.0,
+      "motion_consistency_per_second": 1.5,
+      "reassociation_ambiguity_margin": 0.10,
+      "source_observation_freshness_seconds": 8.0,
+      "interruption_gap_seconds": 2.5,
+      "max_track_history": 256,
+      "max_active_tracks": 256
+    },
+    "lost_4s": {"association_iou": 0.35, "high_confidence_threshold": 0.449, "low_confidence_threshold": 0.10, "new_track_threshold": 0.10, "confirmation_observations": 3, "lost_track_retention_seconds": 4.0, "occlusion_tolerance_seconds": 2.0, "motion_consistency_per_second": 1.5, "reassociation_ambiguity_margin": 0.10, "source_observation_freshness_seconds": 8.0, "interruption_gap_seconds": 2.5, "max_track_history": 256, "max_active_tracks": 256},
+    "lost_12s": {"association_iou": 0.35, "high_confidence_threshold": 0.449, "low_confidence_threshold": 0.10, "new_track_threshold": 0.10, "confirmation_observations": 3, "lost_track_retention_seconds": 12.0, "occlusion_tolerance_seconds": 2.0, "motion_consistency_per_second": 1.5, "reassociation_ambiguity_margin": 0.10, "source_observation_freshness_seconds": 8.0, "interruption_gap_seconds": 2.5, "max_track_history": 256, "max_active_tracks": 256},
+    "iou_030": {"association_iou": 0.30, "high_confidence_threshold": 0.449, "low_confidence_threshold": 0.10, "new_track_threshold": 0.10, "confirmation_observations": 3, "lost_track_retention_seconds": 8.0, "occlusion_tolerance_seconds": 2.0, "motion_consistency_per_second": 1.5, "reassociation_ambiguity_margin": 0.10, "source_observation_freshness_seconds": 8.0, "interruption_gap_seconds": 2.5, "max_track_history": 256, "max_active_tracks": 256},
+    "iou_045": {"association_iou": 0.45, "high_confidence_threshold": 0.449, "low_confidence_threshold": 0.10, "new_track_threshold": 0.10, "confirmation_observations": 3, "lost_track_retention_seconds": 8.0, "occlusion_tolerance_seconds": 2.0, "motion_consistency_per_second": 1.5, "reassociation_ambiguity_margin": 0.10, "source_observation_freshness_seconds": 8.0, "interruption_gap_seconds": 2.5, "max_track_history": 256, "max_active_tracks": 256}
+  },
+  "note": "Experimental values vary one tracking factor at a time. Sampling-rate profiles 2, 5, and 10 FPS remain in configs/inference_profiles.json. No tracking profile is selected as optimal."
+}

@@ -1,0 +1,25 @@
+{
+  "operating_points":{"confidence":[0.05,0.2,0.4,0.5,0.6,0.7,0.8,0.9],"nms":[0.4,0.6,0.8],"min_recall":0.8,"max_negative_frame_fp":2},
+  "ablations":{
+    "A":{"tracking":false,"context":false,"person":false,"verifier":false},
+    "B":{"tracking":true,"context":false,"person":false,"verifier":false},
+    "C":{"tracking":true,"context":true,"person":false,"verifier":false},
+    "D":{"tracking":true,"context":false,"person":true,"verifier":false},
+    "E":{"tracking":true,"context":false,"person":false,"verifier":true},
+    "F":{"tracking":true,"context":true,"person":true,"verifier":true}
+  },
+  "tournament":["E01","E02","SCB5-YOLOv7-external-backend","YOLO11s-if-trained"],
+  "deployment":{"pixels":[640,800,960],"devices":["cpu","mps","coreml-if-compatible"],"crop":["full","calibrated-room"],"cadence":["fixed","adaptive"]},
+  "training_runs": {
+    "E01": {
+      "run": "runs/detect/artifacts/training/teacher_nano_smoke",
+      "export": "artifacts/models/trained/teacher_nano_baseline.pt",
+      "sha256": "9f574ef0e607015cbe5eda749d4a21112d303d16434a3a8f1c7b9968f9aef33b"
+    },
+    "E02": {
+      "run": "artifacts/training/E02_yolo11n_full",
+      "export": "artifacts/models/trained/teacher_yolo11n_E02.pt",
+      "sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515"
+    }
+  }
+}

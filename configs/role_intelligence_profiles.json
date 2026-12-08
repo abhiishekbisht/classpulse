@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "defaults": {"baseline": "baseline"},
+  "profiles": {
+    "baseline": {
+      "mode": "baseline",
+      "window_seconds": 8.0,
+      "minimum_confidence": 0.43,
+      "ambiguity_margin": 0.10,
+      "continuity_bonus": 0.06,
+      "confirmation_observations": 3,
+      "evidence_bin_seconds": 0.5,
+      "release_contradiction_bins": 2,
+      "freshness_seconds": 8.0,
+      "release_score": 0.35,
+      "history_capacity": 256
+    },
+    "temporal_conservative": {
+      "mode": "temporal",
+      "window_seconds": 8.0,
+      "minimum_confidence": 0.43,
+      "ambiguity_margin": 0.10,
+      "continuity_bonus": 0.0,
+      "confirmation_observations": 3,
+      "evidence_bin_seconds": 0.5,
+      "release_contradiction_bins": 2,
+      "freshness_seconds": 2.0,
+      "release_score": 0.35,
+      "history_capacity": 256
+    },
+    "temporal_spatial": {
+      "mode": "temporal_spatial",
+      "window_seconds": 8.0,
+      "minimum_confidence": 0.43,
+      "ambiguity_margin": 0.10,
+      "continuity_bonus": 0.0,
+      "confirmation_observations": 3,
+      "evidence_bin_seconds": 0.5,
+      "release_contradiction_bins": 2,
+      "freshness_seconds": 2.0,
+      "release_score": 0.35,
+      "history_capacity": 256
+    }
+  },
+  "note": "baseline preserves legacy scoring. temporal_conservative and temporal_spatial are experimental and opt-in; neither is a validated improvement. Spatial context is bounded supporting evidence only. Scores are heuristic, not calibrated probabilities."
+}

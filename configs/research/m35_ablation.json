@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "milestone": "M3.5",
+  "references": {
+    "A_detector_only": {
+      "model": "teacher_yolo11n_E02_recovered_v1",
+      "sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515",
+      "candidate_confidence": 0.449,
+      "teacher_operating_threshold": 0.449,
+      "image_size": 640,
+      "nms_iou": 0.7,
+      "sampling_fps": 2,
+      "execution_mode": "cached predictions; detector-only policy path"
+    },
+    "B_tracked_production": {
+      "model": "teacher_yolo11n_E02_recovered_v1",
+      "sha256": "2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515",
+      "candidate_confidence": 0.1,
+      "teacher_operating_threshold": 0.449,
+      "image_size": 640,
+      "nms_iou": 0.7,
+      "sampling_fps": 2,
+      "tracking_profile": "baseline",
+      "role_profile": "baseline",
+      "contextual_role": true,
+      "person_association": false,
+      "behavioral_diagnostics": false,
+      "execution_mode": "cached predictions; current tracked production policy"
+    }
+  },
+  "comparisons": {
+    "A_detector_only": {
+      "reference": "A_detector_only",
+      "tracking": false,
+      "context": false,
+      "person": false,
+      "role_profile": "baseline",
+      "behavior": false
+    },
+    "B_tracked_production": {
+      "reference": "B_tracked_production",
+      "tracking": true,
+      "context": true,
+      "person": false,
+      "role_profile": "baseline",
+      "behavior": false
+    },
+    "C_temporal_conservative": {
+      "reference": "B_tracked_production",
+      "tracking": true,
+      "context": true,
+      "person": false,
+      "role_profile": "temporal",
+      "behavior": false
+    },
+    "D_temporal_spatial": {
+      "reference": "B_tracked_production",
+      "tracking": true,
+      "context": true,
+      "person": false,
+      "role_profile": "temporal_spatial",
+      "behavior": false
+    },
+    "E_person_association": {
+      "reference": "B_tracked_production",
+      "tracking": true,
+      "context": true,
+      "person": true,
+      "role_profile": "baseline",
+      "behavior": false
+    },
+    "F_behavior_off": {
+      "reference": "B_tracked_production",
+      "tracking": true,
+      "context": true,
+      "person": false,
+      "role_profile": "baseline",
+      "behavior": false
+    },
+    "F_behavior_on": {
+      "reference": "B_tracked_production",
+      "tracking": true,
+      "context": true,
+      "person": false,
+      "role_profile": "baseline",
+      "behavior": true
+    },
+    "G_cached_verifier_diagnostic": {
+      "reference": "B_tracked_production",
+      "tracking": true,
+      "context": true,
+      "person": false,
+      "role_profile": "baseline",
+      "behavior": false,
+      "verifier": true
+    }
+  },
+  "execution": {
+    "scenario_source": "tests.test_behavioral_intelligence.scenario_suite plus missing/stale calibration, irregular sampling, and leave/return variants generated from synthetic_cache",
+    "ground_truth_source": "scenario expected_teacher labels and per-frame teacher_boxes in existing synthetic_cache fixtures",
+    "ground_truth_scope": "synthetic only; no retrospective labels",
+    "warmup_iterations": 5,
+    "measured_iterations": 30,
+    "synthetic_person_input": "For person ablation, copy the same frame's synthetic teacher candidate boxes into person_predictions; this is an association-path stress fixture, not independent detector evidence.",
+    "device": "cpu",
+    "execution_mode": "cached_replay"
+  }
+}

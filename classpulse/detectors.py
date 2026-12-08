@@ -1,0 +1,187 @@
+"""Detector contract. Coordinates are pixel xyxy in the original source frame."""
+from __future__ import annotations
+
+import math
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+from time import perf_counter
+from typing import Callable, Mapping, Protocol, Sequence
+
+from .tracking import Box
+
+
+@dataclass(frozen=True)
+class Frame:
+    identifier: int
+    timestamp: float
+    image: object
+    decode_seconds: float = 0.0
+    skipped_frames: int = 0
+
+    def __post_init__(self) -> None:
+        if self.identifier < 0 or not math.isfinite(self.timestamp) or self.timestamp < 0:
+            raise ValueError("Invalid frame identifier or timestamp")
+        if not math.isfinite(self.decode_seconds) or self.decode_seconds < 0 or self.skipped_frames < 0:
+            raise ValueError("Invalid frame decode timing or skipped-frame count")
+
+
+@dataclass(frozen=True)
+class Prediction:
+    frame_id: int
+    timestamp: float
+    box: Box
+    model: str
+    version: str
+    label: str
+    confidence: float
+    provenance: str
+    track_id: str | None = None
+    contextual_score: float | None = None
+    class_id: int | None = None
+    coordinate_reference: str = "source_pixels_xyxy"
+
+    def __post_init__(self) -> None:
+        x1, y1, x2, y2 = self.box
+        if not all(map(math.isfinite, self.box)) or x1 >= x2 or y1 >= y2:
+            raise ValueError("Invalid pixel xyxy box")
+        if not 0 <= self.confidence <= 1:
+            raise ValueError("Invalid detector confidence")
+        if self.class_id is not None and self.class_id < 0:
+            raise ValueError("Class identifier must be non-negative")
+        if not self.coordinate_reference:
+            raise ValueError("Coordinate reference is required")
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    identifier: str
+    version: str
+    backend: str
+    checkpoint: Path
+    label: str
+    sha256: str | None = None
+    task: str | None = None
+    class_id: int | None = None
+
+    @classmethod
+    def from_config(cls, data: dict, root: Path) -> ModelSpec:
+        path = (root / data["checkpoint"]).resolve()
+        if not path.is_relative_to(root.resolve()):
+            raise ValueError("Configured checkpoint must be inside the project")
+        return cls(data["identifier"], data["version"], data["backend"], path, data["label"],
+                   data.get("sha256"), data.get("task"), data.get("class_id"))
+
+
+class Detector(Protocol):
+    def predict(self, frame: Frame) -> Sequence[Prediction]: ...
+
+
+class ModelError(RuntimeError):
+    """Invalid or unavailable model integration."""
+
+
+class LocalDetector:
+    def __init__(self, spec: ModelSpec, threshold: float, device: str,
+                 loader: Callable | None = None, *, candidate_threshold: float | None = None,
+                 resolution: int | None = None, nms_iou: float = .7):
+        if not 0 < threshold <= 1:
+            raise ValueError("Confidence threshold must be in (0, 1]")
+        self.spec = spec
+        self.threshold = threshold if candidate_threshold is None else candidate_threshold
+        if not math.isfinite(self.threshold) or not 0 < self.threshold <= 1:
+            raise ValueError("Candidate confidence threshold must be in (0, 1]")
+        self.device = device
+        self.loader = loader
+        self.resolution = None
+        self.model = None
+        self.class_id: int | None = None
+        self.actual_device: str | None = None
+        self.last_timing = {"preprocessing_ms": None, "inference_ms": None, "postprocessing_ms": None}
+        self.initialization_ms = 0.0
+        if not math.isfinite(nms_iou) or not 0 <= nms_iou <= 1:
+            raise ValueError("NMS IoU must be in [0, 1]")
+        self.nms_iou = nms_iou
+        if resolution is not None:
+            self.request_resolution(resolution)
+
+    def _load(self) -> None:
+        load_started = perf_counter()
+        spec = self.spec
+        if spec.backend != "ultralytics":
+            raise ModelError(f"{spec.backend} requires a separate compatible detector adapter")
+        if not spec.checkpoint.is_file() or spec.checkpoint.suffix.lower() != ".pt":
+            raise ModelError(f"Provide an existing trusted local .pt checkpoint for {spec.identifier}")
+        if spec.sha256 is not None:
+            with spec.checkpoint.open("rb") as stream:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            if actual != spec.sha256:
+                raise ModelError(f"Registered checkpoint checksum mismatch for {spec.identifier}")
+        try:
+            loader = self.loader
+            if loader is None:
+                from ultralytics import YOLO
+                loader = YOLO
+            model = loader(str(spec.checkpoint))
+            names = model.names
+            task = getattr(model, "task", None)
+        except (ImportError, OSError, RuntimeError, KeyError, AttributeError, ValueError, EOFError) as exc:
+            raise ModelError(f"Cannot load {spec.identifier}. Verify backend and checkpoint compatibility") from exc
+        pairs = names.items() if isinstance(names, Mapping) else enumerate(names)
+        ids = [int(i) for i, name in pairs if str(name).strip().lower() == spec.label]
+        if len(ids) != 1:
+            raise ModelError(f"Expected exactly one {spec.label!r} class for {spec.identifier}")
+        if spec.task is not None and task != spec.task:
+            raise ModelError(f"Expected {spec.task!r} task for {spec.identifier}; checkpoint reports {task!r}")
+        if spec.class_id is not None and ids[0] != spec.class_id:
+            raise ModelError(f"Expected {spec.label!r} class ID {spec.class_id} for {spec.identifier}; found {ids[0]}")
+        self.model, self.class_id = model, ids[0]
+        self.initialization_ms = (perf_counter() - load_started) * 1000
+
+    def request_resolution(self, pixels: int) -> None:
+        if pixels < 32 or pixels > 2048 or pixels % 32:
+            raise ValueError("Resolution must be a multiple of 32 between 32 and 2048")
+        self.resolution = pixels
+
+    def close(self) -> None:
+        """Release a loaded backend after its one-shot session has completed."""
+        self.model = None
+        if self.device == "mps":
+            try:
+                import torch
+                torch.mps.empty_cache()
+            except (ImportError, AttributeError, RuntimeError):
+                pass
+
+    def predict(self, frame: Frame) -> list[Prediction]:
+        if self.model is None:
+            self._load()
+        started = perf_counter()
+        result = self.model.predict(frame.image, conf=self.threshold, iou=self.nms_iou,
+                                    device=self.device, verbose=False,
+                                    **({"imgsz":self.resolution} if self.resolution else {}))[0]
+        elapsed_ms = (perf_counter() - started) * 1000
+        speed = getattr(result, "speed", {}) or {}
+        self.last_timing = {"preprocessing_ms": speed.get("preprocess"),
+                            "inference_ms": speed.get("inference", elapsed_ms),
+                            "postprocessing_ms": speed.get("postprocess")}
+        predictor = getattr(self.model, "predictor", None)
+        actual = getattr(predictor, "device", None) or getattr(self.model, "device", None)
+        self.actual_device = str(actual) if actual is not None else f"requested:{self.device} (backend did not report actual device)"
+        boxes = result.boxes
+        return [Prediction(frame.identifier, frame.timestamp, tuple(map(float, box)),
+                           self.spec.identifier, self.spec.version, self.spec.label,
+                           float(score), self.spec.backend, class_id=int(label))
+                for label, score, box in zip(boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist(), strict=True)
+                if int(label) == self.class_id]
+
+
+class SyntheticDetector:
+    def __init__(self, frames: Mapping[int, Sequence[Prediction]]):
+        self.frames = frames
+
+    def predict(self, frame: Frame) -> Sequence[Prediction]:
+        rows = self.frames.get(frame.identifier, ())
+        if any(row.timestamp != frame.timestamp or row.frame_id != frame.identifier for row in rows):
+            raise ValueError("Fixture prediction belongs to a different frame")
+        return rows

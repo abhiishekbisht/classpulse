@@ -1,0 +1,343 @@
+"""Contextual teacher candidate selection with explicit unknown states."""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+import math
+from typing import Deque
+
+from .tracking import MIN_ROLE_CONFIDENCE
+
+
+@dataclass(frozen=True)
+class CandidateEvidence:
+    track_id: str
+    timestamp: float
+    detector_confidence: float
+    teaching_zone: bool = False
+    at_front_of_room: bool = False
+    role_hint: float = 0.0
+    continuity_reliable: bool = True
+    spatial_reliability: float = 1.0
+    spatial_hint: float = 0.0
+    contradictory: bool = False
+    competing: bool = False
+
+    def __post_init__(self) -> None:
+        if (not self.track_id or not math.isfinite(self.timestamp) or self.timestamp < 0
+                or any(not math.isfinite(v) or not 0 <= v <= 1 for v in
+                       (self.detector_confidence, self.role_hint, self.spatial_reliability,
+                        self.spatial_hint))):
+            raise ValueError("candidate evidence values must be within [0, 1]")
+
+
+@dataclass(frozen=True)
+class TeacherDecision:
+    timestamp: float
+    track_id: str | None
+    confidence: float
+    status: str
+    candidate_scores: dict[str, float]
+    reason: str = "insufficient_teacher_evidence"
+    evidence: dict[str, dict] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RoleIntelligenceConfig:
+    """Experimental temporal evidence settings; baseline mode preserves legacy decisions."""
+    mode: str = "baseline"
+    window_seconds: float = 8.0
+    minimum_confidence: float = .43
+    ambiguity_margin: float = .10
+    continuity_bonus: float = .06
+    confirmation_observations: int = 3
+    evidence_bin_seconds: float = .5
+    release_contradiction_bins: int = 2
+    freshness_seconds: float = 2.0
+    release_score: float = .35
+    history_capacity: int = 256
+
+    def __post_init__(self):
+        if (self.mode not in {"baseline", "temporal", "temporal_spatial"}
+                or not math.isfinite(self.window_seconds) or self.window_seconds <= 0
+                or not math.isfinite(self.freshness_seconds) or self.freshness_seconds <= 0
+                or not math.isfinite(self.evidence_bin_seconds) or self.evidence_bin_seconds <= 0
+                or not 0 <= self.minimum_confidence <= 1
+                or not 0 <= self.release_score <= self.minimum_confidence
+                or not 0 <= self.ambiguity_margin <= 1
+                or not 0 <= self.continuity_bonus <= 1
+                or self.confirmation_observations < 1 or self.release_contradiction_bins < 1
+                or self.history_capacity < 1):
+            raise ValueError("invalid role intelligence configuration")
+
+
+@dataclass(frozen=True)
+class _TemporalObservation:
+    timestamp: float
+    bucket: int
+    score: float
+    raw_confidence: float
+    contradictory: bool
+    competing: bool = False
+    continuity_reliable: bool = True
+    spatial_reliability: float = 1.0
+
+
+class TeacherIntelligence:
+    """Aggregate recent candidate evidence, resolve competition, and retain role continuity."""
+    def __init__(self, *, window_seconds: float = 12.0, minimum_confidence: float = 0.62,
+                 ambiguity_margin: float = 0.12, continuity_bonus: float = 0.06, minimum_samples: int = 3,
+                 history_capacity: int = 256, config: RoleIntelligenceConfig | None = None) -> None:
+        if (minimum_samples < 1 or history_capacity < 1 or window_seconds <= 0
+                or not 0 <= minimum_confidence <= 1 or not 0 <= ambiguity_margin <= 1
+                or not 0 <= continuity_bonus <= 1):
+            raise ValueError("invalid intelligence configuration")
+        self.config = config or RoleIntelligenceConfig(
+            mode="baseline", window_seconds=window_seconds, minimum_confidence=minimum_confidence,
+            ambiguity_margin=ambiguity_margin, continuity_bonus=continuity_bonus,
+            confirmation_observations=minimum_samples, history_capacity=history_capacity,
+            release_score=min(.35, minimum_confidence))
+        self.minimum_samples = self.config.confirmation_observations
+        self.history_capacity = self.config.history_capacity
+        self.window_seconds = self.config.window_seconds
+        self.minimum_confidence = self.config.minimum_confidence
+        self.ambiguity_margin = self.config.ambiguity_margin
+        self.continuity_bonus = self.config.continuity_bonus
+        self._history: dict[str, Deque[tuple[float, float]]] = {}
+        self._temporal: dict[str, Deque[_TemporalObservation]] = {}
+        self._origins: dict[str, float] = {}
+        self._last_observation: dict[str, float] = {}
+        self._contradictions: dict[str, int] = {}
+        self._current: str | None = None
+
+    @staticmethod
+    def _score(e: CandidateEvidence) -> float:
+        # Context raises confidence but cannot make a very weak detection definitive.
+        contextual = (0.16 * float(e.teaching_zone) + 0.10 * float(e.at_front_of_room)
+                      + 0.12 * e.role_hint)
+        return min(1.0, 0.72 * e.detector_confidence + contextual)
+
+    def _temporal_score(self, e: CandidateEvidence) -> float:
+        score = self._score(e)
+        if self.config.mode == "temporal_spatial":
+            # Spatial evidence is capped support; occupancy cannot accumulate without limit.
+            score = min(1.0, score + min(.06, .06 * e.spatial_hint))
+        return score
+
+    def update(self, timestamp: float, evidence: list[CandidateEvidence]) -> TeacherDecision:
+        if self.config.mode in {"temporal", "temporal_spatial"}:
+            return self._update_temporal(timestamp, evidence)
+        return self._update_baseline(timestamp, evidence)
+
+    def _update_baseline(self, timestamp: float, evidence: list[CandidateEvidence]) -> TeacherDecision:
+        if timestamp < 0:
+            raise ValueError("timestamp must be non-negative")
+        visible = {e.track_id for e in evidence if e.timestamp == timestamp}
+        for e in evidence:
+            if e.timestamp > timestamp:
+                raise ValueError("evidence cannot be from the future")
+            history = self._history.setdefault(e.track_id, deque(maxlen=self.history_capacity))
+            if history and e.timestamp - history[-1][0] > self.window_seconds:
+                history.clear()
+            if e.detector_confidence < MIN_ROLE_CONFIDENCE:
+                history.clear()
+                if self._current == e.track_id:
+                    self._current = None
+            else:
+                history.append((e.timestamp, self._score(e)))
+        cutoff = timestamp - self.window_seconds
+        scores: dict[str, float] = {}
+        for track_id, history in list(self._history.items()):
+            while history and history[0][0] < cutoff:
+                history.popleft()
+            if history and track_id in visible:
+                scores[track_id] = sum(score for _, score in history) / len(history)
+            elif not history:
+                if self._current == track_id:
+                    self._current = None
+                del self._history[track_id]
+        ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+        if not ranked:
+            return TeacherDecision(timestamp, None, 0.0, "unknown_no_candidate", scores,
+                                   "insufficient_teacher_evidence")
+        leader, confidence = ranked[0]
+        second = ranked[1][1] if len(ranked) > 1 else 0.0
+        if leader == self._current:
+            confidence = min(1.0, confidence + self.continuity_bonus)
+        if confidence < self.minimum_confidence:
+            return TeacherDecision(timestamp, None, confidence, "unknown_low_confidence", scores,
+                                   "insufficient_teacher_evidence")
+        if len(ranked) > 1 and scores[leader] - second < self.ambiguity_margin:
+            return TeacherDecision(timestamp, None, confidence, "unknown_competing_candidates", scores,
+                                   "competing_candidates")
+        if len({t for t, _ in self._history[leader]}) < self.minimum_samples:
+            return TeacherDecision(timestamp, None, confidence, "teacher_candidate", scores,
+                                   "insufficient_teacher_evidence")
+        self._current = leader
+        return TeacherDecision(timestamp, leader, confidence, "teacher_selected", scores,
+                               "stable_teacher_evidence")
+
+    def _update_temporal(self, timestamp: float, evidence: list[CandidateEvidence]) -> TeacherDecision:
+        if not math.isfinite(timestamp) or timestamp < 0:
+            raise ValueError("timestamp must be finite and non-negative")
+        if any(e.timestamp > timestamp for e in evidence):
+            raise ValueError("evidence cannot be from the future")
+        current: dict[str, CandidateEvidence] = {e.track_id: e for e in evidence if e.timestamp == timestamp}
+        cfg = self.config
+        released_roles = set()
+        confirmed_tracks = set()
+        for track_id, item in current.items():
+            previous_observation = self._last_observation.get(track_id)
+            if (previous_observation is not None
+                    and item.timestamp - previous_observation > cfg.freshness_seconds):
+                self._temporal.get(track_id, deque()).clear()
+                self._contradictions[track_id] = 0
+                self._origins[track_id] = item.timestamp
+                if self._current == track_id:
+                    self._current = None
+            self._origins.setdefault(track_id, item.timestamp)
+            self._last_observation[track_id] = item.timestamp
+            bucket = math.floor((item.timestamp - self._origins[track_id]) / cfg.evidence_bin_seconds + 1e-9)
+            history = self._temporal.setdefault(track_id, deque(maxlen=cfg.history_capacity))
+            if history and history[-1].bucket == bucket:
+                # Multiple correlated predictions inside one source-time bin count once.
+                continue
+            is_contradiction = item.contradictory or not item.continuity_reliable
+            if is_contradiction:
+                if self._current == track_id:
+                    confirmed_tracks.add(track_id)
+                self._contradictions[track_id] = self._contradictions.get(track_id, 0) + 1
+                score = 0.0
+            elif item.competing:
+                score = 0.0
+            else:
+                self._contradictions[track_id] = 0
+                score = self._temporal_score(item) * item.spatial_reliability
+            history.append(_TemporalObservation(item.timestamp, bucket, score,
+                                                item.detector_confidence, is_contradiction,
+                                                item.competing, item.continuity_reliable,
+                                                item.spatial_reliability))
+            if (self._current == track_id
+                    and self._contradictions[track_id] >= cfg.release_contradiction_bins):
+                released_roles.add(track_id)
+                self._current = None
+                history.clear()
+
+        cutoff = timestamp - cfg.window_seconds
+        for track_id, history in list(self._temporal.items()):
+            while history and history[0].timestamp < cutoff:
+                history.popleft()
+            last_seen = self._last_observation.get(track_id)
+            if last_seen is None or timestamp - last_seen > cfg.freshness_seconds:
+                if self._current == track_id:
+                    self._current = None
+                del self._temporal[track_id]
+                self._last_observation.pop(track_id, None)
+                self._origins.pop(track_id, None)
+                self._contradictions.pop(track_id, None)
+
+        scores: dict[str, float] = {}
+        details: dict[str, dict] = {}
+        for track_id, history in self._temporal.items():
+            positives = [row for row in history if not row.contradictory and not row.competing
+                         and row.continuity_reliable]
+            if positives:
+                scores[track_id] = sum(row.score for row in positives) / len(positives)
+            details[track_id] = {
+                "raw_detector_confidence": current[track_id].detector_confidence if track_id in current else None,
+                "positive_time_bins": len(positives),
+                "positive_span_seconds": (positives[-1].timestamp - positives[0].timestamp) if len(positives) > 1 else 0.0,
+                "last_observation_age_seconds": timestamp - self._last_observation[track_id],
+                "missing_observation_seconds": (0.0 if track_id in current else
+                                                timestamp - self._last_observation[track_id]),
+                "raw_confidence_history": [row.raw_confidence for row in history],
+                "contradiction_bins": self._contradictions.get(track_id, 0),
+                "heuristic_role_score": scores.get(track_id),
+                "currently_observed": track_id in current,
+                "spatial_reliability": (history[-1].spatial_reliability if history else None),
+                "track_continuity_reliable": (history[-1].continuity_reliable if history else None),
+                "competing": any(row.competing for row in history),
+            }
+
+        # Expired histories are removed above. Missing detections are uncertainty, never a negative vote.
+        if not current:
+            if self._current is None and not self._temporal:
+                return TeacherDecision(timestamp, None, 0.0, "role_evidence_expired",
+                                       scores, "role_confirmation_expired", details)
+            return TeacherDecision(timestamp, None, 0.0, "temporarily_uncertain",
+                                   scores, "missing_candidate_observation", details)
+
+        competing = any(item.competing for item in current.values())
+        if competing:
+            self._current = None
+            return TeacherDecision(timestamp, None, 0.0, "unknown_competing_candidates",
+                                   scores, "competing_candidates", details)
+        continuity_unreliable = any(not item.continuity_reliable for item in current.values())
+        if continuity_unreliable:
+            return TeacherDecision(timestamp, None, 0.0, "temporarily_uncertain",
+                                   scores, "unreliable_track_continuity", details)
+        contradicted = [tid for tid, item in current.items() if item.contradictory]
+        if contradicted:
+            released = any(tid in released_roles for tid in contradicted)
+            uncertain_confirmed = any(tid in confirmed_tracks for tid in contradicted)
+            return TeacherDecision(timestamp, None, 0.0,
+                                   "disputed_role" if released else
+                                   "temporarily_uncertain" if uncertain_confirmed else "candidate_rejected",
+                                   scores, "contradictory_observations" if released else "contradictory_observation",
+                                   details)
+
+        if self._current in current and scores.get(self._current, 0.0) < cfg.release_score:
+            score = scores.get(self._current, 0.0)
+            self._current = None
+            return TeacherDecision(timestamp, None, score, "disputed_role", scores,
+                                   "contradictory_observations", details)
+
+        eligible = []
+        for track_id, score in scores.items():
+            history = self._temporal[track_id]
+            positives = [row for row in history if not row.contradictory and not row.competing
+                         and row.continuity_reliable]
+            span = positives[-1].timestamp - positives[0].timestamp if len(positives) > 1 else 0.0
+            required_span = max(0, cfg.confirmation_observations - 1) * cfg.evidence_bin_seconds
+            decision_threshold = cfg.release_score if track_id == self._current else cfg.minimum_confidence
+            if (track_id in current and len(positives) >= cfg.confirmation_observations
+                    and span + 1e-9 >= required_span and score >= decision_threshold):
+                eligible.append((track_id, score))
+        eligible.sort(key=lambda row: row[1], reverse=True)
+        if not eligible:
+            return TeacherDecision(timestamp, None, max(scores.values(), default=0.0),
+                                   "candidate_accumulating", scores,
+                                   "insufficient_teacher_evidence", details)
+        leader, score = eligible[0]
+        if len(eligible) > 1 and eligible[0][1] - eligible[1][1] < cfg.ambiguity_margin:
+            self._current = None
+            return TeacherDecision(timestamp, None, score, "unknown_competing_candidates",
+                                   scores, "competing_candidates", details)
+        self._current = leader
+        return TeacherDecision(timestamp, leader, score, "teacher_selected",
+                               scores, "stable_teacher_evidence", details)
+
+    def invalidate(self, track_id: str) -> None:
+        self._history.pop(track_id, None)
+        self._temporal.pop(track_id, None)
+        self._origins.pop(track_id, None)
+        self._last_observation.pop(track_id, None)
+        self._contradictions.pop(track_id, None)
+        if self._current == track_id:
+            self._current = None
+
+    def support_start(self, track_id: str) -> float:
+        """Earliest retained direct evidence for the current role decision."""
+        if self.config.mode in {"temporal", "temporal_spatial"}:
+            return next(row.timestamp for row in self._temporal[track_id]
+                        if not row.contradictory and not row.competing and row.continuity_reliable)
+        return self._history[track_id][0][0]
+
+    def reset_role(self) -> None:
+        """Discard all role evidence at the lecture boundary."""
+        self._history.clear()
+        self._temporal.clear()
+        self._origins.clear()
+        self._last_observation.clear()
+        self._contradictions.clear()
+        self._current = None

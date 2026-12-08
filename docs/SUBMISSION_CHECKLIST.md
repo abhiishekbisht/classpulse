@@ -1,0 +1,77 @@
+# Competition submission checklist
+
+## Outstanding validation and external readiness
+
+Engineering implementation and software test status are tracked separately from empirical validation and outside dependencies. The M3.4 lightweight regression run is **170 passed, 0 failed, 0 skipped**. Do not describe pending capabilities as field-tested.
+
+- [x] **MPS runtime availability:** M3.4 actual-device check ran E02 and generic YOLO11n on MPS using generated blank images; this is not field optimization/accuracy evidence.
+- [ ] **Project-level Ultralytics license decision:** local private AGPL research inference was exercised with explicit acknowledgment. Before distribution or network deployment, choose an AGPL-compliant release/source-offer plan or obtain written separate Ultralytics terms; no decision or agreement was made.
+- [ ] **SCB5 dataset and checkpoint rights:** obtain written permission for data, source footage, annotations, supplied YOLOv7 checkpoint, derivative weights and intended competition/distribution/network use. A draft request is at `docs/SCB5_PERMISSION_REQUEST.md`; it has not been sent.
+- [ ] **SCB5 provenance and annotations:** verify recording/room grouping and review duplicate, clipped and quarantined annotations before group-disjoint evaluation.
+- [ ] **Real ByteTrack backend verification:** BoxMOT is not installed; verify an authorized compatible backend if ByteTrack is required.
+- [ ] **Authorized exam-hall footage:** obtain valid authorization and a suitable recording before diagnostic use; none was processed for M3.2B/C.
+- [ ] **Independent college-domain detection accuracy:** evaluate with authorized, exhaustively reviewed, recording/room-disjoint data including verified teacher-absent examples.
+- [ ] **Real lecture-level event and reporting accuracy:** evaluate arrival/departure events, report timing, unknown coverage and presence ratios against independent lecture ground truth.
+- [ ] **Independent conditional-verifier evaluation:** the opt-in interface is synthetic-tested but is not connected to production or backed by a separate cleared verifier checkpoint.
+- [ ] **M3.2A optimization validation:** compare profiles on the same authorized independent recording and report actual device, latency, memory, coverage and reviewed errors.
+- [ ] **M3.2B authorized dual-model evaluation:** synthetic blank-image MPS model smoke passed; real classroom video remains gated on recording authorization and the relevant use terms.
+- [ ] **M3.2C real tracking evaluation:** evaluate trajectories, occlusion, identity switches/fragmentation and event attribution on authorized labeled data.
+
+These items are validation/readiness gates, not reasons to downgrade completed engineering or automated verification milestones.
+
+- [ ] Source code, configuration and instructions reviewed on a clean checkout. Include required license and attribution notices.
+- [ ] Dependency versions and platform captured after E02 completion. Reproduce the application without the training environment.
+- [ ] Dataset manifests include permissions, annotation provenance, reviewed negatives, class maps, recording and classroom groups, and leakage audit results. Keep independent test labels and recordings separate.
+- [ ] Completed frozen teacher weights registered with checksum, source, class map and permitted redistribution terms. Verify the selected artifact after training finishes.
+- [ ] Evaluation reports include standard mAP, fixed-threshold precision/recall, adult classroom and hard-negative conditions, coverage, latency, report and timing errors, ratio error, and uncertainty. Clearly label validation, independent test and simulated results.
+- [ ] Technical documentation includes architecture, setup, model/data cards, calibration, policy boundaries, known limitations, reproducible experiment commands and review workflow.
+- [ ] Demonstration uses a clearly labelled scripted session and, when authorized and validated, recorded footage. Verify controls, reports, evidence, exports and failure states in a browser.
+- [ ] Confirm organiser-specific submission format, delivery location, deadlines and rights requirements before packaging.
+
+## Evidence available for the demonstration
+
+- [x] Guided route, seven scripted scenarios and timed viva script are included.
+- [x] Synthetic API replay checks cover a preliminary report, a final summary, a report revision and isolated session histories.
+- [x] Displayed E01 epoch 3 and E02 epoch 6 validation values checked against their respective results CSVs.
+- [ ] Rehearse the five-minute script in a browser on the presentation machine, including keyboard controls, report inspection and return to the dashboard.
+- [ ] Attach the independent evaluation and permitted model/data provenance before making field-performance claims.
+
+## M3.5 component-ablation status
+
+- [x] Existing cached replay and adversarial synthetic scenario collection compared under distinct detector-only and tracked references; all scenario denominators retained.
+- [x] Human-readable, machine-readable, and chart outputs generated under ignored `artifacts/research/M3.5/`.
+- [x] Application actual-video monitor now uses the same selected model and baseline inference/tracking/role profiles as the CLI; one regression test covers the shared baseline configuration.
+- [ ] Independent college-domain role/detection validation. Synthetic ablation cannot establish real accuracy.
+- [ ] Independently reviewed event and lecture presence truth for event attribution, timestamp, duration and ratio error evaluation.
+- [ ] Authorized real-video CPU/MPS and P2/P3 cadence/resource benchmarking on the target 8 GB M2.
+- [ ] Resolve Ultralytics AGPL project distribution/network terms, SCB5 dataset/checkpoint permissions, and footage authorization before their relevant uses.
+
+Keep the provisional RC as selected E02 plus the existing tracked baseline. Do not treat unmeasured/permission-gated components as validated or selected.
+
+## M4 lecture and reporting verification
+
+- [x] Preserve documented policy boundaries and add inclusive grace/deadline, departure and exact 75% tests.
+- [x] Verify the report correction when arrival was observed before the deadline but confirmed afterward; preserve the not-attended-at-deadline outcome for an arrival that physically occurs later.
+- [x] Add independent synthetic interval/event truth and separate conditional reporting-engine metrics from integrated role-inference behavior.
+- [x] Record machine-readable and human-readable outputs under `artifacts/research/M4/`.
+- [ ] Locate the authoritative competition statement and confirm ambiguous absence-coverage, report-field and confidence-band requirements.
+- [ ] Obtain authorized, independently annotated college lectures and measure arrival/departure/return attribution, report latency, presence duration/ratio and role errors.
+- [ ] Resolve relevant model/data/footage permissions and any required optional runtime dependencies before field evaluation.
+
+M4 synthetic evaluation command: `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m ml.m4_lecture_eval`. It does not load weights or process video. Its zero error results are arithmetic checks conditional on hand-authored correct observation intervals; they are not classroom accuracy claims. `teacher_yolo11n_E02_recovered_v1` remains selected with checksum `2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515`; checkpoint and original training data were not changed. Historical checkpoint/training provenance remains uncertain.
+
+Automated suite: **180 passed, 0 failed, 0 skipped**; nine M4 tests were added to the prior 171-test baseline. Engineering implementation and automated verification **PASS**; experimental validation **synthetic PASS / real-world PENDING**; external dependency readiness **UNRESOLVED**.
+
+## M5 application integration and outstanding validation
+
+- [x] Local loopback FastAPI dashboard startup, health preflight, SQLite initialization, selected-model/checkpoint identity checks, and static-asset checks.
+- [x] Synthetic API lifecycle/report regression: monitor start and completion, persisted session and final report, report retrieval/export, source-mode and timetable metadata, health, and actionable invalid/corrupt session handling.
+- [x] Source-only ignore policy prepared for local Git; private datasets/recordings, credentials, weights, generated artifacts/runtime, notebooks, and authorization evidence excluded. No remote or push.
+- [x] Full lightweight regression: 188 passed, 0 failed, 0 skipped; dashboard inline JavaScript syntax check passed.
+- [ ] Browser acceptance checklist: open local dashboard, inspect health, select an authorized recording/model/mode, start and stop/completion, inspect source/device/coverage/events, review report and export, then start an independent scheduled session. Browser automation was not run because local-origin access permission was declined.
+- [ ] Verify latest MPS availability and actual device on authorized field workload; no M5 neural inference or inference-memory measurement was performed.
+- [ ] Resolve generic YOLO/Ultralytics project distribution or network-use licensing and SCB5 dataset/checkpoint/derivative permissions.
+- [ ] Obtain authorized exam-hall footage and independent college-domain detection labels; evaluate real lecture event/report accuracy.
+- [ ] Verify optional ByteTrack backend against its installed real implementation.
+
+Registered E02 remains selected with SHA-256 `2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515`; historical checkpoint/training provenance remains uncertain. Synthetic API tests are not field accuracy evidence. M5 implementation and automated verification pass; experimental validation remains pending; external readiness remains unresolved.
