@@ -44,7 +44,7 @@ read -r 'DEPLOY_CONF?Frozen confidence selected on validation: '
 .venv/bin/python -m uvicorn classpulse.server:app --host 127.0.0.1 --port 8000
 ```
 
-The independent YAML must have a separate test split. The calibration file must describe this room. Omit --calibration for recordings without calibrated doorway coverage. For dashboard-managed recording sessions place approved MP4s in private-data/recordings and use Live monitoring. The dashboard worker uses CPU and its default 0.6 threshold. For a chosen deployment threshold use the CLI above. For rollback run `.venv/bin/python -m classpulse.registry "$PREVIOUS_REGISTERED_VERSION"` with an existing version.
+The independent YAML must have a separate test split. The calibration file must describe this room. Omit --calibration for recordings without calibrated doorway coverage. For dashboard-managed recording sessions place approved MP4s in private-data/recordings and use Live monitoring. The dashboard loads the shared registered model and baseline inference/tracking/role profiles and offers explicit CPU or MPS selection; actual device is available only after successful neural inference. Check `/api/health` before starting. For a chosen deployment threshold use the CLI above. For rollback run `.venv/bin/python -m classpulse.registry "$PREVIOUS_REGISTERED_VERSION"` with an existing version.
 
 ## Accuracy research after activation
 
