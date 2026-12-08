@@ -9,7 +9,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-PURPOSES = {"media_validation", "local_playback", "lecture_analysis", "evidence_retention", "evidence_export"}
+PURPOSES = {
+    "media_validation",
+    "local_playback",
+    "lecture_analysis",
+    "evidence_retention",
+    "evidence_export",
+    "exam_diagnostics",
+}
 GENERATED = "application_generated_test"
 
 
@@ -59,6 +66,11 @@ class Access:
     def allows_evidence_retrieval(self):
         return ("evidence_retention" in self.purposes and
                 self.recording_kind in ("lecture", "generated_fixture"))
+
+    @property
+    def allows_exam_diagnostics(self):
+        return ("exam_diagnostics" in self.purposes and
+                self.recording_kind in ("exam", "generated_fixture"))
 
 
 def recording_access(root, row):

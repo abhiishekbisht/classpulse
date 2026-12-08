@@ -94,6 +94,7 @@ class RecordingCatalog:
                     can_analyze=access.allows_lecture and status == "validated",
                     can_play="local_playback" in access.purposes and status == "validated",
                     can_retain_evidence=access.allows_evidence_capture and status == "validated",
+                    can_diagnose_exam=access.allows_exam_diagnostics and status == "validated",
                     processing_status=status, recording_type="blank fixture" if row["source"] == GENERATED else access.recording_kind,
                     resolution=[width, height] if width and height else None, validation=message,
                     **{key: result.get(key) for key in fields})
@@ -224,6 +225,25 @@ class RecordingCatalog:
                                  evidence_allowed=access.allows_evidence_capture,
                                  evidence_retention_days=access.retention_days,
                                  evidence_valid_until=access.valid_until)
+
+    @contextmanager
+    def exam_diagnostic(self, ident):
+        with self._authorized(ident, "exam_diagnostics") as (row, stream, access):
+            if not access.allows_exam_diagnostics:
+                raise RecordingError(403, "Exam diagnostic inference requires exam_diagnostics authorization.")
+            result = json.loads(row["result"]) if row["result"] else {}
+            if not result.get("valid") or result["checksum"] != access.checksum:
+                raise RecordingError(409, "Validate the approved recording before running exam diagnostics.")
+
+            def check_access():
+                current = recording_access(self.root, row)
+                if current != access:
+                    raise RecordingError(403, "Recording permission expired, changed or was revoked. Diagnostic stopped.")
+                if result["fingerprint"] != fingerprint(stream):
+                    raise RecordingError(409, "Recording changed after validation. Diagnostic stopped.")
+
+            check_access()
+            yield AnalysisSource(f"/dev/fd/{stream.fileno()}", result["duration"], check_access)
 
     def require_evidence_access(self, ident: str):
         row = self._row(ident)

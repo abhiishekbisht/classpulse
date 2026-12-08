@@ -44,6 +44,11 @@ async def single_worker(app: FastAPI):
                 if monitor.worker and monitor.worker.is_alive():
                     monitor.active.cancel.set()
                     monitor.worker.join()
+            with exam_runner.lock:
+                if exam_runner.worker and exam_runner.worker.is_alive():
+                    if exam_runner.cancel:
+                        exam_runner.cancel.set()
+                    exam_runner.worker.join()
 
 
 app=FastAPI(title='ClassPulse AI', lifespan=single_worker)
@@ -100,7 +105,7 @@ def startup_health():
             issues.append("No baseline inference profile is configured.")
     except (OSError,KeyError,TypeError,ValueError,json.JSONDecodeError) as exc:
         issues.append(f"Inference profile preflight failed: {exc}; inspect configs/inference_profiles.json.")
-    for asset in (ROOT/'web'/'index.html',ROOT/'web'/'guide.html'):
+    for asset in (ROOT/'web'/'index.html',ROOT/'web'/'guide.html',ROOT/'web'/'styles.css',ROOT/'web'/'app.js'):
         if not asset.is_file():
             issues.append(f"Required web asset is missing: {asset}")
     if sys.version_info < (3,11):
@@ -119,6 +124,16 @@ def health():
 @app.get('/')
 def index():
     return FileResponse(ROOT/'web'/'index.html')
+
+@app.get('/static/{asset_name}')
+def web_asset(asset_name: str):
+    if asset_name not in {'styles.css', 'app.js'}:
+        raise HTTPException(404, 'Asset not found')
+    path = ROOT / 'web' / asset_name
+    if not path.is_file():
+        raise HTTPException(404, 'Asset not found')
+    media = 'text/css; charset=utf-8' if asset_name.endswith('.css') else 'application/javascript; charset=utf-8'
+    return FileResponse(path, media_type=media)
 
 @app.get('/api/demo')
 def demo(scenario: str = "early-return"):
@@ -187,7 +202,53 @@ def timetable():
 
 @app.get('/api/evaluation')
 def evaluation():
-    return {'available': False, 'metrics': None, 'message': 'SCB5 validation from training CSVs (precision / recall / mAP50 / mAP50–95): E01 76.38 / 72.07 / 77.64 / 47.69%. E02 epoch 6 interim 84.9 / 81.6 / 87.7 / 61.2%. Independent college evaluation pending.'}
+    selected_path = ROOT / 'configs' / 'selected-model.json'
+    if not selected_path.is_file():
+        return {
+            'available': False,
+            'metrics': None,
+            'independent_field_evaluation': {'available': False, 'message': 'Independent college evaluation pending (F03).'},
+            'message': 'Selected model registry missing; no evaluation results available.',
+        }
+    try:
+        selected = json.loads(selected_path.read_text())
+        version = selected['version']
+        reg_path = ROOT / 'configs' / 'models' / f'{version}.json'
+        details = json.loads(reg_path.read_text()) if reg_path.is_file() else selected
+        metrics = details.get('metrics') or selected.get('metrics') or {}
+        std = metrics.get('standard') or {}
+        op = metrics.get('operating_point') or {}
+        prov = metrics.get('provenance') or {}
+        msg = (
+            f"Selected {version}: SCB5 validation ({std.get('images', 0)} images / "
+            f"{std.get('ground_truth_instances', 0)} teacher instances) "
+            f"Precision {std.get('precision', 0)*100:.2f}%, Recall {std.get('recall', 0)*100:.2f}%, "
+            f"mAP50 {std.get('map50', 0)*100:.2f}%, mAP50–95 {std.get('map50_95', 0)*100:.2f}%. "
+            f"Independent unseen college evaluation remains pending."
+        )
+        return {
+            'available': bool(std or op),
+            'selected_model': {
+                'identifier': details.get('identifier'),
+                'version': version,
+                'checkpoint': details.get('checkpoint'),
+                'sha256': details.get('sha256'),
+            },
+            'metrics': metrics,
+            'independent_field_evaluation': {
+                'available': False,
+                'status': prov.get('independent_college_accuracy', 'not evaluated'),
+                'message': 'Independent unseen institutional classroom accuracy, specificity, and lecture-level error remain pending (F03).',
+            },
+            'message': msg,
+        }
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        return {
+            'available': False,
+            'metrics': None,
+            'independent_field_evaluation': {'available': False, 'message': 'Independent college evaluation pending.'},
+            'message': f'Unable to read selected model metrics: {exc}',
+        }
 
 @app.get('/api/reports')
 def reports(source: Literal["demo", "actual","monitor"] = "demo", scenario: str = "early-return"):
@@ -425,8 +486,106 @@ def session_history_detail(session_id: str):
 
 from pydantic import BaseModel, Field
 from .monitor import Monitor, DEMO, SCENARIOS
+from .exam_diagnostics import ExamDiagnosticRunner, SYNTHETIC_EXAM_FIXTURE
 
 monitor = Monitor(ROOT)
+exam_runner = ExamDiagnosticRunner(
+    ROOT,
+    busy_guard=lambda: bool(monitor.worker and monitor.worker.is_alive()),
+    root_provider=lambda: ROOT,
+)
+
+
+class ExamStartRequest(BaseModel):
+    recording_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    source: str | None = None
+    device: Literal["mps", "cpu"] | None = None
+    sample_fps: float = Field(default=2.0, ge=0.2, le=10.0)
+    max_seconds: float | None = Field(default=None, gt=0, le=14400)
+
+
+@app.get('/api/exam-diagnostics/options')
+def exam_diagnostic_options():
+    eligible = [row for row in recording_catalog().list() if row.get("can_diagnose_exam")]
+    selection = ROOT / "configs/selected-model.json"
+    version = json.loads(selection.read_text())["version"] if selection.exists() else None
+    return {
+        "fixture": SYNTHETIC_EXAM_FIXTURE,
+        "eligible_recordings": eligible,
+        "selected_model": version,
+        "disclaimer": "Exam-hall multi-candidate diagnostic only; never emits lecture attendance/punctuality reports.",
+    }
+
+
+@app.post('/api/exam-diagnostics', status_code=202)
+def start_exam_diagnostic(request: ExamStartRequest):
+    try:
+        if request.source and request.recording_id:
+            raise HTTPException(422, "Choose one recording_id or synthetic fixture source.")
+        source = request.recording_id or request.source or SYNTHETIC_EXAM_FIXTURE
+        if source != SYNTHETIC_EXAM_FIXTURE and not re.fullmatch(r"[0-9a-f]{32}", source):
+            raise HTTPException(422, "Choose an authorized exam recording ID or the synthetic exam fixture.")
+        diag_id = exam_runner.start(
+            source,
+            device=request.device,
+            sample_fps=request.sample_fps,
+            max_seconds=request.max_seconds,
+        )
+        return {"diagnostic_id": diag_id}
+    except RecordingError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, KeyError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get('/api/exam-diagnostics')
+def exam_diagnostic_status():
+    return exam_runner.status()
+
+
+@app.post('/api/exam-diagnostics/{diagnostic_id}/stop')
+def stop_exam_diagnostic(diagnostic_id: str):
+    try:
+        return exam_runner.stop(diagnostic_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown exam diagnostic run") from exc
+
+
+@app.get('/api/exam-diagnostics/{diagnostic_id}/export')
+def export_exam_diagnostic(diagnostic_id: str, format: Literal["json", "csv"] = "json"):
+    import csv
+    import io
+    from fastapi.responses import PlainTextResponse
+
+    run_data = exam_runner.get_run(diagnostic_id)
+    if run_data is None:
+        raise HTTPException(404, "Exam diagnostic run not found")
+    if format == "json":
+        return run_data
+    timeline = run_data.get("full_timeline") or run_data.get("timeline") or []
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "diagnostic_id", "source_id", "source_mode", "relative_seconds",
+        "source_pts_seconds", "frame_index", "candidate_count",
+        "highest_confidence", "track_ids", "candidates_json",
+    ])
+    for item in timeline:
+        writer.writerow([
+            run_data.get("diagnostic_id"),
+            run_data.get("source_id"),
+            run_data.get("source_mode"),
+            item.get("t"),
+            item.get("source_pts_seconds"),
+            item.get("frame_index"),
+            item.get("candidate_count"),
+            item.get("highest_confidence"),
+            ";".join(item.get("track_ids") or []),
+            json.dumps(item.get("candidates") or []),
+        ])
+    return PlainTextResponse(output.getvalue(), media_type="text/csv")
 
 
 class StartRequest(BaseModel):
@@ -481,6 +640,8 @@ def start_monitor(request: StartRequest):
             if assignment.get("monitoring_mode", "recorded_neural") != selected_mode:
                 raise ValueError("Source and scheduled monitoring mode differ.")
             options["duration"] = scheduled_duration(assignment)
+        if exam_runner.worker and exam_runner.worker.is_alive():
+            raise RuntimeError("Exam diagnostic worker is running; wait or stop it before starting lecture analysis.")
         session_id = monitor.start(**options, assignment=assignment)
         return dict(session_id=session_id)
     except RuntimeError as exc:

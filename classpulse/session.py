@@ -330,6 +330,10 @@ class Session:
         last_raw_detected = None
         last_raw_box = None
         last_sub_threshold = 0
+        last_detections: list[dict] = []
+        last_frame_size: tuple[int | None, int | None] = (None, None)
+        last_pts_seconds: float | None = None
+        recent_frames: deque[dict] = deque(maxlen=25)
         last_end = 0.
         previous = -1.
         last_flush = -1.
@@ -434,12 +438,14 @@ class Session:
                         ensure_frame(record, "return", ret_t, candidate_packets.get(round(float(ret_t), 6)))
             return attached_any
 
-        def publish(now, role_score, role_detected, *, sampled=False, raw_detected=None, raw_score=None, raw_box=None, sub_threshold=0):
+        def publish(now, role_score, role_detected, *, sampled=False, raw_detected=None, raw_score=None, raw_box=None, sub_threshold=0, detections=None, frame_size=(None, None), source_video_seconds=None):
             result = lecture.snapshot(now)
             frame_detected = raw_detected if sampled else None
             frame_conf = raw_score if sampled else None
             teacher_present = "N/A" if frame_detected is None else ("YES" if frame_detected else "NO")
             active = tracker.tracks.get(latest_track if (role_detected or (pending and pending[1] == State.INFERRED)) else None)
+            frame_detections = list(detections or []) if sampled else []
+            fw, fh = frame_size if sampled else (None, None)
             result.update(
                 first_teacher_observation=first_observation,
                 doorway_entry=doorway_entry,
@@ -447,6 +453,7 @@ class Session:
                 arrival_basis=arrival_basis,
                 track_id=active.track_id if active else None,
                 observation_state=pending[1].value if (sampled and pending) else "no_data",
+                recent_frames=list(recent_frames),
                 negative_evidence={
                     "confirmed": negative_evidence_confirmed,
                     "rule": "consecutive_healthy_empty_frames",
@@ -465,6 +472,10 @@ class Session:
                     confidence_percent=round(frame_conf * 100.0, 1) if frame_conf is not None else None,
                     confidence_color=_confidence_band(frame_conf),
                     bounding_box_xyxy=list(raw_box) if (frame_detected and raw_box is not None) else None,
+                    detections=frame_detections,
+                    frame_width=fw,
+                    frame_height=fh,
+                    source_video_seconds=source_video_seconds if sampled else None,
                     role_confirmed=bool(role_detected) if sampled else False,
                     confirmed_role_confidence=role_score if (sampled and role_detected) else None,
                     confirmed_role_track_id=active.track_id if (sampled and role_detected and active) else None,
@@ -1051,6 +1062,34 @@ class Session:
             pending = (t, state)
             last_role_score = role_score
             last_role_detected = detected
+            shape = getattr(frame, "shape", None)
+            last_frame_size = (int(shape[1]), int(shape[0])) if shape is not None and len(shape) >= 2 else (None, None)
+            last_pts_seconds = getattr(packet, "source_pts_seconds", None)
+            frame_dets = []
+            for tr, cand in zip(tracked[:direct_count], fused, strict=True):
+                if cand.role_eligible:
+                    obs = tr.observations[-1]
+                    frame_dets.append({
+                        "box_xyxy": [round(float(v), 2) for v in obs.box],
+                        "confidence": round(float(obs.confidence), 6),
+                        "confidence_percent": round(float(obs.confidence) * 100.0, 1),
+                        "confidence_color": _confidence_band(obs.confidence),
+                        "track_id": tr.track_id,
+                        "role_confirmed": bool(detected and tr.track_id == latest_track),
+                    })
+            last_detections = frame_dets
+            recent_frames.append({
+                "elapsed": round(float(t), 3),
+                "source_video_seconds": round(float(last_pts_seconds), 3) if last_pts_seconds is not None else None,
+                "teacher_present": "YES" if raw_detected else "NO",
+                "confidence": round(float(raw_score), 6) if raw_score is not None else None,
+                "confidence_percent": round(float(raw_score) * 100.0, 1) if raw_score is not None else None,
+                "confidence_color": _confidence_band(raw_score),
+                "candidate_count": len(frame_dets),
+                "role_confirmed": bool(detected),
+                "observation_state": state.value,
+                "camera_health": "healthy",
+            })
             current_band = _confidence_band(raw_score)
             now = monotonic()
             if (
@@ -1071,6 +1110,9 @@ class Session:
                     raw_score=raw_score,
                     raw_box=raw_box,
                     sub_threshold=sub_threshold,
+                    detections=frame_dets,
+                    frame_size=last_frame_size,
+                    source_video_seconds=last_pts_seconds,
                 )
                 last_flush = now
             previous_detected, previous_state = detected, state
@@ -1105,4 +1147,7 @@ class Session:
             raw_score=last_raw_score if tail_sampled else None,
             raw_box=last_raw_box if tail_sampled else None,
             sub_threshold=last_sub_threshold if tail_sampled else 0,
+            detections=last_detections if tail_sampled else None,
+            frame_size=last_frame_size if tail_sampled else (None, None),
+            source_video_seconds=last_pts_seconds if tail_sampled else None,
         )
