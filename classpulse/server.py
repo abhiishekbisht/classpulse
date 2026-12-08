@@ -378,9 +378,11 @@ def guide_playback(scenario: str = DEMO):
     return playback(scenario)
 
 # Recording bytes and catalog remain private. Discovery never decodes media.
-from .recordings import RecordingCatalog, EXTENSIONS
-from fastapi import UploadFile, File, Request
-import os
+from .recordings import RecordingCatalog, RecordingError, EXTENSIONS
+from .recording_video import fingerprint
+from starlette.responses import JSONResponse, Response, StreamingResponse
+import re
+from fastapi import Depends, UploadFile, File, Request
 import shutil
 import tempfile
 
@@ -406,11 +408,74 @@ def recording_details(recording_id: str):
         raise HTTPException(404, 'Recording not found')
     return item
 
-@app.get('/api/recordings/{recording_id}/media')
-def recording_media(recording_id: str):
-    if not recording_catalog().get(recording_id):
-        raise HTTPException(404, 'Recording not found')
-    raise HTTPException(403, 'Playback unavailable: institutional authorization and media validation are pending')
+@app.exception_handler(RecordingError)
+async def recording_error(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=exc.status, headers={"Cache-Control": "no-store"})
+
+
+@app.post('/api/recordings/{recording_id}/validate')
+def validate_recording(recording_id: str, request: Request):
+    origin = request.headers.get("origin")
+    if request.headers.get("sec-fetch-site") == "cross-site" or (origin and origin != str(request.base_url).rstrip("/")):
+        raise HTTPException(403, "Validate recordings from the local dashboard.")
+    item = recording_catalog().validate(recording_id)
+    if item["processing_status"] != "validated":
+        raise HTTPException(422, item["validation"])
+    return item
+
+
+def open_recording_media(recording_id: str):
+    # The request-scoped dependency closes the pinned file on completion or disconnect.
+    with recording_catalog().media(recording_id) as media:
+        yield media
+
+
+def recording_range(value, size):
+    match = re.fullmatch(r"bytes=([0-9]*)-([0-9]*)", value, re.IGNORECASE)
+    if match and any(match.groups()):
+        first, last = match.groups()
+        try:
+            if first:
+                start = int(first)
+                end = min(int(last), size - 1) if last else size - 1
+            else:
+                start, end = max(0, size - int(last)), size - 1
+            if 0 <= start <= end < size:
+                return start, end
+        except ValueError:
+            pass
+    raise HTTPException(416, "Request one satisfiable byte range.",
+                        headers={"Content-Range": f"bytes */{size}", "Accept-Ranges": "bytes",
+                                 "Cache-Control": "no-store"})
+
+
+@app.api_route('/api/recordings/{recording_id}/media', methods=["GET", "HEAD"])
+def recording_media(request: Request, media=Depends(open_recording_media)):
+    stream, result = media
+    size = result["fingerprint"][2]
+    etag = '"' + result["checksum"] + '"'
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store", "ETag": etag,
+               "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff"}
+    start, end, status = 0, size - 1, 200
+    if "range" in request.headers and request.headers.get("if-range", etag) == etag:
+        start, end = recording_range(",".join(request.headers.getlist("range")), size)
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        status = 206
+    headers["Content-Length"] = str(end - start + 1)
+    if request.method == "HEAD":
+        return Response(status_code=status, headers=headers, media_type=result["media_type"])
+
+    def chunks():
+        offset = start
+        while offset <= end:
+            chunk = os.pread(stream.fileno(), min(64 * 1024, end - offset + 1), offset)
+            if not chunk or fingerprint(stream) != result["fingerprint"]:
+                raise OSError("Recording changed during playback.")
+            yield chunk
+            offset += len(chunk)
+
+    return StreamingResponse(chunks(), status_code=status, headers=headers, media_type=result["media_type"])
+
 
 @app.post('/api/recordings/upload')
 async def upload_recording(request: Request, file: UploadFile = File(...)):
@@ -448,7 +513,7 @@ async def upload_recording(request: Request, file: UploadFile = File(...)):
         with catalog.connect() as db:
             old = db.execute('SELECT * FROM recordings WHERE checksum=? AND source=?', (digest.hexdigest(), 'uploaded')).fetchone()
             if old:
-                return {'recording': catalog.public(old), 'duplicate': True}
+                return {'recording': catalog.get(old['id']), 'duplicate': True}
         target = catalog.uploads / (uuid.uuid4().hex + suffix)
         tmp.replace(target)
         tmp = target

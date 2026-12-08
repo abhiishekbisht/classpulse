@@ -1,0 +1,88 @@
+"""Local recording permissions. Only the filesystem reviewer can supply institutional evidence."""
+import hashlib
+import json
+import os
+import re
+import stat
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+PURPOSES = {"media_validation", "local_playback"}
+GENERATED = "application_generated_test"
+
+
+@contextmanager
+def open_private_file(root, path):
+    """Walk from a trusted root without following links, then pin a regular file."""
+    parts = path.relative_to(root).parts
+    if not parts or ".." in parts:
+        raise ValueError("Unsafe recording path")
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(root, dir_flags)
+    try:
+        for name in parts[:-1]:
+            child = os.open(name, dir_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Expected a regular file")
+        yield stream
+
+
+@dataclass(frozen=True)
+class Access:
+    category: str
+    status: str
+    detail: str
+    checksum: str = ""
+    purposes: frozenset = frozenset()
+
+
+def recording_access(root, row):
+    if row["source"] == GENERATED:
+        return Access(GENERATED, "generated", "Created by the local blank-video generator.",
+                      row["checksum"], frozenset(PURPOSES))
+
+    folder = root / "private-data" / "recording-authorizations"
+    pending = "institutional_pending"
+    try:
+        with open_private_file(root, folder / (row["id"] + ".json")) as stream:
+            payload = stream.read(65537)
+    except FileNotFoundError:
+        return Access(pending, "pending", "Institutional permission review is pending.")
+    except (OSError, ValueError):
+        return Access(pending, "pending", "Local authorization record is inaccessible.")
+    try:
+        if len(payload) > 65536:
+            raise ValueError
+        grant = json.loads(payload)
+        if (grant["recording_id"] != row["id"] or grant["permission_verified"] is not True
+                or not all(isinstance(grant[key], str) and grant[key].strip()
+                           for key in ("institution", "reviewed_by"))
+                or not re.fullmatch("[a-f0-9]{64}", grant["recording_sha256"])
+                or (row["checksum"] and grant["recording_sha256"] != row["checksum"])):
+            raise ValueError
+        start, end = (datetime.fromisoformat(grant[key]) for key in ("valid_from", "valid_until"))
+        if not start <= datetime.now(timezone.utc) < end:
+            return Access(pending, "pending", "Institutional permission is outside its validity period.")
+        purposes = grant["purposes"]
+        if not isinstance(purposes, list) or not purposes or not set(purposes) <= PURPOSES:
+            raise ValueError
+        name = grant["evidence_file"]
+        if not name or name != Path(name).name or name in {".", ".."}:
+            raise ValueError
+        with open_private_file(root, folder / "evidence" / name) as evidence:
+            if (not os.fstat(evidence.fileno()).st_size
+                    or hashlib.file_digest(evidence, "sha256").hexdigest() != grant["evidence_sha256"]):
+                raise ValueError
+        return Access("institutional_authorized", "reviewer_verified",
+                      "Permission attested by a local reviewer. Evidence checks passed.",
+                      grant["recording_sha256"], frozenset(purposes))
+    except (OSError, TypeError, ValueError, KeyError, OverflowError):
+        return Access(pending, "pending", "Authorization record or supporting evidence failed local checks.")

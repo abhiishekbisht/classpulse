@@ -1,11 +1,27 @@
-"""Private, metadata-only recording catalog. Media stays locked pending review."""
+"""Private recording catalog, evidence-gated validation and playback."""
+import argparse
 import hashlib
+import json
 import os
 import sqlite3
+import tempfile
 import uuid
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .recording_authorization import GENERATED, open_private_file, recording_access
+from .recording_video import fingerprint, inspect_video, write_blank_mp4
+
+
+class RecordingError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+RECORDS = """SELECT r.*, v.result FROM recordings r
+             LEFT JOIN recording_validations v ON r.id=v.recording_id"""
 EXTENSIONS = {'.mp4', '.mov', '.avi', '.mkv'}
 
 class RecordingCatalog:
@@ -14,6 +30,7 @@ class RecordingCatalog:
         self.runtime = Path(runtime or self.root / 'private-data' / 'runtime')
         self.roots = [self.root / x for x in ('recording', 'recordings', 'private-data/recording', 'private-data/recordings')]
         self.uploads = self.root / 'private-data' / 'recordings' / 'uploads'
+        self.generated = self.root / 'private-data' / 'generated-recordings'
         self.db = self.runtime / 'recordings.sqlite3'
 
     def connect(self):
@@ -21,28 +38,89 @@ class RecordingCatalog:
         db = sqlite3.connect(self.db)
         db.row_factory = sqlite3.Row
         db.execute('CREATE TABLE IF NOT EXISTS recordings (id TEXT PRIMARY KEY, path TEXT UNIQUE, name TEXT, size INTEGER, checksum TEXT, source TEXT, created TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS recording_validations (recording_id TEXT PRIMARY KEY, result TEXT NOT NULL)')
         return db
 
-    @staticmethod
-    def public(row):
-        return dict(id=row['id'], filename=row['name'], display_name=row['name'], size=row['size'],
-                    checksum=row['checksum'], source_category=row['source'], discovered_at=row['created'],
-                    authorization_status='pending', processing_status='blocked', recording_type='unknown',
-                    duration=None, resolution=None, frame_rate=None, validation='not inspected; authorization required')
+    def _open(self, row):
+        path = Path(row["path"])
+        roots = [self.generated] if row["source"] == GENERATED else self.roots
+        if not any(path.is_relative_to(base) for base in roots) or ".." in path.parts:
+            raise RecordingError(403, "Recording path is outside its allowed storage.")
+        return open_private_file(self.root, path)
+
+    def public(self, row):
+        access = recording_access(self.root, row)
+        result = json.loads(row["result"]) if row["result"] else {}
+        status = "awaiting_validation" if access.purposes else "blocked"
+        message = access.detail
+        if "media_validation" in access.purposes:
+            message = "Ready for authorized validation."
+        elif access.purposes:
+            message = "Playback requires prior validation or reviewer permission for media validation."
+        if result and access.purposes:
+            try:
+                with self._open(row) as stream:
+                    current = (result["fingerprint"] == fingerprint(stream)
+                               and result["checksum"] == access.checksum)
+            except (OSError, ValueError, RecordingError):
+                current = False
+            if current:
+                status = "validated" if result["valid"] else "invalid"
+                message = result["message"]
+            else:
+                status, message = "changed", "Recording or permission changed. Validate again."
+        if status not in {"validated", "invalid"}:
+            result = {}
+        fields = ("duration", "width", "height", "frame_rate", "video_stream_available",
+                  "first_frame_decoded", "decoder_compatible", "decoder", "media_type")
+        width, height = result.get("width"), result.get("height")
+        return dict(id=row["id"], filename=row["name"], display_name=row["name"], size=row["size"],
+                    checksum=row["checksum"] or result.get("checksum"), source_category=access.category,
+                    ingestion_source=row["source"], discovered_at=row["created"],
+                    authorization_status=access.status, authorization_detail=access.detail,
+                    can_validate="media_validation" in access.purposes,
+                    can_play="local_playback" in access.purposes and status == "validated",
+                    processing_status=status, recording_type="blank fixture" if row["source"] == GENERATED else "unknown",
+                    resolution=[width, height] if width and height else None, validation=message,
+                    **{key: result.get(key) for key in fields})
 
     def add(self, path, source, checksum=None):
-        path = Path(path)
+        if source not in {"uploaded", "discovered"}:
+            raise ValueError("Generated recordings must originate from the local fixture generator.")
+        return self._insert(Path(path), source, checksum)
+
+    def _insert(self, path, source, checksum):
+        duplicate = False
         with self.connect() as db:
-            old = db.execute('SELECT * FROM recordings WHERE path=?', (str(path),)).fetchone()
+            old = db.execute('SELECT id FROM recordings WHERE path=?', (str(path),)).fetchone()
+            if old is None and source == "uploaded":
+                old = db.execute('SELECT id FROM recordings WHERE checksum=? AND source=?',
+                                 (checksum, source)).fetchone()
+                duplicate = old is not None
             if old:
-                return self.public(old), False
-            if checksum:
-                old = db.execute('SELECT * FROM recordings WHERE checksum=? AND source=?', (checksum, source)).fetchone()
-                if old:
-                    return self.public(old), True
-            ident = uuid.uuid4().hex
-            db.execute('INSERT INTO recordings VALUES (?,?,?,?,?,?,?)', (ident, str(path), path.name, path.stat().st_size, checksum, source, datetime.now(timezone.utc).isoformat()))
-            return self.public(db.execute('SELECT * FROM recordings WHERE id=?', (ident,)).fetchone()), False
+                ident = old["id"]
+            else:
+                ident = uuid.uuid4().hex
+                db.execute('INSERT INTO recordings VALUES (?,?,?,?,?,?,?)',
+                           (ident, str(path), path.name, path.stat().st_size, checksum, source,
+                            datetime.now(timezone.utc).isoformat()))
+        return self.get(ident), duplicate
+
+    def generate_blank(self):
+        if self.generated.resolve() != self.generated:
+            raise RecordingError(403, "Unsafe fixture storage directory.")
+        self.generated.mkdir(parents=True, mode=0o700, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(dir=self.generated))
+        path = folder / "blank.mp4"
+        try:
+            write_blank_mp4(path)
+            with open_private_file(self.root, path) as stream:
+                checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+            return self._insert(path, GENERATED, checksum)[0]
+        except Exception:
+            path.unlink(missing_ok=True)
+            folder.rmdir()
+            raise
 
     def scan(self):
         count = 0
@@ -66,9 +144,64 @@ class RecordingCatalog:
 
     def list(self):
         with self.connect() as db:
-            return [self.public(row) for row in db.execute('SELECT * FROM recordings ORDER BY created DESC')]
+            return [self.public(row) for row in db.execute(RECORDS + ' ORDER BY r.created DESC')]
+
+    def _row(self, ident):
+        with self.connect() as db:
+            return db.execute(RECORDS + ' WHERE r.id=?', (ident,)).fetchone()
 
     def get(self, ident):
-        with self.connect() as db:
-            row = db.execute('SELECT * FROM recordings WHERE id=?', (ident,)).fetchone()
-            return self.public(row) if row else None
+        row = self._row(ident)
+        return self.public(row) if row else None
+
+    @contextmanager
+    def _authorized(self, ident, purpose):
+        row = self._row(ident)
+        if row is None:
+            raise RecordingError(404, "Recording not found.")
+        access = recording_access(self.root, row)
+        if purpose not in access.purposes:
+            raise RecordingError(403, f"{access.detail} Permission for {purpose} is required.")
+        with ExitStack() as files:
+            try:
+                stream = files.enter_context(self._open(row))
+            except (OSError, ValueError) as exc:
+                raise RecordingError(409, "Recording is missing, unreadable or no longer stored safely.") from exc
+            yield row, stream, access
+
+    def validate(self, ident):
+        with self._authorized(ident, "media_validation") as (row, stream, access):
+            before = fingerprint(stream)
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+            if checksum != access.checksum:
+                raise RecordingError(403, "Recording bytes do not match the authorization. Review the source.")
+            if fingerprint(stream) != before:
+                raise RecordingError(409, "Recording changed during the checksum check. Validate again.")
+            stream.seek(0)
+            try:
+                result = inspect_video(stream)
+            except ImportError as exc:
+                raise RecordingError(503, "Install requirements-ml.txt in the dashboard environment to validate video.") from exc
+            if fingerprint(stream) != before:
+                raise RecordingError(409, "Recording changed during validation. Retry with a stable file.")
+            result.update(checksum=checksum, fingerprint=before)
+            with self.connect() as db:
+                db.execute('INSERT OR REPLACE INTO recording_validations VALUES (?,?)', (ident, json.dumps(result)))
+        return self.get(ident)
+
+    @contextmanager
+    def media(self, ident):
+        with self._authorized(ident, "local_playback") as (row, stream, access):
+            result = json.loads(row["result"]) if row["result"] else {}
+            if (not result.get("valid") or result["checksum"] != access.checksum
+                    or result["fingerprint"] != fingerprint(stream)):
+                raise RecordingError(409, "Validate the current recording successfully before playback.")
+            yield stream, result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Create a blank local test video in the recording library.")
+    parser.add_argument("action", choices=["generate-blank"])
+    parser.parse_args()
+    catalog = RecordingCatalog(Path(__file__).resolve().parents[1])
+    print(json.dumps(catalog.generate_blank(), indent=2))

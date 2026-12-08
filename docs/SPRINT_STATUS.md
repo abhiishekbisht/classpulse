@@ -281,3 +281,14 @@ Engineering **PARTIAL**: metadata-only recording discovery and private quarantin
 ## M5.1B-R recording integration · 8 December 2026
 
 Engineering **PARTIAL**: direct `Monitor.start` now rejects recorded sources even when the legacy approval flag is true. Multipart ingress hardening, eligible generated-video authorization and validation, playback/seek and catalog-ID monitor integration remain unfinished. Automated verification **PASS for the changed boundary only**: 195 passed, 0 failed, 0 skipped. Browser and real-world validation **NOT RUN / PENDING**; external institutional footage permissions **UNRESOLVED**. See BUILD_LOG for scope.
+
+## M5.1B-R1 authorized validation and playback · 8 December 2026
+
+| Dimension | Status | Evidence or dependency |
+|---|---|---|
+| Engineering implementation | **PASS** | Controlled blank MP4 generation, evidence-scoped local authorization, persisted first-frame validation, byte-range streaming and a native Recordings player. Recorded monitor startup remains guarded. |
+| Automated software verification | **PASS** | 206 passed, 0 failed, 0 skipped, including 11 new regressions. Both dashboard scripts passed syntax checks. |
+| Functional and field validation | **GENERATED HTTP WORKFLOW PASS · BROWSER AND FIELD PENDING** | A live local server returned exact generated file and seek bytes, rejected an invalid range, and denied playback of a reuploaded copy. Local-origin browser inspection was not permitted. |
+| External dependency readiness | **INSTITUTIONAL PERMISSION PENDING** | Local evidence checks are implemented. A designated reviewer must verify genuine institutional permission before using college footage. |
+
+R1 closes the validation and playback items in the preceding M5.1B-R entry. Upload ingress and concurrency hardening and neural monitor integration by recording ID remain open.

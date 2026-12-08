@@ -324,3 +324,19 @@ Added three tests for nested discovery/symlink rejection, upload deduplication/l
 ## M5.1B-R direct monitor authorization fix · 8 December 2026
 
 Closed the legacy direct `Monitor.start` bypass: a recorded source is now rejected even if `approved=True`. Scripted sessions remain available. The existing codebase has no institutional authorization-evidence validator; the CLI's boolean is an operator attestation and does not establish institutional authorization. This fix does not implement an authorization workflow and does not inspect or play footage. Added a regression for the direct call; full suite ran 195 tests, 195 passed, 0 failed, 0 skipped. M5.1B-R remains PARTIAL: actual-byte ingress limits, concurrent reservations, validation, playback/ranges, recording-ID monitor startup, and generated-video end-to-end acceptance remain unfinished. Browser verification remains NOT RUN. No model or footage was processed.
+
+## M5.1B-R1 recording validation and playback · 8 December 2026
+
+The local blank-video generator registers its own H.264 output with a stable recording ID and SHA-256. Discovery and upload continue to quarantine institutional footage. A trusted local reviewer can bind genuine evidence to one recording, specific purposes and a validity window. The application checks the evidence digest and review metadata on access. Actual verification of institutional permission belongs to the reviewer.
+
+The validator checks the recording digest before opening the decoder. SQLite stores the first-frame result, dimensions, timing, decoder status and file identity. The media route checks current playback permission and the validated file identity, rejects symlink components and streams from the checked descriptor in chunks up to 64 KiB. The Recordings view uses that route for its native player. The FastAPI minimum is 0.118 so request-scoped file cleanup occurs after streaming.
+
+| Executed check | Observed result |
+|---|---|
+| Temporary library with a generated, non-person MP4 served by Uvicorn on loopback | OpenCV/FFmpeg decoded the first frame. The catalog returned 160 × 96, 8 FPS and 2.0 seconds. |
+| Full and ranged playback | HTTP 200 returned all 2,011 source bytes exactly. HTTP 206 returned bytes 16–95 exactly. An out-of-bounds request returned HTTP 416 with `Content-Range: bytes */2011`. |
+| Upload of the identical clip claiming generated provenance | New institutional-pending record. Validation and ranged playback both returned HTTP 403. |
+| Full unittest discovery in the existing environment | **206 passed, 0 failed, 0 skipped**. All 195 baseline tests and 11 new recording tests ran. The larger-range test verified bounded reads across multiple chunks. |
+| Inline JavaScript syntax | Both `web/index.html` and `web/guide.html` passed `node --check`. |
+
+Browser playback inspection was not run because local-origin browser permission had been declined. No genuine institutional approval was supplied or recorded. The college recording was never opened for validation or playback. Recorded monitor startup and upload concurrency remain separate work.

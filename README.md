@@ -12,7 +12,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m uvicorn classpulse.server:app --ho
 
 Open http://127.0.0.1:8000. The server binds to loopback, initializes the ignored local SQLite runtime, and takes one process lock. Do not expose it to a network. Check `/api/health` for the selected registry, baseline profile, checkpoint digest, database and web assets. Startup hashes but does not deserialize model weights; the actual device is reported after successful neural inference. If startup fails, read the terminal error and resolve the stated runtime/database/lock issue. A missing or mismatched model is shown as degraded and actual inference will fail clearly; the app will not silently substitute a simulation.
 
-Use **Simulation** for generated scenarios. For **Live monitoring**, choose a local recording and registered model, select a schedule slot if applicable, and check the approval control only when both recording and model use are authorized. Start the session, inspect status, source mode, actual device, detector confidence, coverage, intervals and reports, then stop or allow the video to complete. Reports retain distinct session, timetable lecture, event, confirmation and UTC publication information. The selected teacher name is timetable metadata and does not verify a person's identity. The dashboard shows current observed box coordinates when available, not a live image feed; it never extrapolates boxes through occlusion.
+Use **Simulation** for generated scenarios and **Recordings** for authorized local video previews. The current monitor accepts scripted sessions only. Reports retain distinct session, timetable lecture, event, confirmation and UTC publication information. The selected teacher name is timetable metadata and does not verify a person's identity. The dashboard shows current observed box coordinates when available, not a live image feed; it never extrapolates boxes through occlusion.
 
 The timetable JSON can include `lecture_id`, `classroom_id`, `room`, `teacher`, `subject`, `start`, `end`, `source`, `camera_id`, and `monitoring_mode` (`recorded_neural` or `synthetic_demo`). Missing lecture IDs are generated on save; same-classroom overlaps and duplicate IDs are rejected. Saved timetable and runtime data remain under ignored `private-data/`.
 
@@ -66,14 +66,41 @@ The supported dashboard command is:
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m uvicorn classpulse.server:app --host 127.0.0.1 --port 8000 --workers 1 --lifespan on
 ```
 
-Open `http://127.0.0.1:8000`, check `/api/health`, then use Simulation only for generated scenarios. For Live monitoring, add an authorized local recording under `private-data/recordings`, choose the registered E02 model, select the appropriate CPU or MPS device, set the approval control only when use is authorized, and choose its matching timetable entry. Start one session, inspect source mode/device/status/coverage and reports, then stop or allow completion. Review the persisted final report and export it from Reports. Each lecture/session has separate identifiers; the assigned teacher remains timetable metadata and is not visually identity-verified.
+Open `http://127.0.0.1:8000`, check `/api/health`, and use Simulation for generated scenarios. Open Reports to review and export persisted reports. Each lecture/session has separate identifiers; the assigned teacher remains timetable metadata and is not visually identity-verified.
 
 M5 regression: `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v` ran 188 tests: 188 passed, 0 failed, 0 skipped. One pre-existing Starlette/httpx deprecation warning was emitted. Inline dashboard JavaScript passed `node --check`. Browser verification was not run because local-origin browser permission was declined; see the manual acceptance checklist in `docs/POST_TRAINING_RUNBOOK.md`. Real authorized lecture accuracy and deployment/license readiness remain pending. E02 remains selected at the verified SHA-256; historical training/checkpoint provenance remains uncertain.
 
-## Recording library (M5.1B)
+## Recording library and playback
 
-Open **Recordings**, choose a video or drop one onto the drop area, and press **Upload video**. Use **Refresh library** to discover files inside `recording/`, `recordings/`, `private-data/recording/`, and `private-data/recordings/` (up to four nested levels). Uploads are stored in `private-data/recordings/uploads/`; the catalog is in `private-data/runtime/recordings.sqlite3`. Uploads are quarantined with authorization pending. Playback and recorded inference remain blocked: an operator checkbox does not establish institutional authorization. Exam diagnostics are not implemented. Files are not decoded during discovery or upload, so format validity is unverified until an authorized inspection path exists.
+Open **Recordings** to upload a video or use **Refresh library** to discover files in `recording/`, `recordings/`, `private-data/recording/`, and `private-data/recordings/` (up to four nested levels). Discovery and upload register metadata only. Uploaded files go to `private-data/recordings/uploads/`. The catalog and validation results live in `private-data/runtime/recordings.sqlite3`.
 
-Uploads default to 2 GiB maximum and 10 GiB minimum free space; configure `CLASSPULSE_UPLOAD_MAX_BYTES` and `CLASSPULSE_UPLOAD_MIN_FREE_BYTES` in bytes. FastAPI's multipart parser may spool incoming data to the system temporary directory before the application copies it to private quarantine; ensure temporary storage has sufficient space. Browser verification remains pending.
+### Try a blank recording
 
-The legacy `Monitor.start` method now rejects recorded sources even when `approved=True`; this closes a direct-call bypass. Recorded analysis, validation and playback remain unavailable until an authorization mechanism is implemented. Synthetic scripted monitoring remains available.
+From the project root, use the project environment with the dependencies in `requirements-ml.txt`. The generator uses the local OpenCV FFmpeg H.264 encoder.
+
+```sh
+.venv/bin/python -m classpulse.recordings generate-blank
+```
+
+The command prints a stable recording ID and creates a two-second, 160 × 96 black MP4 at 8 FPS under `private-data/generated-recordings/`. Start the dashboard using the command in section 1. Open **Recordings**, refresh the library, choose **Validate video**, then **Preview video**. The native player supports seeking. The library shows validation errors beside the affected file. An uploaded copy receives its own institutional review status, even when its bytes match a generated fixture.
+
+For API clients, use the same ID with `POST /api/recordings/{id}/validate`, `GET /api/recordings/{id}`, and `GET /api/recordings/{id}/media`. Validation checks the authorized checksum, decodes the first video frame, reads its dimensions and derives duration from the decoder's frame count and source FPS. This is a first-frame and source-timing check. The media endpoint supports HEAD and single byte ranges, including open-ended and suffix ranges. An invalid range returns 416 with the file size.
+
+### Institutional permission review
+
+Institutional recordings default to pending. A designated local reviewer must verify the institution's actual permission, issuer, covered recording, permitted uses and dates from genuine evidence. The software checks the review record, evidence bytes, time window, purposes and file association. Establishing that the issuer has authority and that the document grants these rights is the reviewer's responsibility.
+
+After verification, the reviewer places the original evidence under `private-data/recording-authorizations/evidence/` and a UTF-8 JSON review record at `private-data/recording-authorizations/{id}.json`. Keep write access to that directory and the private catalog limited to the trusted local operator. Upload clients cannot create a review record. Use the following fields from the actual review.
+
+| Field | Required value |
+|---|---|
+| `recording_id`, `recording_sha256` | Catalog ID and lowercase SHA-256 of the approved recording bytes |
+| `institution`, `reviewed_by` | Issuing institution and name or identifier of the person who verified permission |
+| `permission_verified` | JSON boolean `true` after the human review |
+| `purposes` | JSON array containing the approved operations from `media_validation` and `local_playback` |
+| `valid_from`, `valid_until` | Timezone-qualified ISO 8601 timestamps, inclusive start and exclusive end |
+| `evidence_file`, `evidence_sha256` | Filename within `evidence/` and lowercase SHA-256 of that nonempty document |
+
+Validate and preview the reviewed recording using the same library actions. Playback requires successful validation of the current file and current permission for playback. Removing the review record revokes access on subsequent requests. Missing, expired or inconsistent evidence keeps institutional media locked. The direct recorded-monitor safeguard remains active.
+
+Uploads default to 2 GiB maximum and 10 GiB minimum free space. Configure `CLASSPULSE_UPLOAD_MAX_BYTES` and `CLASSPULSE_UPLOAD_MIN_FREE_BYTES` in bytes. The multipart parser may spool to temporary storage before quarantine. Concurrent upload reservations and actual request-stream limits remain outstanding.
