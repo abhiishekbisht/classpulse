@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import resource
 import statistics
 import subprocess
 import sys
@@ -148,7 +149,8 @@ def model_worker(device):
                 stages[key].append(float(value))
     actual_device = detector.actual_device
     detector.close()
-    peak = rss_kib(os.getpid())
+    peak_raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak = int(peak_raw / 1024) if sys.platform == "darwin" else int(peak_raw)
     print(json.dumps({"device_requested": device, "device_actual": actual_device,
                       "init_wall_ms_including_five_warmups": init_wall,
                       "model_initialization_ms": init_backend,
