@@ -18,6 +18,7 @@ class Frame:
     image: object
     decode_seconds: float = 0.0
     skipped_frames: int = 0
+    source_pts_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.identifier < 0 or not math.isfinite(self.timestamp) or self.timestamp < 0:

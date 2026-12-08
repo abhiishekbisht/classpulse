@@ -123,6 +123,9 @@ class Monitor:
                     duration, offset = recording_window(assignment, source)
                     if offset + pinned.duration <= 0:
                         raise ValueError("The clip ends before this occurrence begins.")
+                    evidence_allowed = pinned.evidence_allowed
+                    evidence_retention_days = pinned.evidence_retention_days
+                    evidence_valid_until = pinned.evidence_valid_until
                 room = assignment["room"]
                 spec = selected_teacher(self.root)
                 if model not in ("", spec.version, spec.version + ".json"):
@@ -154,7 +157,10 @@ class Monitor:
                                   tracking_association_iou=profile.tracking_association_iou,
                                   tracking_config=tracking,role_intelligence_config=role,
                                   role_profile_id=role_id,
-                                  camera_id=assignment.get("camera_id") if assignment else None)
+                                  camera_id=assignment.get("camera_id") if assignment else None,
+                                  evidence_allowed=evidence_allowed,
+                                  evidence_retention_days=evidence_retention_days,
+                                  evidence_valid_until=evidence_valid_until)
                 frames = self.recording(catalog, source, session, offset)
             source_mode = "synthetic_demo" if source in SCENARIOS else "recorded_neural"
             session.metadata.update(source_id=source, source_mode=source_mode,
@@ -163,9 +169,12 @@ class Monitor:
                 session.metadata.update(
                     occurrence=dict(assignment),
                     lecture_id=assignment["lecture_id"],
-                    classroom_id=assignment["classroom_id"],
-                    subject=assignment["subject"],
+                    classroom_id=assignment.get("classroom_id", assignment["room"]),
+                    subject=assignment.get("subject", "Unspecified subject"),
                     teacher=assignment["teacher"],
+                    date=assignment.get("date"),
+                    timezone=assignment.get("timezone"),
+                    period=assignment.get("period"),
                     scheduled_start=assignment["start"],
                     scheduled_end=assignment["end"],
                     schedule=f'{assignment["start"]}–{assignment["end"]}',

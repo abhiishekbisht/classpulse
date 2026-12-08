@@ -12,13 +12,14 @@ from typing import Literal
 from datetime import date as CalendarDate, datetime, timezone
 from .occurrences import bounds, get_occurrence, save_rows, scheduled_duration, timetable_rows
 from .ledger import Ledger
+from .evidence import EvidenceError, EvidenceStore, is_expired
 from typing import Any
 import uuid
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from .scenarios import snapshot as scenario_snapshot
 from .calibration import CameraCalibration
-from .reporting import EvidenceRecord, ReviewStatus
+from .reporting import EvidenceRecord, ReviewStatus, build_official_report_fields
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -226,11 +227,71 @@ def attach_evidence(report_id: str, value: dict[str, Any]):
                                   content_sha256=value.get('content_sha256'), note=str(value.get('note', '')))
     except (KeyError, ValueError, TypeError) as exc:
         raise HTTPException(422, f'Invalid evidence metadata: {exc}') from exc
+    payload = asdict(evidence)
+    payload['stored_image'] = False
     try:
-        ledger.amend(report_id, attachment=asdict(evidence))
+        ledger.amend(report_id, attachment=payload)
     except KeyError as exc:
         raise HTTPException(404, 'Report not found') from exc
     return {'report_id': report_id, 'evidence_id': evidence.evidence_id, 'attached': True}
+
+
+def _authorize_evidence(evidence_id: str) -> dict[str, Any]:
+    record = ledger.get_evidence(evidence_id)
+    if record is None:
+        raise HTTPException(404, 'Evidence frame not found')
+    if is_expired(record.get('expires_at_utc')):
+        raise HTTPException(410, 'Evidence retention period has expired.')
+    recording_id = record.get('recording_id')
+    if recording_id:
+        recording_catalog().require_evidence_access(recording_id)
+    elif record.get('source_mode') != 'application_generated_test':
+        raise HTTPException(403, 'Evidence retrieval requires recording authorization.')
+    return record
+
+
+@app.get('/api/evidence/{evidence_id}')
+def evidence_metadata(evidence_id: str):
+    record = _authorize_evidence(evidence_id)
+    return {
+        'evidence_id': record['evidence_id'],
+        'session_id': record['session_id'],
+        'report_id': record['report_id'],
+        'report_revision': record['report_revision'],
+        'recording_id': record.get('recording_id'),
+        'source_mode': record.get('source_mode'),
+        'frame_role': record['frame_role'],
+        'event_type': record['event_type'],
+        'source_timestamp': record['source_timestamp'],
+        'source_pts_seconds': record.get('source_pts_seconds'),
+        'frame_index': record.get('frame_index'),
+        'captured_at_utc': record['captured_at_utc'],
+        'expires_at_utc': record.get('expires_at_utc'),
+        'content_type': record['content_type'],
+        'byte_size': record['byte_size'],
+        'content_sha256': record['content_sha256'],
+        'stored_image': bool(record.get('stored_image')),
+        'image_url': f"/api/evidence/{record['evidence_id']}/image",
+    }
+
+
+@app.get('/api/evidence/{evidence_id}/image')
+def evidence_image(evidence_id: str):
+    record = _authorize_evidence(evidence_id)
+    try:
+        payload = EvidenceStore(ledger.path.parent).load_image_bytes(record)
+    except EvidenceError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return Response(
+        content=payload,
+        media_type=record.get('content_type', 'image/png'),
+        headers={
+            'Cache-Control': 'private, no-store',
+            'Cross-Origin-Resource-Policy': 'same-origin',
+            'X-Content-Type-Options': 'nosniff',
+            'ETag': f'"{record["content_sha256"]}"',
+        },
+    )
 
 
 @app.get('/api/reports/{report_id}/export')
@@ -244,25 +305,122 @@ def export_report(report_id: str, format: Literal['json','csv','html'] = 'json')
         raise HTTPException(404, 'Unknown report')
     if format == 'json':
         return revisions
-    rows = [(r['revision'], r.get('session_id'), r.get('lecture_id'), r.get('source_mode'),
-             r['report']['type'], r['report']['event_at'], r['report'].get('confirmed_at'),
-             r['report'].get('generated_at'), r.get('published_at_utc'),r['report']['status'],
-             r['review_status'], json.dumps(r['evidence'])) for r in revisions]
-    headings = ('Revision','Session ID','Lecture ID','Source mode','Report','Event seconds',
-                'Confirmed source seconds','Generated source seconds','Published UTC','Status','Review','Evidence')
+    headings = (
+        'Revision', 'Session ID', 'Lecture ID', 'Source mode', 'Report',
+        'Event seconds', 'Confirmed source seconds', 'Generated source seconds',
+        'Published UTC', 'Date', 'Period', 'Room', 'Teacher',
+        'Scheduled start', 'Scheduled end', 'Actual start', 'Minutes late',
+        'Actual end', 'Minutes ended early', 'Return time',
+        'Present minutes', 'Duration minutes', 'Presence percent',
+        'Presence ratio', '75% criterion', 'Start status', 'End status',
+        'Status', 'When generated', 'Review', 'Evidence',
+    )
+    rows = []
+    for r in revisions:
+        off = r.get('official_fields') or build_official_report_fields(r)
+        ev_summary = [
+            {
+                'evidence_id': e.get('evidence_id'),
+                'frame_role': e.get('frame_role'),
+                'source_timestamp': e.get('source_timestamp'),
+                'content_sha256': e.get('content_sha256'),
+                'stored_image': bool(e.get('stored_image')),
+            }
+            for e in r.get('evidence', [])
+        ]
+        rows.append((
+            r['revision'], r.get('session_id'), r.get('lecture_id'), r.get('source_mode'),
+            r['report']['type'], r['report']['event_at'], r['report'].get('confirmed_at'),
+            r['report'].get('generated_at'), r.get('published_at_utc'),
+            off.get('date'), off.get('period'), off.get('room'), off.get('teacher'),
+            off.get('scheduled_start'), off.get('scheduled_end'),
+            off.get('actual_start'), off.get('minutes_late'),
+            off.get('actual_end'), off.get('minutes_early'), off.get('return_time'),
+            off.get('present_minutes'), off.get('scheduled_duration_minutes'),
+            off.get('presence_percent'), off.get('presence_ratio'),
+            off.get('meets_75_criterion'), off.get('start_status'), off.get('end_status'),
+            r['report']['status'], off.get('when_generated_rule'),
+            r['review_status'], json.dumps(ev_summary),
+        ))
     if format == 'html':
-        body = ''.join('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in row)+'</tr>' for row in [headings,*rows])
-        return HTMLResponse('<!doctype html><title>ClassPulse report</title><h1>Report history</h1><table>'+body+'</table>')
+        body = ''.join('<tr>' + ''.join('<td>' + html.escape(str(v if v is not None else '—')) + '</td>' for v in row) + '</tr>' for row in [headings, *rows])
+        latest = revisions[-1].get('official_fields') or build_official_report_fields(revisions[-1])
+        summary_items = ''.join(
+            f"<li><strong>{html.escape(k)}:</strong> {html.escape(str(v if v is not None else '—'))}</li>"
+            for k, v in (
+                ('Lecture ID', latest.get('lecture_id')),
+                ('Date / Period / Room', f"{latest.get('date') or '—'} / {latest.get('period') or '—'} / {latest.get('room') or '—'}"),
+                ('Assigned teacher', latest.get('teacher')),
+                ('Scheduled window', f"{latest.get('scheduled_start') or '—'} – {latest.get('scheduled_end') or '—'}"),
+                ('Report', f"{latest.get('report_type')} · {latest.get('status')}"),
+                ('Published UTC', latest.get('published_at_utc')),
+            )
+        )
+        return HTMLResponse(
+            '<!doctype html><meta charset="utf-8"><title>ClassPulse report</title>'
+            '<h1>ClassPulse Official Report</h1>'
+            f'<ul>{summary_items}</ul>'
+            f'<h2>Revision History</h2><table>{body}</table>'
+        )
     output = io.StringIO()
-    csv.writer(output).writerows([headings,*rows])
-    return PlainTextResponse(output.getvalue(),media_type='text/csv')
+    csv.writer(output).writerows([headings, *rows])
+    return PlainTextResponse(output.getvalue(), media_type='text/csv')
 
 
 @app.get('/api/history')
 def session_history():
-    with ledger.transaction() as db:
-        sessions = db.execute("SELECT session, COUNT(DISTINCT id) FROM revisions GROUP BY session ORDER BY MAX(rowid) DESC LIMIT 100")
-        return [{'session': key, 'reports': count} for key, count in sessions]
+    return ledger.list_sessions(limit=100)
+
+
+@app.get('/api/history/{session_id}')
+def session_history_detail(session_id: str):
+    snap = ledger.get_session(session_id)
+    reports_list = ledger.current(session_id)
+    events_list = ledger.events(session_id)
+    evidence_rows = ledger.session_evidence(session_id)
+    if snap is None and not reports_list and not events_list:
+        raise HTTPException(404, 'Historical session not found')
+    catalog = recording_catalog()
+    evidence_out = []
+    for item in evidence_rows:
+        authorized = False
+        auth_detail = 'Authorization required'
+        if not is_expired(item.get('expires_at_utc')):
+            rec_id = item.get('recording_id')
+            if rec_id:
+                try:
+                    catalog.require_evidence_access(rec_id)
+                    authorized = True
+                    auth_detail = 'Authorized'
+                except RecordingError as exc:
+                    auth_detail = str(exc)
+            elif item.get('source_mode') == 'application_generated_test':
+                authorized = True
+                auth_detail = 'Generated test fixture'
+        else:
+            auth_detail = 'Retention expired'
+        evidence_out.append({
+            'evidence_id': item['evidence_id'],
+            'report_id': item['report_id'],
+            'report_revision': item['report_revision'],
+            'frame_role': item['frame_role'],
+            'event_type': item['event_type'],
+            'source_timestamp': item['source_timestamp'],
+            'captured_at_utc': item['captured_at_utc'],
+            'expires_at_utc': item.get('expires_at_utc'),
+            'content_sha256': item['content_sha256'],
+            'byte_size': item['byte_size'],
+            'stored_image': bool(item.get('stored_image')),
+            'authorized': authorized,
+            'authorization_detail': auth_detail,
+            'image_url': f"/api/evidence/{item['evidence_id']}/image" if authorized else None,
+        })
+    return {
+        'session': snap,
+        'reports': reports_list,
+        'events': events_list,
+        'evidence': evidence_out,
+    }
 
 
 from pydantic import BaseModel, Field

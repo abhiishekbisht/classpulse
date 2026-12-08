@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-PURPOSES = {"media_validation", "local_playback", "lecture_analysis"}
+PURPOSES = {"media_validation", "local_playback", "lecture_analysis", "evidence_retention", "evidence_export"}
 GENERATED = "application_generated_test"
 
 
@@ -43,17 +43,28 @@ class Access:
     checksum: str = ""
     purposes: frozenset = frozenset()
     recording_kind: str = "unknown"
+    retention_days: int | None = None
+    valid_until: str | None = None
 
     @property
     def allows_lecture(self):
         return ("lecture_analysis" in self.purposes and
                 self.recording_kind in ("lecture", "generated_fixture"))
 
+    @property
+    def allows_evidence_capture(self):
+        return self.allows_lecture and "evidence_retention" in self.purposes
+
+    @property
+    def allows_evidence_retrieval(self):
+        return ("evidence_retention" in self.purposes and
+                self.recording_kind in ("lecture", "generated_fixture"))
+
 
 def recording_access(root, row):
     if row["source"] == GENERATED:
         return Access(GENERATED, "generated", "Created by the local blank-video generator.",
-                      row["checksum"], frozenset(PURPOSES), "generated_fixture")
+                      row["checksum"], frozenset(PURPOSES), "generated_fixture", retention_days=7)
 
     folder = root / "private-data" / "recording-authorizations"
     pending = "institutional_pending"
@@ -90,8 +101,15 @@ def recording_access(root, row):
         kind = grant.get("recording_kind", "unknown")
         if kind not in ("lecture", "exam", "unknown"):
             raise ValueError
+        retention_days = grant.get("retention_days")
+        if retention_days is not None:
+            if isinstance(retention_days, bool) or not isinstance(retention_days, int) or retention_days <= 0:
+                raise ValueError
+        if "evidence_retention" in purposes and retention_days is None and grant.get("valid_until") is None:
+            raise ValueError
         return Access("institutional_authorized", "reviewer_verified",
                       "Permission attested by a local reviewer. Evidence checks passed.",
-                      grant["recording_sha256"], frozenset(purposes), kind)
+                      grant["recording_sha256"], frozenset(purposes), kind,
+                      retention_days=retention_days, valid_until=grant.get("valid_until"))
     except (OSError, TypeError, ValueError, KeyError, OverflowError):
         return Access(pending, "pending", "Authorization record or supporting evidence failed local checks.")

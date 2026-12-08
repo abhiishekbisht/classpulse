@@ -268,13 +268,27 @@ def _run(p, args, source, occurrence, offset):
                       tracking_association_iou=tracking_config.association_iou,
                       tracking_config=tracking_config,
                       role_intelligence_config=role_config,
-                      role_profile_id=role_id, camera_id=args.camera_id,
+                      role_profile_id=role_id, camera_id=args.camera_id or occurrence.get("camera_id"),
                       calibration_status=calibration_status, calibration_id=calibration_id,
-                      behavioral_diagnostics=args.behavioral_diagnostics)
+                      behavioral_diagnostics=args.behavioral_diagnostics,
+                      evidence_allowed=source.evidence_allowed,
+                      evidence_retention_days=source.evidence_retention_days,
+                      evidence_valid_until=source.evidence_valid_until)
     try:
-        session.metadata.update(occurrence=dict(occurrence), source_id=args.recording_id,
-                                lecture_id=occurrence["lecture_id"], teacher=occurrence["teacher"],
-                                schedule=f'{occurrence["start"]}–{occurrence["end"]}')
+        session.metadata.update(
+            occurrence=dict(occurrence),
+            source_id=args.recording_id,
+            lecture_id=occurrence["lecture_id"],
+            classroom_id=occurrence.get("classroom_id", occurrence["room"]),
+            subject=occurrence.get("subject", "Unspecified subject"),
+            teacher=occurrence["teacher"],
+            date=occurrence.get("date"),
+            timezone=occurrence.get("timezone"),
+            period=occurrence.get("period"),
+            scheduled_start=occurrence.get("start"),
+            scheduled_end=occurrence.get("end"),
+            schedule=f'{occurrence["start"]}–{occurrence["end"]}',
+        )
         session.run(recorded_frames(cap,cv2,fps,stride,session,offset,source.check_access),frame_period=1/fps)
     finally:
         cap.release()
@@ -316,7 +330,7 @@ def recorded_frames(cap,cv2,fps,stride,session,offset=0,check_access=None):
             if check_access:
                 check_access()
             skipped = 0 if last_emitted is None else max(0,index-last_emitted-1)
-            yield Frame(index,elapsed,image,decode_seconds,skipped)
+            yield Frame(index,elapsed,image,decode_seconds,skipped,source_pts_seconds=relative)
             decode_seconds = 0.0
             last_emitted = index
         index += 1

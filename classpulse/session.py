@@ -1,22 +1,25 @@
 """Shared recorded and scripted frame-to-report session."""
+from collections import deque
+from enum import Enum
 import json
 import math
-import uuid
-from enum import Enum
 from pathlib import Path
-from collections import deque
+from tempfile import NamedTemporaryFile
 from threading import Event
 from time import monotonic, perf_counter
-from tempfile import NamedTemporaryFile
+import uuid
+
+from .behavior import extract_behavioral_features
 from .calibration import DoorwayObserver
 from .detectors import Frame
+from .evidence import EvidenceStore, is_pixel_image
+from .intelligence import CandidateEvidence, RoleIntelligenceConfig, TeacherIntelligence
 from .ledger import Ledger
+from .policy import Interval, Lecture, Policy, State
 from .reporting import ReportService
-from .policy import Lecture, Policy, State
-from .tracking import AnonymousTrack, Detection, MIN_ROLE_CONFIDENCE, TrackManager, TrackingConfig
-from .intelligence import CandidateEvidence, TeacherIntelligence, RoleIntelligenceConfig
 from .spatial import SpatialContext
-from .behavior import extract_behavioral_features
+from .tracking import AnonymousTrack, Detection, MIN_ROLE_CONFIDENCE, TrackManager, TrackingConfig
+
 
 class Phase(str, Enum):
     CREATED = "CREATED"
@@ -27,37 +30,115 @@ class Phase(str, Enum):
     CANCELLED = "CANCELLED"
 
 
+def _confidence_band(confidence: float | None) -> str:
+    if confidence is None:
+        return "N/A"
+    if confidence >= 0.90:
+        return "green"
+    if confidence >= 0.70:
+        return "yellow"
+    return "red"
+
+
+def _promote_trailing_unknown_to_absent(lecture: Lecture, streak_start: float) -> bool:
+    """Promote contiguous trailing UNKNOWN intervals from streak_start into ABSENT."""
+    if not lecture.intervals:
+        return False
+    changed = False
+    tail: list[Interval] = []
+    while lecture.intervals:
+        item = lecture.intervals[-1]
+        if item.end <= streak_start:
+            break
+        if item.state != State.UNKNOWN:
+            # Never cross non-UNKNOWN (e.g. NO_DATA, PRESENT, INFERRED) intervals.
+            lecture.intervals.extend(reversed(tail))
+            return False
+        lecture.intervals.pop()
+        if item.start < streak_start:
+            tail.append(Interval(streak_start, item.end, State.ABSENT))
+            lecture.intervals.append(Interval(item.start, streak_start, State.UNKNOWN))
+            changed = True
+            break
+        tail.append(Interval(item.start, item.end, State.ABSENT))
+        changed = True
+    for item in reversed(tail):
+        if lecture.intervals and lecture.intervals[-1].state == item.state and lecture.intervals[-1].end == item.start:
+            prev = lecture.intervals[-1]
+            lecture.intervals[-1] = Interval(prev.start, item.end, item.state)
+        else:
+            lecture.intervals.append(item)
+    return changed
+
+
 class Session:
-    def __init__(self, runtime: Path, duration: float, period: float, fusion, *,
-                 geometry=None, room="Unspecified", model="scripted", version="1",
-                 checksum=None, threshold=None, scripted=False, preliminary=False,
-                 tracking=True, contextual_role=True, on_publish=None,
-                 role_confirmation_threshold: float = MIN_ROLE_CONFIDENCE,
-                 tracking_association_iou: float = .35,
-                 tracking_config: TrackingConfig | None = None,
-                 role_intelligence_config: RoleIntelligenceConfig | None = None,
-                 role_profile_id: str | None = None, camera_id: str | None = None,
-                 calibration_status: str | None = None, calibration_id: str | None = None,
-                 behavioral_diagnostics: bool = False):
-        self.policy = Policy(duration=duration, grace=min(300,duration),
-                             attendance_deadline=min(900,duration), end_grace=min(300,duration))
+    def __init__(
+        self,
+        runtime: Path,
+        duration: float,
+        period: float,
+        fusion,
+        *,
+        geometry=None,
+        room="Unspecified",
+        model="scripted",
+        version="1",
+        checksum=None,
+        threshold=None,
+        scripted=False,
+        preliminary=False,
+        tracking=True,
+        contextual_role=True,
+        on_publish=None,
+        role_confirmation_threshold: float = MIN_ROLE_CONFIDENCE,
+        tracking_association_iou: float = .35,
+        tracking_config: TrackingConfig | None = None,
+        role_intelligence_config: RoleIntelligenceConfig | None = None,
+        role_profile_id: str | None = None,
+        camera_id: str | None = None,
+        calibration_status: str | None = None,
+        calibration_id: str | None = None,
+        behavioral_diagnostics: bool = False,
+        negative_evidence_seconds: float = 30.0,
+        negative_evidence_min_samples: int = 10,
+        evidence_allowed: bool = False,
+        evidence_retention_days: int | None = None,
+        evidence_valid_until: str | None = None,
+    ):
+        self.policy = Policy(
+            duration=duration,
+            grace=min(300, duration),
+            attendance_deadline=min(900, duration),
+            end_grace=min(300, duration),
+        )
         if not math.isfinite(period) or period <= 0:
             raise ValueError("Invalid sampling period")
         if not math.isfinite(role_confirmation_threshold) or not 0 <= role_confirmation_threshold <= 1:
             raise ValueError("Invalid role confirmation threshold")
         if not math.isfinite(tracking_association_iou) or not 0 <= tracking_association_iou <= 1:
             raise ValueError("Invalid tracking association threshold")
+        if not math.isfinite(negative_evidence_seconds) or negative_evidence_seconds < 0:
+            raise ValueError("Invalid negative evidence window")
+        if negative_evidence_min_samples < 1:
+            raise ValueError("Invalid negative evidence minimum sample count")
         self.tracking, self.contextual_role = tracking, contextual_role
         self.role_confirmation_threshold = role_confirmation_threshold
         self.tracking_association_iou = tracking_association_iou
         self.tracking_config = tracking_config or TrackingConfig(
             association_iou=tracking_association_iou,
-            high_confidence_threshold=max(.10, role_confirmation_threshold))
+            high_confidence_threshold=max(.10, role_confirmation_threshold),
+        )
         self.role_intelligence_config = role_intelligence_config
         self.on_publish = on_publish
         self.source_end = None
+        self.negative_evidence_seconds = float(negative_evidence_seconds)
+        self.negative_evidence_min_samples = int(negative_evidence_min_samples)
+        self.evidence_allowed = bool(evidence_allowed)
+        self.evidence_retention_days = evidence_retention_days
+        self.evidence_valid_until = evidence_valid_until
+
         calibration_reason = calibration_status
-        requested_calibration_id = calibration_id or getattr(geometry,"calibration_id",None)
+        requested_calibration_id = calibration_id or getattr(geometry, "calibration_id", None)
         if geometry is not None:
             usable, reason = geometry.usable(camera_id=camera_id)
             if not usable:
@@ -67,38 +148,83 @@ class Session:
         self.camera_id = camera_id
         self.behavioral_diagnostics = bool(behavioral_diagnostics)
         self.spatial_mode = bool(role_intelligence_config and role_intelligence_config.mode == "temporal_spatial")
-        self.spatial_context = (SpatialContext(geometry,camera_id=camera_id,
-                               max_history=(role_intelligence_config.history_capacity if role_intelligence_config else 256),
-                               max_gap_seconds=(role_intelligence_config.freshness_seconds if role_intelligence_config else 2.0))
-                                if self.spatial_mode or self.behavioral_diagnostics else None)
-        self.spatial_status = (self.spatial_context.reason if self.spatial_context else
-                               calibration_status or ("calibration_available_profile_disabled" if geometry else "calibration_unavailable"))
+        self.spatial_context = (
+            SpatialContext(
+                geometry,
+                camera_id=camera_id,
+                max_history=(role_intelligence_config.history_capacity if role_intelligence_config else 256),
+                max_gap_seconds=(role_intelligence_config.freshness_seconds if role_intelligence_config else 2.0),
+            )
+            if self.spatial_mode or self.behavioral_diagnostics
+            else None
+        )
+        self.spatial_status = (
+            self.spatial_context.reason
+            if self.spatial_context
+            else calibration_status
+            or ("calibration_available_profile_disabled" if geometry else "calibration_unavailable")
+        )
         self.calibration_status = calibration_reason or self.spatial_status
         self.runtime = runtime
         self.runtime.mkdir(parents=True, exist_ok=True)
         self.id = str(uuid.uuid4())
         self.phase = Phase.CREATED
         self.cancel = Event()
-        self.metadata = dict(session_id=self.id,room=room,model=model,model_version=version,
-                             model_sha256=checksum,threshold=threshold,teacher="Unassigned",
-                             role_confirmation_threshold=role_confirmation_threshold,
-                             role_profile=role_profile_id or (role_intelligence_config.mode
-                                                              if role_intelligence_config else "baseline"),
-                             spatial_profile=self.spatial_mode, camera_id=camera_id,
-                             behavioral_diagnostics=self.behavioral_diagnostics,
-                             calibration_id=requested_calibration_id,
-                             calibration_status=self.calibration_status,
-                             schedule="Relative to scheduled start",scripted=scripted,
-                             lecture_id=self.id,classroom_id=room,subject="Unspecified subject",
-                             source_id=None,source_mode="synthetic_demo" if scripted else "recorded_neural",
-                             monitoring_mode="synthetic_demo" if scripted else "recorded_neural",
-                             mode="DEMO MODE — SCRIPTED OBSERVATIONS" if scripted else "REAL MODEL MODE — ACTUAL INFERENCE")
+        self.metadata = dict(
+            session_id=self.id,
+            room=room,
+            model=model,
+            model_version=version,
+            model_sha256=checksum,
+            threshold=threshold,
+            teacher="Unassigned",
+            role_confirmation_threshold=role_confirmation_threshold,
+            role_profile=role_profile_id or (role_intelligence_config.mode if role_intelligence_config else "baseline"),
+            spatial_profile=self.spatial_mode,
+            camera_id=camera_id,
+            behavioral_diagnostics=self.behavioral_diagnostics,
+            calibration_id=requested_calibration_id,
+            calibration_status=self.calibration_status,
+            schedule="Relative to scheduled start",
+            scripted=scripted,
+            lecture_id=self.id,
+            classroom_id=room,
+            subject="Unspecified subject",
+            source_id=None,
+            source_mode="synthetic_demo" if scripted else "recorded_neural",
+            monitoring_mode="synthetic_demo" if scripted else "recorded_neural",
+            mode="DEMO MODE — SCRIPTED OBSERVATIONS" if scripted else "REAL MODEL MODE — ACTUAL INFERENCE",
+        )
         self.reports = ReportService(self.id, preliminary_minutes=10 if preliminary else None)
-        self.ledger = Ledger(runtime/"reports.sqlite3")
+        self.ledger = Ledger(runtime / "reports.sqlite3")
         self.snapshot = {}
         self.error = None
         self.event_refs = {}
         self.phase = Phase.READY
+
+    def _evidence_store(self) -> EvidenceStore:
+        return EvidenceStore(self.ledger.path.parent)
+
+    def _report_context(self) -> dict:
+        occ = self.metadata.get("occurrence") if isinstance(self.metadata.get("occurrence"), dict) else {}
+        return {
+            "occurrence": dict(occ) if occ else None,
+            "date": occ.get("date") or self.metadata.get("date"),
+            "timezone": occ.get("timezone") or self.metadata.get("timezone"),
+            "period": occ.get("period") or self.metadata.get("period"),
+            "room": self.metadata.get("room") or occ.get("room"),
+            "classroom_id": self.metadata.get("classroom_id") or occ.get("classroom_id"),
+            "subject": self.metadata.get("subject") or occ.get("subject"),
+            "teacher": self.metadata.get("teacher") or occ.get("teacher"),
+            "scheduled_start": self.metadata.get("scheduled_start") or occ.get("start"),
+            "scheduled_end": self.metadata.get("scheduled_end") or occ.get("end"),
+            "capture_offset_seconds": occ.get("capture_offset_seconds"),
+            "camera_id": self.metadata.get("camera_id"),
+            "source_id": self.metadata.get("source_id"),
+            "model": self.metadata.get("model"),
+            "model_version": self.metadata.get("model_version"),
+            "model_sha256": self.metadata.get("model_sha256"),
+        }
 
     def run(self, frames, *, frame_period=None):
         if self.phase != Phase.READY:
@@ -109,19 +235,25 @@ class Session:
         except Exception as exc:
             self.phase = Phase.FAILED
             self.error = str(exc)
-            self.write(dict(self.snapshot,error=self.error))
+            self.write(dict(self.snapshot, error=self.error))
             raise
         finally:
-            close = getattr(frames,"close",None)
+            close = getattr(frames, "close", None)
             if close:
                 close()
         return self.snapshot
 
     def write(self, value):
         self.snapshot = dict(value, **self.metadata, lifecycle=self.phase.value)
-        with NamedTemporaryFile(mode="w",dir=self.runtime,delete=False) as tmp:
-            json.dump(self.snapshot,tmp,allow_nan=False)
-        Path(tmp.name).replace(self.runtime/"latest.json")
+        with NamedTemporaryFile(mode="w", dir=self.runtime, delete=False) as tmp:
+            json.dump(self.snapshot, tmp, allow_nan=False)
+        Path(tmp.name).replace(self.runtime / "latest.json")
+        if self.phase in (Phase.RUNNING, Phase.COMPLETED, Phase.FAILED, Phase.CANCELLED):
+            try:
+                self.ledger.save_session(self.snapshot)
+            except OSError:
+                if self.phase not in (Phase.FAILED, Phase.CANCELLED):
+                    raise
         if self.on_publish is not None:
             self.on_publish(self.snapshot)
 
@@ -130,8 +262,11 @@ class Session:
         if not lecture.intervals:
             return
         tail = lecture.intervals[-1]
-        if (tail.state != State.UNKNOWN or tail.end != track.last_seen
-                or not tail.start <= track.first_seen < tail.end):
+        if (
+            tail.state != State.UNKNOWN
+            or tail.end != track.last_seen
+            or not tail.start <= track.first_seen < tail.end
+        ):
             return
         line = self.geometry.entrance_exit_line
         if line is None:
@@ -140,10 +275,14 @@ class Session:
         previous = track.first_seen
         for obs in track.observations:
             x, _, r, bottom = obs.box
-            foot = ((x+r)/(2*shape[1]), bottom/shape[0])
+            foot = ((x + r) / (2 * shape[1]), bottom / shape[0])
             inside = self.geometry.in_teaching_zone(foot) or self.geometry.in_seating_zone(foot)
-            if (obs.confidence < MIN_ROLE_CONFIDENCE or obs.timestamp-previous > period+1e-8
-                    or sign*line.signed_side(foot) <= 0 or not inside):
+            if (
+                obs.confidence < MIN_ROLE_CONFIDENCE
+                or obs.timestamp - previous > period + 1e-8
+                or sign * line.signed_side(foot) <= 0
+                or not inside
+            ):
                 return
             previous = obs.timestamp
         lecture.intervals.pop()
@@ -160,6 +299,8 @@ class Session:
         last_disputed = {}
         recovered_returns = {}
         outside_track = first_observation = doorway_entry = role_confirmed_at = latest_track = None
+        arrival_basis = None
+        exit_confirmed_without_doorway = False
         tracker = TrackManager(config=self.tracking_config)
         latest_spatial = {}
         latest_behavioral = {}
@@ -168,79 +309,262 @@ class Session:
         doorway_status = {}
         teacher_intelligence = TeacherIntelligence(
             window_seconds=self.tracking_config.source_observation_freshness_seconds,
-            minimum_confidence=.43, ambiguity_margin=self.tracking_config.reassociation_ambiguity_margin,
+            minimum_confidence=.43,
+            ambiguity_margin=self.tracking_config.reassociation_ambiguity_margin,
             minimum_samples=self.tracking_config.confirmation_observations,
             history_capacity=self.tracking_config.max_track_history,
-            config=self.role_intelligence_config)
-        latest_role_decision = {"status": "unknown_no_candidate",
-                                "reason": "insufficient_teacher_evidence",
-                                "track_id": None, "heuristic_score": 0.0,
-                                "candidates": {}}
+            config=self.role_intelligence_config,
+        )
+        latest_role_decision = {
+            "status": "unknown_no_candidate",
+            "reason": "insufficient_teacher_evidence",
+            "track_id": None,
+            "heuristic_score": 0.0,
+            "candidates": {},
+        }
         last_direct = None
-        pending = last_score = None
+        pending = None
+        last_role_score = None
+        last_role_detected = None
+        last_raw_score = None
+        last_raw_detected = None
+        last_raw_box = None
+        last_sub_threshold = 0
         last_end = 0.
         previous = -1.
         last_flush = -1.
         persisted = []
-        def publish(now,confidence,detected):
+
+        # Negative-evidence tracking (F05): never treat brief missing detections as absence.
+        empty_streak_start: float | None = None
+        empty_streak_samples = 0
+        empty_streak_packet: Frame | None = None
+        negative_evidence_confirmed = False
+
+        # Bounded frame cache for permitted evidence capture (F09).
+        candidate_packets: dict[float, Frame] = {}
+        captured_evidence: dict[tuple[str, str, float], dict] = {}
+        evidence_by_report: dict[str, list[dict]] = {}
+        latest_packet: Frame | None = None
+
+        def remember_packet(ts: float, packet: Frame) -> None:
+            if not self.evidence_allowed or not is_pixel_image(packet.image):
+                return
+            key = round(float(ts), 6)
+            candidate_packets[key] = packet
+            if len(candidate_packets) > 32:
+                # Retain the earliest candidate frames and drop stale middle entries.
+                oldest = sorted(candidate_packets)[16]
+                candidate_packets.pop(oldest, None)
+
+        def capture_report_evidence(synced_records: list[dict], now: float, current_packet: Frame | None) -> bool:
+            if not self.evidence_allowed:
+                return False
+            attached_any = False
+            store = self._evidence_store()
+            source_id = self.metadata.get("source_id")
+            source_mode = self.metadata.get("source_mode", "recorded_neural")
+
+            def ensure_frame(record: dict, role: str, target_ts: float, pkt: Frame | None) -> None:
+                nonlocal attached_any
+                if pkt is None or not is_pixel_image(pkt.image):
+                    return
+                rid = record["report_id"]
+                dedup_key = (rid, role, round(float(target_ts), 6))
+                if dedup_key in captured_evidence:
+                    return
+                saved = store.save_frame(
+                    session_id=self.id,
+                    report_id=rid,
+                    report_revision=record["revision"],
+                    frame_role=role,
+                    event_type=record["report"]["type"],
+                    source_timestamp=target_ts,
+                    image=pkt.image,
+                    source_pts_seconds=getattr(pkt, "source_pts_seconds", None),
+                    frame_index=pkt.identifier,
+                    recording_id=source_id,
+                    source_mode=source_mode,
+                    retention_days=self.evidence_retention_days,
+                    valid_until=self.evidence_valid_until,
+                )
+                self.ledger.save_evidence(saved)
+                self.ledger.attach_evidence(rid, saved)
+                captured_evidence[dedup_key] = saved
+                evidence_by_report.setdefault(rid, []).append(saved)
+                attached_any = True
+
+            for record in synced_records:
+                rep = record["report"]
+                rtype = rep.get("type")
+                status = rep.get("status")
+                if rtype == "Class Start Report":
+                    if status == "Late start":
+                        ev_t = rep.get("event_at")
+                        conf_t = rep.get("confirmed_at")
+                        if isinstance(ev_t, (int, float)):
+                            ensure_frame(record, "event", ev_t, candidate_packets.get(round(float(ev_t), 6)))
+                        if isinstance(conf_t, (int, float)):
+                            pkt = candidate_packets.get(round(float(conf_t), 6)) or (
+                                current_packet if current_packet and abs(current_packet.timestamp - conf_t) <= 1e-6 else None
+                            )
+                            ensure_frame(record, "confirmation", conf_t, pkt)
+                    elif status == "Not attended":
+                        if empty_streak_packet is not None:
+                            ensure_frame(record, "absence_window_start", empty_streak_packet.timestamp, empty_streak_packet)
+                        if (
+                            current_packet is not None
+                            and is_pixel_image(current_packet.image)
+                            and last_raw_detected is False
+                            and empty_streak_start is not None
+                        ):
+                            ensure_frame(record, "confirmation", current_packet.timestamp, current_packet)
+                elif rtype == "Early End Report":
+                    ev_t = rep.get("event_at")
+                    conf_t = rep.get("confirmed_at")
+                    ret_t = rep.get("return_at")
+                    if isinstance(ev_t, (int, float)):
+                        ensure_frame(record, "event", ev_t, candidate_packets.get(round(float(ev_t), 6)))
+                    if isinstance(conf_t, (int, float)):
+                        pkt = candidate_packets.get(round(float(conf_t), 6)) or (
+                            current_packet if current_packet and abs(current_packet.timestamp - conf_t) <= 1e-6 else None
+                        )
+                        ensure_frame(record, "confirmation", conf_t, pkt)
+                    if isinstance(ret_t, (int, float)):
+                        ensure_frame(record, "return", ret_t, candidate_packets.get(round(float(ret_t), 6)))
+            return attached_any
+
+        def publish(now, role_score, role_detected, *, sampled=False, raw_detected=None, raw_score=None, raw_box=None, sub_threshold=0):
             result = lecture.snapshot(now)
-            result.update(first_teacher_observation=first_observation,doorway_entry=doorway_entry,
-                          role_confirmed_at=role_confirmed_at,track_id=latest_track if detected or (pending and pending[1]==State.INFERRED) else None,
-                          observation_state=pending[1].value if detected is not None and pending else "no_data",
-                          frame=dict(teacher_present="N/A" if detected is None else "YES" if detected else "UNCERTAIN",
-                                     confidence=confidence))
+            frame_detected = raw_detected if sampled else None
+            frame_conf = raw_score if sampled else None
+            teacher_present = "N/A" if frame_detected is None else ("YES" if frame_detected else "NO")
+            active = tracker.tracks.get(latest_track if (role_detected or (pending and pending[1] == State.INFERRED)) else None)
+            result.update(
+                first_teacher_observation=first_observation,
+                doorway_entry=doorway_entry,
+                role_confirmed_at=role_confirmed_at,
+                arrival_basis=arrival_basis,
+                track_id=active.track_id if active else None,
+                observation_state=pending[1].value if (sampled and pending) else "no_data",
+                negative_evidence={
+                    "confirmed": negative_evidence_confirmed,
+                    "rule": "consecutive_healthy_empty_frames",
+                    "required_seconds": self.negative_evidence_seconds,
+                    "required_samples": self.negative_evidence_min_samples,
+                    "streak_seconds": (now - empty_streak_start) if empty_streak_start is not None else 0.0,
+                    "streak_samples": empty_streak_samples,
+                    "field_validated": False,
+                    "limitation": "Healthy zero detections verify frame/continuity coverage only; classroom specificity requires field validation (F03/F05).",
+                },
+                frame=dict(
+                    teacher_present=teacher_present,
+                    raw_teacher_present=teacher_present,
+                    confidence=frame_conf,
+                    highest_box_confidence=frame_conf,
+                    confidence_percent=round(frame_conf * 100.0, 1) if frame_conf is not None else None,
+                    confidence_color=_confidence_band(frame_conf),
+                    bounding_box_xyxy=list(raw_box) if (frame_detected and raw_box is not None) else None,
+                    role_confirmed=bool(role_detected) if sampled else False,
+                    confirmed_role_confidence=role_score if (sampled and role_detected) else None,
+                    confirmed_role_track_id=active.track_id if (sampled and role_detected and active) else None,
+                    camera_health="healthy" if sampled else "no_data",
+                    sub_threshold_candidates=sub_threshold if sampled else 0,
+                ),
+            )
             result["role_decision"] = latest_role_decision
-            result["spatial_evidence"] = dict(status=self.spatial_status,
-                profile_enabled=self.spatial_mode, camera_id=self.camera_id,
+            result["spatial_evidence"] = dict(
+                status=self.spatial_status,
+                profile_enabled=self.spatial_mode,
+                camera_id=self.camera_id,
                 calibration_id=self.metadata.get("calibration_id"),
-                latest=latest_spatial, processing_overhead_ms=spatial_overhead_ms,
-                doorway_by_track=doorway_status)
-            result["behavioral_evidence"] = dict(enabled=self.behavioral_diagnostics,
-                role_fusion=False, reason=("diagnostic_only_no_role_discrimination_established"
-                    if self.behavioral_diagnostics else "disabled"),
-                by_track=latest_behavioral, processing_overhead_ms=behavioral_overhead_ms)
-            active = tracker.tracks.get(result["track_id"])
-            result["frame"]["bounding_box_xyxy"] = (list(active.observations[-1].box)
-                if detected is True and active and active.observations else None)
-            result["track_lineage"] = (dict(session_id=self.id, track_id=active.track_id,
-                                            parent_track_id=active.parent_id, transition=active.transition)
-                                       if active else None)
+                latest=latest_spatial,
+                processing_overhead_ms=spatial_overhead_ms,
+                doorway_by_track=doorway_status,
+            )
+            result["behavioral_evidence"] = dict(
+                enabled=self.behavioral_diagnostics,
+                role_fusion=False,
+                reason=("diagnostic_only_no_role_discrimination_established" if self.behavioral_diagnostics else "disabled"),
+                by_track=latest_behavioral,
+                processing_overhead_ms=behavioral_overhead_ms,
+            )
+            result["track_lineage"] = (
+                dict(
+                    session_id=self.id,
+                    track_id=active.track_id,
+                    parent_track_id=active.parent_id,
+                    transition=active.transition,
+                )
+                if active
+                else None
+            )
             if hasattr(self.fusion, "metrics_snapshot"):
                 result["performance"] = self.fusion.metrics_snapshot()
-            result["reports"] = [dict(r.report,evidence_event=self.event_refs.get(r.report["event_at"]))
-                                 for r in self.reports.refresh(lecture,now)]
+            result["reports"] = [
+                dict(r.report, evidence_event=self.event_refs.get(r.report["event_at"]))
+                for r in self.reports.refresh(lecture, now)
+            ]
             for report in result["reports"]:
                 if report.get("return_at") in recovered_returns:
                     report["return_attribution"] = recovered_returns[report["return_at"]]
             if self.phase == Phase.COMPLETED:
-                result["reports"].append(dict(type="Final lecture summary",status=result["criterion"],
-                    event_at=now,confirmed_at=now,generated_at=now,totals=result["totals"],
-                    duration=duration, presence_ratio=result["presence_ratio"],
-                    start_status=result["start_status"], end_status=result["end_status"]))
+                present_s = result["totals"]["present"]
+                result["reports"].append(
+                    dict(
+                        type="Final lecture summary",
+                        status=result["criterion"],
+                        criterion=result["criterion"],
+                        event_at=now,
+                        confirmed_at=now,
+                        generated_at=now,
+                        totals=result["totals"],
+                        duration=duration,
+                        duration_minutes=round(duration / 60.0, 2),
+                        present_seconds=present_s,
+                        present_minutes=round(present_s / 60.0, 2),
+                        presence_ratio=result["presence_ratio"],
+                        presence_percent=round(result["presence_ratio"] * 100.0, 2),
+                        estimated_presence_ratio=result["estimated_presence_ratio"],
+                        upper_ratio=result["upper_ratio"],
+                        start_status=result["start_status"],
+                        end_status=result["end_status"],
+                        first_seen=result["first_seen"],
+                        actual_start=result["first_seen"] if result["first_seen"] is not None else result["start_status"],
+                        arrival_basis=arrival_basis,
+                    )
+                )
             nonlocal persisted
             if result["reports"] != persisted:
-                self.ledger.sync(self.id,result["reports"],
-                                 lecture_id=self.metadata.get("lecture_id",self.id),
-                                 source_mode=self.metadata.get("source_mode","unknown"))
+                synced = self.ledger.sync(
+                    self.id,
+                    result["reports"],
+                    lecture_id=self.metadata.get("lecture_id", self.id),
+                    source_mode=self.metadata.get("source_mode", "unknown"),
+                    context=self._report_context(),
+                )
+                capture_report_evidence(synced, now, latest_packet)
                 persisted = [dict(row) for row in result["reports"]]
             self.write(result)
 
-        previous_detected = previous_state = None
-        publish(0,None,None)
+        previous_detected = previous_state = previous_raw_detected = previous_confidence_band = None
+        publish(0, None, None, sampled=False)
         for packet in frames:
             if self.cancel.is_set():
                 break
             period = self.period
             t, frame = packet.timestamp, packet.image
+            latest_packet = packet
             if t <= previous:
                 raise ValueError("Sample timestamps must strictly increase")
             if t >= duration:
                 break
-            if previous >= 0 and t-previous > self.tracking_config.interruption_gap_seconds:
+            if previous >= 0 and t - previous > self.tracking_config.interruption_gap_seconds:
                 doors.clear()
                 crossings.clear()
                 for old_track_id in list(tracker.tracks):
-                    if self.spatial_context: self.spatial_context.invalidate(old_track_id)
+                    if self.spatial_context:
+                        self.spatial_context.invalidate(old_track_id)
                 latest_spatial.clear()
                 latest_behavioral.clear()
                 doorway_status.clear()
@@ -248,19 +572,48 @@ class Session:
                 teacher_intelligence.reset_role()
                 exit_track = latest_track = last_direct = None
                 outside_track = None
+                empty_streak_start = None
+                empty_streak_samples = 0
+                empty_streak_packet = None
+                negative_evidence_confirmed = False
             deadlines = (self.policy.attendance_deadline, self.reports.preliminary_seconds)
             crossed_deadline = any(d is not None and previous < d <= t for d in deadlines)
             previous = t
             if pending is None and t > 0:
-                lecture.add(0,t,State.NO_DATA)
+                lecture.add(0, t, State.NO_DATA)
             event_this_frame = False
             fused = self.fusion.predict(packet)
-            candidates = [Detection(t, row.teacher.box, row.teacher.confidence, row.teacher.track_id,
-                                    ambiguous=row.ambiguous, role_eligible=row.role_eligible)
-                          for row in fused]
+
+            # Raw frame-level detector outputs separated from confirmed role (F05).
+            eligible_boxes = [row.teacher for row in fused if row.role_eligible]
+            raw_detected = bool(eligible_boxes)
+            highest_box = max(eligible_boxes, key=lambda b: b.confidence) if eligible_boxes else None
+            raw_score = highest_box.confidence if highest_box is not None else None
+            raw_box = highest_box.box if highest_box is not None else None
+            sub_threshold = sum(
+                1 for row in self.fusion.raw_teacher_candidates if row.confidence < self.role_confirmation_threshold
+            )
+            last_raw_detected = raw_detected
+            last_raw_score = raw_score
+            last_raw_box = raw_box
+            last_sub_threshold = sub_threshold
+
+            candidates = [
+                Detection(
+                    t,
+                    row.teacher.box,
+                    row.teacher.confidence,
+                    row.teacher.track_id,
+                    ambiguous=row.ambiguous,
+                    role_eligible=row.role_eligible,
+                )
+                for row in fused
+            ]
             direct_count = len(candidates)
-            candidates.extend(Detection(t, p.box, 0., p.track_id, role="person")
-                              for p in self.fusion.unmatched_people)
+            candidates.extend(
+                Detection(t, p.box, 0., p.track_id, role="person")
+                for p in self.fusion.unmatched_people
+            )
             prior_ids = set(tracker.tracks)
             if not self.tracking:
                 tracker.tracks.clear()
@@ -272,17 +625,17 @@ class Session:
                 active_count = len(tracker.tracks)
                 lost_count = sum(track.last_seen < t for track in tracker.tracks.values())
                 history_count = sum(len(track.observations) for track in tracker.tracks.values())
-                performance(tracking_ms, active_count=active_count, lost_count=lost_count,
-                            history_count=history_count)
+                performance(tracking_ms, active_count=active_count, lost_count=lost_count, history_count=history_count)
             for retired_id in prior_ids - tracker.tracks.keys():
                 teacher_intelligence.invalidate(retired_id)
-                if self.spatial_context: self.spatial_context.invalidate(retired_id)
-                latest_behavioral.pop(retired_id,None)
-                latest_spatial.pop(retired_id,None)
-                doorway_status.pop(retired_id,None)
+                if self.spatial_context:
+                    self.spatial_context.invalidate(retired_id)
+                latest_behavioral.pop(retired_id, None)
+                latest_spatial.pop(retired_id, None)
+                doorway_status.pop(retired_id, None)
                 if retired_id == latest_track:
                     latest_track = last_direct = None
-            if exit_track is not None and t-exit_verified_at > teacher_intelligence.window_seconds:
+            if exit_track is not None and t - exit_verified_at > teacher_intelligence.window_seconds:
                 exit_track = None
             # Fragment links require an unopposed trajectory throughout the handoff.
             if len(tracked) > 1:
@@ -304,69 +657,103 @@ class Session:
                 in_zone = bool(geometry and geometry.in_teaching_zone(foot))
                 spatial = None
                 if self.spatial_context:
-                    spatial_started=perf_counter()
-                    spatial=self.spatial_context.observe(track.track_id,t,observation.box,width,height)
-                    spatial_overhead_ms += (perf_counter()-spatial_started)*1000
-                    latest_spatial[track.track_id] = dict(reason=spatial.reason, available=spatial.available,
-                        point=spatial.point, zones=list(spatial.zone_membership),
-                        time_in_zones=spatial.time_in_zones, transitions=spatial.transitions,
+                    spatial_started = perf_counter()
+                    spatial = self.spatial_context.observe(track.track_id, t, observation.box, width, height)
+                    spatial_overhead_ms += (perf_counter() - spatial_started) * 1000
+                    latest_spatial[track.track_id] = dict(
+                        reason=spatial.reason,
+                        available=spatial.available,
+                        point=spatial.point,
+                        zones=list(spatial.zone_membership),
+                        time_in_zones=spatial.time_in_zones,
+                        transitions=spatial.transitions,
                         teaching_area_image_distance=spatial.distance_to_teaching_area_image,
                         student_area_image_distance=spatial.distance_to_student_area_image,
                         entry_exit_proximity_image=spatial.entry_exit_proximity_image,
-                        student_area=spatial.student_area, occlusion_fraction=spatial.occlusion_fraction,
-                        freshness_seconds=spatial.freshness_seconds, reliability=spatial.reliability)
-                behavioral=None
+                        student_area=spatial.student_area,
+                        occlusion_fraction=spatial.occlusion_fraction,
+                        freshness_seconds=spatial.freshness_seconds,
+                        reliability=spatial.reliability,
+                    )
+                behavioral = None
                 if self.behavioral_diagnostics:
-                    continuity_reliable=(not track.ambiguous and not (track.first_seen==t and track.transition in
-                        {"fragment","provisional_reset","discontinuity"}))
-                    behavior_started=perf_counter()
-                    behavioral=extract_behavioral_features(track.observations,width=width,height=height,
-                        timestamp=t,max_gap_seconds=self.tracking_config.interruption_gap_seconds,
+                    continuity_reliable = not track.ambiguous and not (
+                        track.first_seen == t and track.transition in {"fragment", "provisional_reset", "discontinuity"}
+                    )
+                    behavior_started = perf_counter()
+                    behavioral = extract_behavioral_features(
+                        track.observations,
+                        width=width,
+                        height=height,
+                        timestamp=t,
+                        max_gap_seconds=self.tracking_config.interruption_gap_seconds,
                         max_observations=self.tracking_config.max_track_history,
                         continuity_reliable=continuity_reliable,
-                        occlusion_fraction=spatial.occlusion_fraction if spatial and spatial.available else 0.0)
-                    behavior_ms=(perf_counter()-behavior_started)*1000
-                    behavioral_overhead_ms+=behavior_ms
-                    latest_behavioral[track.track_id]=behavioral.to_dict()
-                    recorder=getattr(getattr(self.fusion,"performance",None),"add_behavior",None)
-                    if recorder: recorder(behavior_ms,history_count=behavioral.observation_count)
+                        occlusion_fraction=spatial.occlusion_fraction if spatial and spatial.available else 0.0,
+                    )
+                    behavior_ms = (perf_counter() - behavior_started) * 1000
+                    behavioral_overhead_ms += behavior_ms
+                    latest_behavioral[track.track_id] = behavioral.to_dict()
+                    recorder = getattr(getattr(self.fusion, "performance", None), "add_behavior", None)
+                    if recorder:
+                        recorder(behavior_ms, history_count=behavioral.observation_count)
                 if geometry and geometry.entrance_exit_line and observation.confidence >= MIN_ROLE_CONFIDENCE and not track.ambiguous:
                     if track.track_id not in doors:
-                        doors[track.track_id] = DoorwayObserver(geometry.entrance_exit_line,
-                            doorway_region=geometry.entry_exit_doorway)
-                    reset_fragment = (track.first_seen == t and track.transition in
-                                      {"fragment","discontinuity","provisional_reset"})
+                        doors[track.track_id] = DoorwayObserver(
+                            geometry.entrance_exit_line,
+                            doorway_region=geometry.entry_exit_doorway,
+                        )
+                    reset_fragment = track.first_seen == t and track.transition in {
+                        "fragment",
+                        "discontinuity",
+                        "provisional_reset",
+                    }
                     event = doors[track.track_id].update(t, foot, continuity_reliable=not reset_fragment)
                     doorway_status[track.track_id] = doors[track.track_id].state
-                    if event: crossings.setdefault(track.track_id, deque(maxlen=8)).append(event)
-                if self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal","temporal_spatial"}:
-                    reliable_continuity = not (track.first_seen == t and track.transition in
-                                               {"fragment", "provisional_reset", "discontinuity"})
-                    valid_role_candidate = (candidate.role_eligible and not track.ambiguous
+                    if event:
+                        crossings.setdefault(track.track_id, deque(maxlen=8)).append(event)
+                if self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial"}:
+                    reliable_continuity = not (
+                        track.first_seen == t and track.transition in {"fragment", "provisional_reset", "discontinuity"}
+                    )
+                    valid_role_candidate = (
+                        candidate.role_eligible
+                        and not track.ambiguous
                         and observation.confidence >= self.tracking_config.high_confidence_threshold
-                        and observation.confidence >= self.role_confirmation_threshold)
-                    zones=set(spatial.zone_membership) if spatial and spatial.available else set()
-                    spatial_hint=0.0
-                    if "teaching_zone" in zones or "teacher_desk" in zones: spatial_hint=.5
-                    if any(z.startswith("movement_corridor_") for z in zones): spatial_hint=max(spatial_hint,.25)
-                    presenter_ambiguity=bool(spatial and spatial.student_area and "teaching_zone" in zones)
-                    evidence.append(CandidateEvidence(
-                        track.track_id, t, observation.confidence,
-                        teaching_zone=in_zone, role_hint=1,
-                        continuity_reliable=reliable_continuity and not track.ambiguous,
-                        spatial_reliability=spatial.reliability if spatial and spatial.available else 1.0,
-                        spatial_hint=0.0 if presenter_ambiguity else spatial_hint,
-                        contradictory=not valid_role_candidate,
-                        competing=track.ambiguous))
+                        and observation.confidence >= self.role_confirmation_threshold
+                    )
+                    zones = set(spatial.zone_membership) if spatial and spatial.available else set()
+                    spatial_hint = 0.0
+                    if "teaching_zone" in zones or "teacher_desk" in zones:
+                        spatial_hint = .5
+                    if any(z.startswith("movement_corridor_") for z in zones):
+                        spatial_hint = max(spatial_hint, .25)
+                    presenter_ambiguity = bool(spatial and spatial.student_area and "teaching_zone" in zones)
+                    evidence.append(
+                        CandidateEvidence(
+                            track.track_id,
+                            t,
+                            observation.confidence,
+                            teaching_zone=in_zone,
+                            role_hint=1,
+                            continuity_reliable=reliable_continuity and not track.ambiguous,
+                            spatial_reliability=spatial.reliability if spatial and spatial.available else 1.0,
+                            spatial_hint=0.0 if presenter_ambiguity else spatial_hint,
+                            contradictory=not valid_role_candidate,
+                            competing=track.ambiguous,
+                        )
+                    )
                     if not valid_role_candidate:
                         continue
-                elif (track.ambiguous or not candidate.role_eligible
-                        or observation.confidence < self.tracking_config.high_confidence_threshold
-                        or observation.confidence < self.role_confirmation_threshold):
+                elif (
+                    track.ambiguous
+                    or not candidate.role_eligible
+                    or observation.confidence < self.tracking_config.high_confidence_threshold
+                    or observation.confidence < self.role_confirmation_threshold
+                ):
                     continue
-                if not (self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal","temporal_spatial"}):
-                    evidence.append(CandidateEvidence(track.track_id, t, observation.confidence,
-                                                      teaching_zone=in_zone, role_hint=1))
+                if not (self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial"}):
+                    evidence.append(CandidateEvidence(track.track_id, t, observation.confidence, teaching_zone=in_zone, role_hint=1))
                 if observation.confidence < MIN_ROLE_CONFIDENCE:
                     doors.pop(track.track_id, None)
                     crossings.pop(track.track_id, None)
@@ -377,32 +764,34 @@ class Session:
             for expired in doors.keys() - tracker.tracks.keys():
                 del doors[expired]
                 crossings.pop(expired, None)
-                doorway_status.pop(expired,None)
+                doorway_status.pop(expired, None)
             if self.spatial_context:
                 for spatial_track, details in list(latest_spatial.items()):
-                    age=self.spatial_context.freshness(spatial_track,t)
-                    details["freshness_seconds"]=age
+                    age = self.spatial_context.freshness(spatial_track, t)
+                    details["freshness_seconds"] = age
                     if details.get("available") and (age is None or age > self.spatial_context.max_gap_seconds):
-                        details["reason"]="spatial_evidence_stale"
+                        details["reason"] = "spatial_evidence_stale"
             if self.behavioral_diagnostics:
                 for behavior in latest_behavioral.values():
-                    last_seen=behavior.get("last_observation_timestamp")
-                    age=max(0.0,t-last_seen) if last_seen is not None else None
-                    behavior["freshness_seconds"]=age
-                    if age is None or age>self.tracking_config.interruption_gap_seconds:
-                        behavior["available"]=False
-                        behavior["reason"]="behavior_evidence_stale"
-            role_started=perf_counter()
-            decision=teacher_intelligence.update(t,evidence)
-            role_elapsed=(perf_counter()-role_started)*1000
-            role_recorder=getattr(getattr(self.fusion,"performance",None),"add_role",None)
-            if role_recorder: role_recorder(role_elapsed)
+                    last_seen = behavior.get("last_observation_timestamp")
+                    age = max(0.0, t - last_seen) if last_seen is not None else None
+                    behavior["freshness_seconds"] = age
+                    if age is None or age > self.tracking_config.interruption_gap_seconds:
+                        behavior["available"] = False
+                        behavior["reason"] = "behavior_evidence_stale"
+            role_started = perf_counter()
+            decision = teacher_intelligence.update(t, evidence)
+            role_elapsed = (perf_counter() - role_started) * 1000
+            role_recorder = getattr(getattr(self.fusion, "performance", None), "add_role", None)
+            if role_recorder:
+                role_recorder(role_elapsed)
             latest_role_decision = {
-                "status": decision.status, "reason": decision.reason,
-                "track_id": decision.track_id, "heuristic_score": decision.confidence,
-                "candidates": decision.evidence or {
-                    track_id: {"heuristic_role_score": score}
-                    for track_id, score in decision.candidate_scores.items()},
+                "status": decision.status,
+                "reason": decision.reason,
+                "track_id": decision.track_id,
+                "heuristic_score": decision.confidence,
+                "candidates": decision.evidence
+                or {track_id: {"heuristic_role_score": score} for track_id, score in decision.candidate_scores.items()},
             }
             if decision.status == "unknown_competing_candidates" and self.contextual_role:
                 if not (self.role_intelligence_config and self.role_intelligence_config.mode == "temporal"):
@@ -418,29 +807,48 @@ class Session:
                 del last_disputed[expired]
             selected = next((track for track in tracked if track.track_id == decision.track_id), None)
             if not self.contextual_role:
-                selected = (tracked[0] if direct_count and not tracked[0].ambiguous
-                            and candidates[0].confidence >= self.role_confirmation_threshold else None)
+                selected = (
+                    tracked[0]
+                    if direct_count
+                    and not tracked[0].ambiguous
+                    and candidates[0].confidence >= self.role_confirmation_threshold
+                    else None
+                )
             if (evidence or direct_count) and selected is None:
                 # Competing or weak direct evidence breaks role continuity.
                 last_direct = None
                 latest_track = None
-            score = selected.observations[-1].confidence if selected else None
-            last_score=score
+            role_score = selected.observations[-1].confidence if selected else None
+            remember_packet(t, packet)
+
             # Only credit an interval after a later sample establishes elapsed time.
             if pending is not None:
-                start,state=pending
+                start, state = pending
                 covered = min(t, start + period)
-                lecture.add(start, t if t-covered < 1e-8 else covered, state)
+                lecture.add(start, t if t - covered < 1e-8 else covered, state)
                 if covered + 1e-8 < t:
                     lecture.add(covered, t, State.NO_DATA)
                     outside_track = None
-                last_end=t
-            detected=selected is not None
+                last_end = t
+            detected = selected is not None
             if detected:
-                support_start = (teacher_intelligence.support_start(selected.track_id)
-                                 if self.contextual_role else selected.first_seen)
-                if (geometry and geometry.entrance_exit_line and selected.transition == "fragment" and latest_track != selected.track_id
-                        and role_confirmed_at is not None and support_start == selected.first_seen):
+                empty_streak_start = None
+                empty_streak_samples = 0
+                empty_streak_packet = None
+                negative_evidence_confirmed = False
+                support_start = (
+                    teacher_intelligence.support_start(selected.track_id)
+                    if self.contextual_role
+                    else selected.first_seen
+                )
+                if (
+                    geometry
+                    and geometry.entrance_exit_line
+                    and selected.transition == "fragment"
+                    and latest_track != selected.track_id
+                    and role_confirmed_at is not None
+                    and support_start == selected.first_seen
+                ):
                     self._credit_fragment_samples(lecture, selected, frame.shape, period)
                 latest_track = selected.track_id
                 last_direct = t
@@ -448,31 +856,74 @@ class Session:
                     exit_verified_at = t
                 if role_confirmed_at is None:
                     role_confirmed_at = t
-                    first_observation = next(obs.timestamp for obs in selected.observations if obs.confidence > 0 and obs.timestamp >= support_start and obs.timestamp > last_disputed.get(selected.track_id, -1))
+                    first_observation = next(
+                        obs.timestamp
+                        for obs in selected.observations
+                        if obs.confidence > 0
+                        and obs.timestamp >= support_start
+                        and obs.timestamp > last_disputed.get(selected.track_id, -1)
+                    )
                     self.event_refs[first_observation] = f"{self.id}:first-role"
-                    self.ledger.event(self.id,"first-role","role_confirmed",first_observation,t,
-                                      f"frame:{packet.identifier}",self.metadata)
+                    self.ledger.event(
+                        self.id,
+                        "first-role",
+                        "role_confirmed",
+                        first_observation,
+                        t,
+                        f"frame:{packet.identifier}",
+                        self.metadata,
+                    )
+                if exit_confirmed_without_doorway:
+                    return_obs = next(
+                        (
+                            obs.timestamp
+                            for obs in selected.observations
+                            if obs.confidence > 0
+                            and obs.timestamp >= support_start
+                            and obs.timestamp > last_disputed.get(selected.track_id, -1)
+                        ),
+                        t,
+                    )
+                    lecture.confirm_return(return_obs, t)
+                    exit_confirmed_without_doorway = False
+                    event_this_frame = True
                 for direction, event_at in crossings.pop(selected.track_id, []):
                     if event_at < support_start or t - event_at > teacher_intelligence.window_seconds:
                         continue
                     event_this_frame = True
-                    self.ledger.event(self.id, f"{selected.track_id}:{direction}:{event_at}", direction,
-                                      event_at,t,f"frame:{packet.identifier}",
-                                      dict(self.metadata, track_id=selected.track_id, parent_track_id=selected.parent_id))
+                    self.ledger.event(
+                        self.id,
+                        f"{selected.track_id}:{direction}:{event_at}",
+                        direction,
+                        event_at,
+                        t,
+                        f"frame:{packet.identifier}",
+                        dict(self.metadata, track_id=selected.track_id, parent_track_id=selected.parent_id),
+                    )
                     self.event_refs[event_at] = f"{self.id}:{selected.track_id}:{direction}:{event_at}"
-                    if direction == 'entry':
+                    if direction == "entry":
                         if doorway_entry is None:
                             doorway_entry = event_at
+                        if lecture.first_seen is None or event_at < lecture.first_seen:
+                            arrival_basis = "doorway_entry"
                         lecture.confirm_arrival(event_at, t)
-                        recent_link = (self.contextual_role and selected.handoff_velocity is None
-                                       and selected.parent_id is not None and selected.parent_id == exit_track
-                                       and t-selected.first_seen <= teacher_intelligence.window_seconds
-                                       and support_start == selected.first_seen)
+                        recent_link = (
+                            self.contextual_role
+                            and selected.handoff_velocity is None
+                            and selected.parent_id is not None
+                            and selected.parent_id == exit_track
+                            and t - selected.first_seen <= teacher_intelligence.window_seconds
+                            and support_start == selected.first_seen
+                        )
                         if selected.track_id == exit_track or recent_link:
-                            lecture.confirm_return(event_at)
+                            lecture.confirm_return(event_at, t)
                             if recent_link:
-                                recovered_returns[event_at] = dict(method="motion_supported_fragment",
-                                    parent_track_id=exit_track, track_id=selected.track_id, confirmed_at=t)
+                                recovered_returns[event_at] = dict(
+                                    method="motion_supported_fragment",
+                                    parent_track_id=exit_track,
+                                    track_id=selected.track_id,
+                                    confirmed_at=t,
+                                )
                             exit_track = None
                         outside_track = None
                     else:
@@ -480,33 +931,58 @@ class Session:
                         exit_track = selected.track_id
                         exit_verified_at = t
                         outside_track = selected.track_id
-                # Presence observed within grace proves an on-time start even
-                # when the teacher was already inside before recording began.
+                # Observed classroom presence attributes arrival within attendance_deadline
+                # without inventing timestamps when doorway calibration is absent or unseen (F06).
                 if lecture.first_seen is None:
+                    no_zone_defined = (
+                        geometry is None
+                        or (
+                            geometry.teaching_zone is None
+                            and geometry.seating_zone is None
+                            and not geometry.student_seating_areas
+                        )
+                    )
                     for obs in selected.observations:
-                        if obs.confidence == 0 or obs.timestamp < support_start or obs.timestamp <= last_disputed.get(selected.track_id, -1):
+                        if (
+                            obs.confidence == 0
+                            or obs.timestamp < support_start
+                            or obs.timestamp <= last_disputed.get(selected.track_id, -1)
+                        ):
                             continue
-                        if obs.timestamp > lecture.policy.grace:
+                        if obs.timestamp > lecture.policy.attendance_deadline:
                             break
                         left, _, right, bottom = obs.box
-                        foot = ((left+right)/(2*frame.shape[1]), bottom/frame.shape[0])
-                        if geometry is None or geometry.in_teaching_zone(foot) or geometry.in_seating_zone(foot):
+                        foot = ((left + right) / (2 * frame.shape[1]), bottom / frame.shape[0])
+                        if no_zone_defined or geometry.in_teaching_zone(foot) or geometry.in_seating_zone(foot):
                             lecture.confirm_arrival(obs.timestamp, t)
+                            arrival_basis = (
+                                "observed_classroom_presence_no_doorway_calibration"
+                                if not (geometry and geometry.entrance_exit_line)
+                                else "observed_classroom_presence"
+                            )
                             break
             # A prior exit establishes an event, not indefinite future absence.
             # Clear the outside association on any loss or conflicting interior sighting.
             state = State.UNKNOWN
             if selected is None:
-                if (not evidence and outside_track is None and last_direct is not None
-                        and t-last_direct <= self.tracking_config.occlusion_tolerance_seconds
-                        and any(track.track_id == latest_track for track in tracked[direct_count:])):
+                if (
+                    not evidence
+                    and outside_track is None
+                    and last_direct is not None
+                    and t - last_direct <= self.tracking_config.occlusion_tolerance_seconds
+                    and any(track.track_id == latest_track for track in tracked[direct_count:])
+                ):
                     state = State.INFERRED
+                    empty_streak_start = None
+                    empty_streak_samples = 0
+                    empty_streak_packet = None
+                    negative_evidence_confirmed = False
                 outside_track = None
             else:
                 state = State.PRESENT
                 if geometry and geometry.entrance_exit_line and (outside_track == selected.track_id or exit_track is not None):
                     x1, _, x2, bottom = selected.observations[-1].box
-                    foot = ((x1+x2)/(2*frame.shape[1]), bottom/frame.shape[0])
+                    foot = ((x1 + x2) / (2 * frame.shape[1]), bottom / frame.shape[0])
                     line = geometry.entrance_exit_line
                     inside = line.signed_side(foot) * (1 if line.positive_direction == "entry" else -1)
                     if inside > 0:
@@ -515,26 +991,118 @@ class Session:
                         state = State.ABSENT if inside < 0 and outside_track == selected.track_id else State.UNKNOWN
             if selected and selected.track_id in doors and doors[selected.track_id].pending is not None:
                 state = State.UNKNOWN  # crossing observed, direction still awaiting dwell confirmation
+
             if self.metadata["scripted"] and getattr(frame, "reviewed_empty", False) and not tracked:
                 state = State.ABSENT
+                if empty_streak_start is None:
+                    empty_streak_start = t
+                    empty_streak_samples = 1
+                    empty_streak_packet = packet
+                else:
+                    empty_streak_samples += 1
+                negative_evidence_confirmed = True
+            elif (
+                selected is None
+                and state != State.INFERRED
+                and outside_track is None
+                and not self.fusion.raw_teacher_candidates
+            ):
+                if empty_streak_start is None:
+                    empty_streak_start = t
+                    empty_streak_samples = 1
+                    empty_streak_packet = packet
+                else:
+                    empty_streak_samples += 1
+                if (
+                    empty_streak_samples >= self.negative_evidence_min_samples
+                    and (t - empty_streak_start) >= self.negative_evidence_seconds
+                ):
+                    _promote_trailing_unknown_to_absent(lecture, empty_streak_start)
+                    state = State.ABSENT
+                    negative_evidence_confirmed = True
+                    if (
+                        lecture.first_seen is not None
+                        and not (geometry and geometry.entrance_exit_line)
+                        and empty_streak_start < duration - self.policy.end_grace
+                        and not any(x["return_at"] is None for x in lecture.exits)
+                        and not any(x["at"] == empty_streak_start for x in lecture.exits)
+                    ):
+                        lecture.confirm_exit(empty_streak_start, t)
+                        exit_confirmed_without_doorway = True
+                        event_this_frame = True
+                        if empty_streak_packet is not None:
+                            remember_packet(empty_streak_start, empty_streak_packet)
+                        self.event_refs[empty_streak_start] = f"{self.id}:negative-exit:{empty_streak_start}"
+                        self.ledger.event(
+                            self.id,
+                            f"negative-exit:{empty_streak_start}",
+                            "exit",
+                            empty_streak_start,
+                            t,
+                            f"frame:{packet.identifier}",
+                            dict(self.metadata, basis="sustained_negative_evidence_no_doorway"),
+                        )
+            elif selected is None and self.fusion.raw_teacher_candidates:
+                empty_streak_start = None
+                empty_streak_samples = 0
+                empty_streak_packet = None
+                negative_evidence_confirmed = False
+
             pending = (t, state)
+            last_role_score = role_score
+            last_role_detected = detected
+            current_band = _confidence_band(raw_score)
             now = monotonic()
-            if now-last_flush >= .25 or detected != previous_detected or state != previous_state or crossed_deadline or event_this_frame:
-                publish(t,score,detected)
+            if (
+                now - last_flush >= .25
+                or detected != previous_detected
+                or state != previous_state
+                or raw_detected != previous_raw_detected
+                or current_band != previous_confidence_band
+                or crossed_deadline
+                or event_this_frame
+            ):
+                publish(
+                    t,
+                    role_score,
+                    detected,
+                    sampled=True,
+                    raw_detected=raw_detected,
+                    raw_score=raw_score,
+                    raw_box=raw_box,
+                    sub_threshold=sub_threshold,
+                )
                 last_flush = now
             previous_detected, previous_state = detected, state
+            previous_raw_detected, previous_confidence_band = raw_detected, current_band
+
         if self.cancel.is_set():
             self.phase = Phase.CANCELLED
-            publish(max(previous,0),None,None)
+            publish(max(previous, 0), None, None, sampled=False)
             return
         if pending:
-            start,state = pending
-            end = min(duration,start+period,self.source_end if self.source_end is not None else previous+frame_period)
+            start, state = pending
+            end = min(duration, start + period, self.source_end if self.source_end is not None else previous + frame_period)
             if end > start:
-                lecture.add(start,end,state)
-                last_end=end
+                if (
+                    negative_evidence_confirmed
+                    and state == State.ABSENT
+                    and empty_streak_start is not None
+                ):
+                    _promote_trailing_unknown_to_absent(lecture, empty_streak_start)
+                lecture.add(start, end, state)
+                last_end = end
         if last_end < duration:
-            lecture.add(last_end,duration,State.NO_DATA)
+            lecture.add(last_end, duration, State.NO_DATA)
         self.phase = Phase.COMPLETED
-        publish(duration,last_score if last_end==duration else None,
-                last_score is not None if last_end==duration else None)
+        tail_sampled = last_end == duration and previous >= 0
+        publish(
+            duration,
+            last_role_score if tail_sampled else None,
+            last_role_detected if tail_sampled else None,
+            sampled=tail_sampled,
+            raw_detected=last_raw_detected if tail_sampled else None,
+            raw_score=last_raw_score if tail_sampled else None,
+            raw_box=last_raw_box if tail_sampled else None,
+            sub_threshold=last_sub_threshold if tail_sampled else 0,
+        )

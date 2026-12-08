@@ -21,6 +21,9 @@ class AnalysisSource:
     decoder_path: str
     duration: float
     check_access: Callable[[], None]
+    evidence_allowed: bool = False
+    evidence_retention_days: int | None = None
+    evidence_valid_until: str | None = None
 
 
 class RecordingError(Exception):
@@ -90,6 +93,7 @@ class RecordingCatalog:
                     can_validate="media_validation" in access.purposes,
                     can_analyze=access.allows_lecture and status == "validated",
                     can_play="local_playback" in access.purposes and status == "validated",
+                    can_retain_evidence=access.allows_evidence_capture and status == "validated",
                     processing_status=status, recording_type="blank fixture" if row["source"] == GENERATED else access.recording_kind,
                     resolution=[width, height] if width and height else None, validation=message,
                     **{key: result.get(key) for key in fields})
@@ -216,7 +220,21 @@ class RecordingCatalog:
                     raise RecordingError(409, "Recording changed after validation. Analysis stopped.")
 
             check_access()
-            yield AnalysisSource(f"/dev/fd/{stream.fileno()}", result["duration"], check_access)
+            yield AnalysisSource(f"/dev/fd/{stream.fileno()}", result["duration"], check_access,
+                                 evidence_allowed=access.allows_evidence_capture,
+                                 evidence_retention_days=access.retention_days,
+                                 evidence_valid_until=access.valid_until)
+
+    def require_evidence_access(self, ident: str):
+        row = self._row(ident)
+        if row is None:
+            raise RecordingError(403, "Source recording is missing; evidence access denied.")
+        access = recording_access(self.root, row)
+        if not access.allows_evidence_retrieval:
+            raise RecordingError(403, f"{access.detail} Permission for evidence_retention is required.")
+        if row["checksum"] and access.checksum and row["checksum"] != access.checksum:
+            raise RecordingError(403, "Recording digest mismatch; evidence access denied.")
+        return access
 
     @contextmanager
     def media(self, ident):
