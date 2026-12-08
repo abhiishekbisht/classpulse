@@ -214,7 +214,9 @@ class Session:
                     report["return_attribution"] = recovered_returns[report["return_at"]]
             if self.phase == Phase.COMPLETED:
                 result["reports"].append(dict(type="Final lecture summary",status=result["criterion"],
-                    event_at=now,confirmed_at=now,generated_at=now,totals=result["totals"]))
+                    event_at=now,confirmed_at=now,generated_at=now,totals=result["totals"],
+                    duration=duration, presence_ratio=result["presence_ratio"],
+                    start_status=result["start_status"], end_status=result["end_status"]))
             nonlocal persisted
             if result["reports"] != persisted:
                 self.ledger.sync(self.id,result["reports"],

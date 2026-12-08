@@ -74,6 +74,13 @@ class ReportService:
                                           if prior and prior.report["status"] == "Not attended" else now)
             self._insert(report)
         start_key = ("Class Start Report", 0.0)
+        previous = self._records.get(start_key)
+        if (previous and snapshot["start_status"] == "Started on time"
+                and previous.report["status"] != "Withdrawn"):
+            previous.report = dict(type="Class Start Report", status="Withdrawn",
+                                   previous_status=previous.report["status"], minutes_late=0,
+                                   event_at=lecture.first_seen, confirmed_at=lecture.confirmed_at,
+                                   generated_at=now, reason="Corrected arrival falls within grace.")
         if (start_key in self._records and now >= lecture.policy.attendance_deadline
                 and snapshot["start_status"] == "Needs review / no data"
                 and self._records[start_key].report["status"] == "Not attended"):

@@ -86,7 +86,8 @@ class Lecture:
         seen = self.first_seen if self.confirmed_at is not None and self.confirmed_at <= now else None
         if seen is not None and seen <= p.attendance_deadline:
             start_status = 'Started on time' if seen <= p.grace else 'Late start'
-            reports.append({'type':'Class Start Report','status':start_status,'event_at':seen,'confirmed_at':self.confirmed_at,'generated_at':self.confirmed_at,'minutes_late':seen/60 if seen > p.grace else 0.0})
+            if start_status == 'Late start':
+                reports.append({'type':'Class Start Report','status':start_status,'event_at':seen,'confirmed_at':self.confirmed_at,'generated_at':self.confirmed_at,'minutes_late':seen/60 if seen > p.grace else 0.0})
         elif now >= p.attendance_deadline:
             start_status = 'Not attended' if unknown_start <= 1e-6 and not any(i.state == State.PRESENT and i.start <= p.attendance_deadline for i in self.intervals) else 'Needs review / no data'
             if start_status == 'Not attended':

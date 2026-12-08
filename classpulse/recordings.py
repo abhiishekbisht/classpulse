@@ -1,4 +1,6 @@
 """Private recording catalog, evidence-gated validation and playback."""
+from dataclasses import dataclass
+from typing import Callable
 import argparse
 import hashlib
 import json
@@ -12,6 +14,13 @@ from pathlib import Path
 
 from .recording_authorization import GENERATED, open_private_file, recording_access
 from .recording_video import fingerprint, inspect_video, write_blank_mp4
+
+
+@dataclass(frozen=True)
+class AnalysisSource:
+    decoder_path: str
+    duration: float
+    check_access: Callable[[], None]
 
 
 class RecordingError(Exception):
@@ -79,8 +88,9 @@ class RecordingCatalog:
                     ingestion_source=row["source"], discovered_at=row["created"],
                     authorization_status=access.status, authorization_detail=access.detail,
                     can_validate="media_validation" in access.purposes,
+                    can_analyze=access.allows_lecture and status == "validated",
                     can_play="local_playback" in access.purposes and status == "validated",
-                    processing_status=status, recording_type="blank fixture" if row["source"] == GENERATED else "unknown",
+                    processing_status=status, recording_type="blank fixture" if row["source"] == GENERATED else access.recording_kind,
                     resolution=[width, height] if width and height else None, validation=message,
                     **{key: result.get(key) for key in fields})
 
@@ -162,6 +172,8 @@ class RecordingCatalog:
         access = recording_access(self.root, row)
         if purpose not in access.purposes:
             raise RecordingError(403, f"{access.detail} Permission for {purpose} is required.")
+        if purpose == "lecture_analysis" and not access.allows_lecture:
+            raise RecordingError(403, "Lecture analysis requires a reviewer-classified single-teacher lecture.")
         with ExitStack() as files:
             try:
                 stream = files.enter_context(self._open(row))
@@ -188,6 +200,23 @@ class RecordingCatalog:
             with self.connect() as db:
                 db.execute('INSERT OR REPLACE INTO recording_validations VALUES (?,?)', (ident, json.dumps(result)))
         return self.get(ident)
+
+    @contextmanager
+    def analysis(self, ident):
+        with self._authorized(ident, "lecture_analysis") as (row, stream, access):
+            result = json.loads(row["result"]) if row["result"] else {}
+            if not result.get("valid") or result["checksum"] != access.checksum:
+                raise RecordingError(409, "Validate the approved recording before analysis.")
+
+            def check_access():
+                current = recording_access(self.root, row)
+                if current != access:
+                    raise RecordingError(403, "Recording permission expired, changed or was revoked. Analysis stopped.")
+                if result["fingerprint"] != fingerprint(stream):
+                    raise RecordingError(409, "Recording changed after validation. Analysis stopped.")
+
+            check_access()
+            yield AnalysisSource(f"/dev/fd/{stream.fileno()}", result["duration"], check_access)
 
     @contextmanager
     def media(self, ident):

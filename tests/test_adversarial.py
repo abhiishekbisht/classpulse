@@ -64,6 +64,8 @@ class AdversarialTests(unittest.TestCase):
                 frames[t] = [Prediction(t,t,(x-20,10,x+20,50),'model','1','teacher',.9,'mock')]
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
+            from tests.recording_fixtures import scheduled_fixture
+            _, ident, occurrence = scheduled_fixture(root, '09:17')
             video, weights = root/'fake.mp4', root/'fake.pt'
             video.touch()
             weights.touch()
@@ -74,14 +76,14 @@ class AdversarialTests(unittest.TestCase):
             capture = Mock()
             capture.get.side_effect = [1]+[1000*t for t in range(len(centers))]
             capture.read.side_effect = [(True,SimpleNamespace(shape=(100,100,3)))]*len(centers)+[(False,None)]
-            cv = SimpleNamespace(VideoCapture=lambda _:capture,CAP_PROP_FPS=1,CAP_PROP_POS_MSEC=2)
-            with patch.object(infer,'ROOT',root),patch.object(infer,'LocalDetector',return_value=SyntheticDetector(frames)),patch.dict('sys.modules',cv2=cv),patch('sys.argv',['infer','--approved','--video',str(video),'--weights',str(weights),'--calibration',str(calibration),'--duration','1000']):
+            cv = SimpleNamespace(VideoCapture=lambda *_:capture,CAP_FFMPEG=1,CAP_PROP_FPS=1,CAP_PROP_POS_MSEC=2)
+            with patch.object(infer,'ROOT',root),patch.object(infer,'LocalDetector',return_value=SyntheticDetector(frames)),patch.dict('sys.modules',cv2=cv),patch('sys.argv',['infer','--approved','--recording-id',ident,'--occurrence-id',occurrence['lecture_id'],'--weights',str(weights),'--calibration',str(calibration)]):
                 infer.main()
             data=json.loads((root/'private-data/runtime/latest.json').read_text())
             def state(t):
                 return next(i['state'] for i in data['intervals'] if i['start']<=t<i['end'])
             self.assertEqual([state(t) for t in (3,4,5,7,10)],['unknown','absent','unknown','present','no_data'])
-            self.assertEqual(sum(data['totals'].values()),1000)
+            self.assertEqual(sum(data['totals'].values()),1020)
             early, = [r for r in data['reports'] if r['type']=='Early End Report']
             self.assertEqual((early['event_at'],early['generated_at'],early['return_at']),(3,4,None))
 
@@ -94,6 +96,8 @@ class AdversarialTests(unittest.TestCase):
         lecture.confirm_arrival(299,500)
         current, = service.refresh(lecture,500)
         self.assertEqual(current.report['minutes_late'],0)
+        self.assertEqual(current.report['status'],'Withdrawn')
+        self.assertEqual(current.report['previous_status'],'Late start')
 
     def test_long_stable_interval(self):
         lecture = Lecture()

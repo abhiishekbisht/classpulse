@@ -6,6 +6,7 @@ import unittest
 from threading import Event
 from unittest.mock import patch
 
+from tests.recording_fixtures import scheduled_fixture
 from classpulse.ledger import Ledger
 from classpulse.monitor import Monitor, fixture
 from classpulse.session import Phase, Session
@@ -37,18 +38,22 @@ class M6RobustnessTests(unittest.TestCase):
 
     def test_unsupported_video_fails_actionably_and_releases_capture(self):
         capture = FakeCapture(opened=False)
-        fake_cv2 = SimpleNamespace(VideoCapture=lambda path: capture,
+        root = self.enterContext(TemporaryDirectory())
+        catalog, ident, _ = scheduled_fixture(Path(root))
+        fake_cv2 = SimpleNamespace(CAP_FFMPEG=1, VideoCapture=lambda *args: capture,
                                    CAP_PROP_FPS=5, CAP_PROP_POS_MSEC=0)
         with patch.dict("sys.modules", {"cv2": fake_cv2}), self.assertRaisesRegex(ValueError, "Cannot decode recording"):
-            list(Monitor.recording(Path("unsupported.mp4"), self._source_session()))
+            list(Monitor.recording(catalog, ident, self._source_session(), 0))
         self.assertTrue(capture.released)
 
     def test_empty_video_fails_actionably_and_releases_capture(self):
         capture = FakeCapture(frames=[])
-        fake_cv2 = SimpleNamespace(VideoCapture=lambda path: capture,
+        root = self.enterContext(TemporaryDirectory())
+        catalog, ident, _ = scheduled_fixture(Path(root))
+        fake_cv2 = SimpleNamespace(CAP_FFMPEG=1, VideoCapture=lambda *args: capture,
                                    CAP_PROP_FPS=5, CAP_PROP_POS_MSEC=0)
         with patch.dict("sys.modules", {"cv2": fake_cv2}), self.assertRaisesRegex(ValueError, "no decodable frames"):
-            list(Monitor.recording(Path("empty.mp4"), self._source_session()))
+            list(Monitor.recording(catalog, ident, self._source_session(), 0))
         self.assertTrue(capture.released)
 
     def test_sqlite_failure_leaves_failed_session_visible_not_absent(self):

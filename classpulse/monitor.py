@@ -1,16 +1,20 @@
 """One local monitoring worker, using the same Session as the recording CLI."""
 import json
+import re
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 from .calibration import CameraCalibration
-from .detectors import Frame, Prediction, SyntheticDetector, ModelSpec, LocalDetector
+from .detectors import Frame, Prediction, SyntheticDetector, LocalDetector
 from .fusion import Fusion
 from .session import Session, Phase
 from .inference_config import load_profiles
 from .intelligence import RoleIntelligenceConfig
 from .tracking import TrackingConfig
+from .occurrences import get_occurrence, recording_window, scheduled_duration
+from .recordings import RecordingCatalog
+from .registry import selected_teacher
 
 DEMO = "55-minute doorway and camera interruption"
 
@@ -18,7 +22,7 @@ DEMO = "55-minute doorway and camera interruption"
 SCENARIOS = [DEMO,"On time","Late arrival","Absent first fifteen minutes","Occlusion","Exactly 75 percent","Camera failure"]
 
 
-def extended_fixture(name):
+def extended_fixture(name, duration=3300):
     from .detectors import Prediction
     arrival = {"On time":0,"Late arrival":400,"Absent first fifteen minutes":920,
                "Occlusion":0,"Exactly 75 percent":823,"Camera failure":0}[name]
@@ -33,7 +37,7 @@ def extended_fixture(name):
             x = 56 if i==arrival else 44
             return [Prediction(i,frame.timestamp,(x-20,10,x+20,50),"fixture","1","teacher",.92,"script")]
     def frames():
-        for t in range(3300):
+        for t in range(int(duration)):
             if name=="Camera failure" and 500<=t<2000:
                 continue
             image = SimpleNamespace(shape=(100,100,3),reviewed_empty=t<arrival)
@@ -60,11 +64,11 @@ def fixture():
     return frames,Fusion(SyntheticDetector(boxes),SyntheticDetector(people),cadence=1),geometry
 
 
-def scripted_session(runtime, source, room, on_publish=None):
+def scripted_session(runtime, source, room, on_publish=None, duration=3300):
     if source not in SCENARIOS:
         raise ValueError("Unknown scripted scenario")
-    frames, fusion, geometry = fixture() if source == DEMO else extended_fixture(source)
-    session = Session(runtime, 3300, 1, fusion, geometry=geometry, scripted=True,
+    frames, fusion, geometry = fixture() if source == DEMO else extended_fixture(source, duration)
+    session = Session(runtime, duration, 1, fusion, geometry=geometry, scripted=True,
                       preliminary=True, room=room, on_publish=on_publish)
     return session, frames
 
@@ -100,20 +104,29 @@ class Monitor:
         return inference, tracking_id, tracking, role_id, role, preferred_device
 
     def start(self, source, model, approved, duration, room, assignment=None, device=None):
-        if source not in SCENARIOS:
-            raise ValueError("Recorded inference requires verified recording authorization and validation; the legacy approval flag is insufficient")
+        if source not in SCENARIOS and not re.fullmatch("[0-9a-f]{32}", source):
+            raise ValueError("Select a catalog recording ID; the legacy approval flag is insufficient.")
         with self.lock:
             if self.worker and self.worker.is_alive():
-                raise RuntimeError("Monitoring is already running")
+                raise RuntimeError("Worker capacity reached. This lecture is unmonitored until a worker is available.")
             if source in SCENARIOS:
-                session, frames = scripted_session(self.runtime, source, room)
+                if assignment:
+                    duration = scheduled_duration(assignment)
+                    room = assignment["room"]
+                session, frames = scripted_session(self.runtime, source, room, duration=duration)
             else:
-                recordings, models = self.choices()
-                if not approved or source not in recordings or model not in models:
-                    raise ValueError("Select an approved recording and registered model")
-                spec = ModelSpec.from_config(json.loads(models[model].read_text()),self.root)
-                if not spec.checkpoint.is_relative_to(self.root.resolve()) or not spec.checkpoint.is_file() or spec.label != 'teacher' or not spec.sha256:
-                    raise ValueError("Registered teacher checkpoint must exist inside the project and include a SHA-256")
+                catalog = RecordingCatalog(self.root)
+                with catalog.analysis(source) as pinned:
+                    if not assignment:
+                        raise ValueError("Select a dated occurrence for this recording.")
+                    assignment = get_occurrence(self.root, assignment["lecture_id"])
+                    duration, offset = recording_window(assignment, source)
+                    if offset + pinned.duration <= 0:
+                        raise ValueError("The clip ends before this occurrence begins.")
+                room = assignment["room"]
+                spec = selected_teacher(self.root)
+                if model not in ("", spec.version, spec.version + ".json"):
+                    raise ValueError("Choose the currently selected registered model.")
                 profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root)
                 requested_device = device or preferred_device
                 if requested_device not in {"cpu","mps"}:
@@ -142,12 +155,13 @@ class Monitor:
                                   tracking_config=tracking,role_intelligence_config=role,
                                   role_profile_id=role_id,
                                   camera_id=assignment.get("camera_id") if assignment else None)
-                frames = self.recording(recordings[source],session)
+                frames = self.recording(catalog, source, session, offset)
             source_mode = "synthetic_demo" if source in SCENARIOS else "recorded_neural"
             session.metadata.update(source_id=source, source_mode=source_mode,
                                     monitoring_mode=source_mode)
             if assignment:
                 session.metadata.update(
+                    occurrence=dict(assignment),
                     lecture_id=assignment["lecture_id"],
                     classroom_id=assignment["classroom_id"],
                     subject=assignment["subject"],
@@ -168,20 +182,22 @@ class Monitor:
             return session.id
 
     @staticmethod
-    def recording(path, session):
+    def recording(catalog, ident, session, offset):
         import cv2
         import math
         from .infer import recorded_frames
-        cap = cv2.VideoCapture(str(path))
-        try:
-            fps = cap.get(cv2.CAP_PROP_FPS)
-            if not cap.isOpened() or not math.isfinite(fps) or fps <= 0:
-                raise ValueError("Cannot decode recording or determine its frame rate")
-            stride = max(1,round(fps*session.period))
-            session.period = stride/fps
-            yield from recorded_frames(cap,cv2,fps,stride,session)
-        finally:
-            cap.release()
+
+        with catalog.analysis(ident) as source:
+            cap = cv2.VideoCapture(source.decoder_path, cv2.CAP_FFMPEG)
+            try:
+                fps = cap.get(cv2.CAP_PROP_FPS)
+                if not cap.isOpened() or not math.isfinite(fps) or fps <= 0:
+                    raise ValueError("Cannot decode recording or determine its frame rate")
+                stride = max(1, round(fps * session.period))
+                session.period = stride / fps
+                yield from recorded_frames(cap, cv2, fps, stride, session, offset, source.check_access)
+            finally:
+                cap.release()
 
     @staticmethod
     def execute(session,frames):

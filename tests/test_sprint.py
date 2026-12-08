@@ -105,6 +105,8 @@ class SprintTests(unittest.TestCase):
         from classpulse import infer
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
+            from tests.recording_fixtures import scheduled_fixture
+            _, ident, occurrence = scheduled_fixture(root, '09:01')
             video, weights = root/'fixture.mp4', root/'fixture.pt'
             video.touch()
             weights.touch()
@@ -113,16 +115,16 @@ class SprintTests(unittest.TestCase):
             capture.isOpened.return_value = True
             capture.get.side_effect = [1,0,1000,2000,3000]
             capture.read.side_effect = [(True,frame)]*4 + [(False,None)]
-            cv = SimpleNamespace(VideoCapture=lambda _:capture,CAP_PROP_FPS=5,CAP_PROP_POS_MSEC=0)
+            cv = SimpleNamespace(VideoCapture=lambda *_:capture,CAP_FFMPEG=1,CAP_PROP_FPS=5,CAP_PROP_POS_MSEC=0)
             detector = SyntheticDetector({t:[Prediction(t,t,(0,0,20,20),'A','1','teacher',.8,'fixture')] for t in range(3)})
             output = StringIO()
-            with patch.object(infer,'ROOT',root), patch.object(infer,'LocalDetector',return_value=detector), patch.dict('sys.modules',cv2=cv), patch('sys.argv',['infer','--approved','--video',str(video),'--weights',str(weights),'--duration','5']):
+            with patch.object(infer,'ROOT',root), patch.object(infer,'LocalDetector',return_value=detector), patch.dict('sys.modules',cv2=cv), patch('sys.argv',['infer','--approved','--recording-id',ident,'--occurrence-id',occurrence['lecture_id'],'--weights',str(weights)]):
                 with redirect_stdout(output):
                     infer.main()
             self.assertIn('Inference model: fixture@local; device: mps', output.getvalue())
             snapshot = json.loads((root/'private-data/runtime/latest.json').read_text())
             self.assertEqual(snapshot['totals']['present'],1)
-            self.assertEqual(snapshot['totals']['no_data'],1)
-            self.assertEqual(sum(snapshot['totals'].values()),5)
+            self.assertEqual(snapshot['totals']['no_data'],56)
+            self.assertEqual(sum(snapshot['totals'].values()),60)
             self.assertEqual(snapshot['frame']['teacher_present'],'N/A')
             capture.release.assert_called_once()

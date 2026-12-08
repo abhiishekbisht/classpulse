@@ -116,6 +116,22 @@ class InferenceOptimizationTests(unittest.TestCase):
         self.assertEqual([f.skipped_frames for f in frames], [0, 4, 4])
         self.assertTrue(all(f.decode_seconds >= 0 for f in frames))
 
+    def test_clip_spanning_both_boundaries_uses_lecture_clock(self):
+        timestamps = iter(range(0, 4000, 250))
+        class Capture:
+            def read(self):
+                self.pts = next(timestamps, None)
+                return self.pts is not None, object()
+            def get(self, key):
+                return self.pts
+        cv = SimpleNamespace(CAP_PROP_POS_MSEC=0)
+        session = SimpleNamespace(cancel=SimpleNamespace(is_set=lambda: False),
+                                  policy=SimpleNamespace(duration=2), source_end=None)
+        frames = list(recorded_frames(Capture(), cv, 4, 2, session, offset=-.75))
+        self.assertEqual([(f.identifier, f.timestamp) for f in frames],
+                         [(3, 0.0), (5, .5), (7, 1.0), (9, 1.5)])
+        self.assertEqual(session.source_end, 2)
+
     def test_performance_measurement_is_bounded_and_labels_source(self):
         record = PerformanceRecorder(mode="recorded_neural", model_checksum="abc",
                                      configuration={"profile": "baseline", "requested_device": "mps"},

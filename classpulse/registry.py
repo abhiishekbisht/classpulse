@@ -3,10 +3,27 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def selected_teacher(root):
+    from .detectors import ModelSpec
+
+    selected = json.loads((root / "configs/selected-model.json").read_text())
+    version = selected["version"]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", version):
+        raise ValueError("Invalid selected model version.")
+    registered = json.loads((root / "configs/models" / (version + ".json")).read_text())
+    if registered != selected:
+        raise ValueError("Model selection differs from its registry entry.")
+    spec = ModelSpec.from_config(registered, root)
+    if not spec.checkpoint.is_file() or spec.label != "teacher" or not spec.sha256:
+        raise ValueError("Registered teacher checkpoint or checksum is missing.")
+    return spec
 
 
 def select(root: Path, version: str) -> None:

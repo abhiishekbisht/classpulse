@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-PURPOSES = {"media_validation", "local_playback"}
+PURPOSES = {"media_validation", "local_playback", "lecture_analysis"}
 GENERATED = "application_generated_test"
 
 
@@ -42,12 +42,18 @@ class Access:
     detail: str
     checksum: str = ""
     purposes: frozenset = frozenset()
+    recording_kind: str = "unknown"
+
+    @property
+    def allows_lecture(self):
+        return ("lecture_analysis" in self.purposes and
+                self.recording_kind in ("lecture", "generated_fixture"))
 
 
 def recording_access(root, row):
     if row["source"] == GENERATED:
         return Access(GENERATED, "generated", "Created by the local blank-video generator.",
-                      row["checksum"], frozenset(PURPOSES))
+                      row["checksum"], frozenset(PURPOSES), "generated_fixture")
 
     folder = root / "private-data" / "recording-authorizations"
     pending = "institutional_pending"
@@ -81,8 +87,11 @@ def recording_access(root, row):
             if (not os.fstat(evidence.fileno()).st_size
                     or hashlib.file_digest(evidence, "sha256").hexdigest() != grant["evidence_sha256"]):
                 raise ValueError
+        kind = grant.get("recording_kind", "unknown")
+        if kind not in ("lecture", "exam", "unknown"):
+            raise ValueError
         return Access("institutional_authorized", "reviewer_verified",
                       "Permission attested by a local reviewer. Evidence checks passed.",
-                      grant["recording_sha256"], frozenset(purposes))
+                      grant["recording_sha256"], frozenset(purposes), kind)
     except (OSError, TypeError, ValueError, KeyError, OverflowError):
         return Access(pending, "pending", "Authorization record or supporting evidence failed local checks.")

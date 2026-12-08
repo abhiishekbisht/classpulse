@@ -12,7 +12,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m uvicorn classpulse.server:app --ho
 
 Open http://127.0.0.1:8000. The server binds to loopback, initializes the ignored local SQLite runtime, and takes one process lock. Do not expose it to a network. Check `/api/health` for the selected registry, baseline profile, checkpoint digest, database and web assets. Startup hashes but does not deserialize model weights; the actual device is reported after successful neural inference. If startup fails, read the terminal error and resolve the stated runtime/database/lock issue. A missing or mismatched model is shown as degraded and actual inference will fail clearly; the app will not silently substitute a simulation.
 
-Use **Simulation** for generated scenarios and **Recordings** for authorized local video previews. The current monitor accepts scripted sessions only. Reports retain distinct session, timetable lecture, event, confirmation and UTC publication information. The selected teacher name is timetable metadata and does not verify a person's identity. The dashboard shows current observed box coordinates when available, not a live image feed; it never extrapolates boxes through occlusion.
+Use **Simulation** for generated scenarios and **Recordings** for authorized local video previews. Validated recordings with lecture-analysis permission can open in Monitor and run the selected teacher model for an assigned dated occurrence. Reports retain distinct session, timetable lecture, event, confirmation and UTC publication information. The selected teacher name is timetable metadata and does not verify a person's identity. The dashboard shows current observed box coordinates when available, not a live image feed; it never extrapolates boxes through occlusion.
 
 The timetable JSON can include `lecture_id`, `classroom_id`, `room`, `teacher`, `subject`, `start`, `end`, `source`, `camera_id`, and `monitoring_mode` (`recorded_neural` or `synthetic_demo`). Missing lecture IDs are generated on save; same-classroom overlaps and duplicate IDs are rejected. Saved timetable and runtime data remain under ignored `private-data/`.
 
@@ -29,13 +29,21 @@ The audit assumes data.yaml and images/{train,val,test}, labels/{train,val,test}
 
 ## 3. Recorded-video baseline
 
-In another terminal with the same virtual environment, place a trusted teacher-class Ultralytics-compatible .pt file and authorized video in `private-data/` and run:
+Generate a blank MP4 using the recording-library instructions below. In **Recordings**, validate it and choose **Preview video** to play it. For a test lecture, copy its printed recording ID into a **Timetable** entry and save. The following entry uses a two-second generated clip beginning 15 seconds into a 30-minute class.
 
-```sh
-python -m classpulse.infer --video private-data/lecture.mp4 --weights private-data/teacher.pt --approved --device mps --duration 3300 --interval 1
+```json
+[{"lecture_id":"fixture-0900","date":"2026-12-08","timezone":"Asia/Kolkata","period":"1","room":"Fixture room","teacher":"Fixture assignment","start":"09:00","end":"09:30","source":"REPLACE_WITH_RECORDING_ID","capture_offset_seconds":15,"monitoring_mode":"recorded_neural"}]
 ```
 
-Use `--device cpu` if MPS is unsupported. The CLI samples decoded video timestamps, with an FPS fallback. Lecture zero is the first frame. Pass a room-specific `--calibration` file to enable directional doorway events. Absence, uncertainty and camera gaps are accounted separately. The dashboard reads local snapshots and SQLite report revisions.
+Choose **Open in Monitor**, verify the occurrence and device, then **Start**. **Reports** shows the persisted summary. The API accepts `POST /api/monitor` with `recording_id`, `occurrence_id` and optional `device` (`mps` or `cpu`). The same source permission and validation checks apply to the CLI.
+
+```sh
+.venv/bin/python -m classpulse.infer --recording-id "$RECORDING_ID" --occurrence-id fixture-0900 --device mps
+```
+
+Capture offset is positive for clips that begin after class starts and negative for clips that begin before it. Supply it from a known alignment. Uncovered time counts as no data with unknown presence. The scheduled period is always the denominator. Published dated occurrences are immutable. Give a corrected occurrence a new ID. Undated legacy entries remain available for scripted use. The single worker rejects simultaneous starts and the timetable labels capacity-limited occurrences unmonitored.
+
+Run the isolated generated-only HTTP acceptance check with `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m ml.verify_package_a --device mps`. It uses the selected E02 checkpoint, a temporary local catalog, real HTTP playback and monitoring, and a persisted summary. Use `--device cpu` for explicit CPU operation.
 
 ## 4. Tests
 
@@ -97,10 +105,11 @@ After verification, the reviewer places the original evidence under `private-dat
 | `recording_id`, `recording_sha256` | Catalog ID and lowercase SHA-256 of the approved recording bytes |
 | `institution`, `reviewed_by` | Issuing institution and name or identifier of the person who verified permission |
 | `permission_verified` | JSON boolean `true` after the human review |
-| `purposes` | JSON array containing the approved operations from `media_validation` and `local_playback` |
+| `purposes` | JSON array containing the approved operations from `media_validation`, `local_playback` and `lecture_analysis` |
+| `recording_kind` | Reviewer classification. Lecture analysis requires `lecture`; `exam` and `unknown` remain ineligible. |
 | `valid_from`, `valid_until` | Timezone-qualified ISO 8601 timestamps, inclusive start and exclusive end |
 | `evidence_file`, `evidence_sha256` | Filename within `evidence/` and lowercase SHA-256 of that nonempty document |
 
-Validate and preview the reviewed recording using the same library actions. Playback requires successful validation of the current file and current permission for playback. Removing the review record revokes access on subsequent requests. Missing, expired or inconsistent evidence keeps institutional media locked. The direct recorded-monitor safeguard remains active.
+Validate and preview the reviewed recording using the same library actions. Playback requires successful validation of the current file and current permission for playback. Removing the review record revokes access on subsequent requests. Missing, expired or inconsistent evidence keeps institutional media locked. Analysis pins the validated file and rechecks permission while decoding. The legacy approval flag cannot authorize a file path.
 
 Uploads default to 2 GiB maximum and 10 GiB minimum free space. Configure `CLASSPULSE_UPLOAD_MAX_BYTES` and `CLASSPULSE_UPLOAD_MIN_FREE_BYTES` in bytes. The multipart parser may spool to temporary storage before quarantine. Concurrent upload reservations and actual request-stream limits remain outstanding.

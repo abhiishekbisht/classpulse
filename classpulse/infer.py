@@ -14,6 +14,9 @@ from .detectors import Frame, LocalDetector, ModelSpec
 from .session import Session
 from .timebase import TimestampNormalizer, SourceTimestamp, TimestampKind
 from .fusion import Fusion
+from .registry import selected_teacher
+from .recordings import RecordingCatalog, RecordingError
+from .occurrences import get_occurrence, recording_window
 from .inference_config import load_profiles
 from .tracking import TrackingConfig
 from .intelligence import RoleIntelligenceConfig
@@ -25,8 +28,9 @@ ROLE_PROFILE_PATH=ROOT/'configs'/'role_intelligence_profiles.json'
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--video',type=Path,required=True)
-    models = p.add_mutually_exclusive_group(required=True)
+    p.add_argument('--recording-id', required=True)
+    p.add_argument('--occurrence-id', required=True)
+    models = p.add_mutually_exclusive_group()
     models.add_argument('--weights', type=Path)
     models.add_argument('--model-config', type=Path)
     p.add_argument('--approved',action='store_true',help='Confirm permission for footage and model use')
@@ -35,7 +39,6 @@ def main():
     p.add_argument('--candidate-confidence',type=float,help='Override raw detector candidate floor')
     p.add_argument('--nms-iou',type=float,help='Override experimental NMS IoU')
     p.add_argument('--device',default=None,help='Inference device (default: profile preferred device)')
-    p.add_argument('--duration',type=float,default=3300)
     p.add_argument('--interval',type=float,help='Override profile sampling interval in seconds')
     p.add_argument('--budget-ms',type=float,help='Per-sample processing budget')
     p.add_argument('--resolution',type=int,help='Override profile input size, multiple of 32')
@@ -65,7 +68,19 @@ def main():
                    help='Emit bounded image-space movement diagnostics without changing role decisions')
     p.add_argument('--diagnostic-candidates',action='store_true',
                    help='Stream all teacher candidates as JSONL without selecting one or generating lecture reports')
-    args=p.parse_args()
+    args = p.parse_args()
+    try:
+        with RecordingCatalog(ROOT).analysis(args.recording_id) as source:
+            occurrence = get_occurrence(ROOT, args.occurrence_id)
+            args.duration, offset = recording_window(occurrence, args.recording_id)
+            if source.duration + offset <= 0:
+                p.error("The clip ends before the occurrence begins.")
+            return _run(p, args, source, occurrence, offset)
+    except (RecordingError, ValueError) as exc:
+        p.error(str(exc))
+
+
+def _run(p, args, source, occurrence, offset):
     baseline, profiles = load_profiles(PROFILE_PATH)
     profile_id = args.profile or baseline
     if profile_id not in profiles:
@@ -170,11 +185,14 @@ def main():
             calibration_status="calibration_invalid"
             geometry=None
             print(f"Spatial calibration disabled: invalid calibration ({exc}); continuing without spatial assumptions.")
-    if not args.approved: p.error('Permission confirmation required; do not use unauthorized CCTV or weights')
-    if not args.video.is_file():
-        p.error('Provide an existing recording')
-    spec = (ModelSpec.from_config(json.loads(args.model_config.read_text()), ROOT)
-            if args.model_config else ModelSpec(args.weights.stem, "local", "ultralytics", args.weights, "teacher"))
+    if (args.weights or args.person_config) and not args.approved:
+        p.error('Confirm permission for the experimental model with --approved.')
+    if args.model_config:
+        spec = ModelSpec.from_config(json.loads(args.model_config.read_text()), ROOT)
+    elif args.weights:
+        spec = ModelSpec(args.weights.stem, "local", "ultralytics", args.weights, "teacher")
+    else:
+        spec = selected_teacher(ROOT)
     if spec.label != "teacher":
         p.error("The primary detector must have explicit teacher semantics")
     if not all(math.isfinite(x) and x > 0 for x in (interval, args.duration)):
@@ -222,7 +240,8 @@ def main():
                    sampling_period=interval)
     import cv2
     fusion.performance.model_checksum = digest
-    cap=cv2.VideoCapture(str(args.video))
+    source.check_access()
+    cap=cv2.VideoCapture(source.decoder_path, cv2.CAP_FFMPEG)
     if not cap.isOpened(): p.error('Cannot open video')
     fps=cap.get(cv2.CAP_PROP_FPS)
     if not math.isfinite(fps) or fps<=0:
@@ -232,7 +251,7 @@ def main():
     period=stride/fps
     if args.diagnostic_candidates:
         iterator = recorded_frames(cap,cv2,fps,stride,SimpleNamespace(cancel=Event(),source_end=None,
-                                       policy=SimpleNamespace(duration=args.duration)))
+                                       policy=SimpleNamespace(duration=args.duration)), offset, source.check_access)
         try:
             for item in diagnostic_candidates(iterator,fusion):
                 print(json.dumps(item,allow_nan=False))
@@ -243,7 +262,7 @@ def main():
         print(json.dumps(fusion.metrics_snapshot(),allow_nan=False))
         return
     session = Session(ROOT/'private-data'/'runtime', args.duration, period, fusion,
-                      geometry=geometry, room=args.room, model=spec.identifier, version=spec.version,
+                      geometry=geometry, room=occurrence["room"], model=spec.identifier, version=spec.version,
                       checksum=digest, threshold=role_confidence, preliminary=args.preliminary,
                       role_confirmation_threshold=role_confidence,
                       tracking_association_iou=tracking_config.association_iou,
@@ -253,7 +272,10 @@ def main():
                       calibration_status=calibration_status, calibration_id=calibration_id,
                       behavioral_diagnostics=args.behavioral_diagnostics)
     try:
-        session.run(recorded_frames(cap,cv2,fps,stride,session),frame_period=1/fps)
+        session.metadata.update(occurrence=dict(occurrence), source_id=args.recording_id,
+                                lecture_id=occurrence["lecture_id"], teacher=occurrence["teacher"],
+                                schedule=f'{occurrence["start"]}–{occurrence["end"]}')
+        session.run(recorded_frames(cap,cv2,fps,stride,session,offset,source.check_access),frame_period=1/fps)
     finally:
         cap.release()
     actual_device = getattr(detector, 'actual_device', None)
@@ -261,7 +283,7 @@ def main():
     print(json.dumps(fusion.metrics_snapshot(),allow_nan=False))
 
 
-def recorded_frames(cap,cv2,fps,stride,session):
+def recorded_frames(cap,cv2,fps,stride,session,offset=0,check_access=None):
     normalizer = TimestampNormalizer()
     previous = -1.
     origin = None
@@ -270,6 +292,8 @@ def recorded_frames(cap,cv2,fps,stride,session):
     last_emitted = None
     while not session.cancel.is_set():
         read_started = perf_counter()
+        if check_access:
+            check_access()
         ok,image = cap.read()
         decode_seconds += perf_counter()-read_started
         if not ok:
@@ -284,12 +308,15 @@ def recorded_frames(cap,cv2,fps,stride,session):
             relative = max(index/fps,previous+1/fps)
         previous = relative
         stamp = normalizer.normalize(SourceTimestamp(relative,TimestampKind.RELATIVE_SECONDS))
-        session.source_end = stamp.source_seconds+1/fps
-        if stamp.source_seconds >= session.policy.duration:
+        elapsed = stamp.source_seconds + offset
+        session.source_end = min(session.policy.duration, elapsed + 1/fps)
+        if elapsed >= session.policy.duration:
             break
-        if index % stride == 0:
+        if elapsed >= 0 and (last_emitted is None or index - last_emitted >= stride):
+            if check_access:
+                check_access()
             skipped = 0 if last_emitted is None else max(0,index-last_emitted-1)
-            yield Frame(index,stamp.source_seconds,image,decode_seconds,skipped)
+            yield Frame(index,elapsed,image,decode_seconds,skipped)
             decode_seconds = 0.0
             last_emitted = index
         index += 1

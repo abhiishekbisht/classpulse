@@ -3,11 +3,14 @@ from contextlib import asynccontextmanager
 import hashlib
 import os
 import fcntl
+import re
 import json
 from pathlib import Path
 from dataclasses import asdict
 import sys
 from typing import Literal
+from datetime import date as CalendarDate, datetime, timezone
+from .occurrences import bounds, get_occurrence, save_rows, scheduled_duration, timetable_rows
 from .ledger import Ledger
 from typing import Any
 import uuid
@@ -160,9 +163,26 @@ def save_calibration(value: dict[str, Any]):
 
 @app.get('/api/timetable')
 def timetable():
-    path = ROOT/'private-data'/'runtime'/'timetable.json'
-    entries = json.loads(path.read_text()) if path.exists() else []
-    return dict(configured=bool(entries), entries=entries, message=f"{len(entries)} timetable entries")
+    entries = timetable_rows(ROOT)
+    active = monitor.active
+    busy = bool(monitor.worker and monitor.worker.is_alive())
+    statuses = {}
+    now = datetime.now(timezone.utc)
+    for row in entries:
+        if not row.get("date"):
+            continue
+        start, end = bounds(row)
+        state = "Unmonitored" if start <= now < end else "No current worker"
+        if active and active.metadata.get("lecture_id") == row["lecture_id"]:
+            state = active.phase.value
+        elif start <= now < end and busy:
+            state = "Unmonitored (worker capacity)"
+        elif now < start:
+            state = "Scheduled"
+        statuses[row["lecture_id"]] = state
+    return dict(configured=bool(entries), entries=entries, statuses=statuses,
+                message=f"{len(entries)} timetable entries")
+
 
 @app.get('/api/evaluation')
 def evaluation():
@@ -252,7 +272,9 @@ monitor = Monitor(ROOT)
 
 
 class StartRequest(BaseModel):
-    source: str
+    recording_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    occurrence_id: str | None = None
+    source: str | None = None
     model: str = ""
     device: Literal["mps","cpu"] | None = None
     timetable_slot: int | None = Field(default=None, ge=0)
@@ -263,33 +285,44 @@ class StartRequest(BaseModel):
 
 @app.get('/api/monitor/options')
 def monitor_options():
-    videos, models = monitor.choices()
-    return dict(script=DEMO, scripts=SCENARIOS, recordings=sorted(videos), models=sorted(models))
+    eligible = [row for row in recording_catalog().list() if row["can_analyze"]]
+    _, models = monitor.choices()
+    selection = ROOT / "configs/selected-model.json"
+    version = json.loads(selection.read_text())["version"] if selection.exists() else None
+    return dict(script=DEMO, scripts=SCENARIOS, recordings=[r["id"] for r in eligible],
+                eligible_recordings=eligible, selected_model=version, models=sorted(models))
 
 
 @app.post('/api/monitor',status_code=202)
 def start_monitor(request: StartRequest):
     try:
-        if request.source not in SCENARIOS:
-            raise HTTPException(422, "Recording analysis is blocked pending institutional authorization and video validation; exam diagnostics are not available")
-        options = request.model_dump(exclude={"timetable_slot"})
+        if request.source and request.recording_id:
+            raise HTTPException(422, "Choose one source or recording_id.")
+        source = request.recording_id or request.source
+        if not source or (source not in SCENARIOS and not re.fullmatch("[0-9a-f]{32}", source)):
+            raise HTTPException(422, "Choose a catalog recording ID or a scripted scenario.")
+        options = request.model_dump(exclude={"recording_id", "occurrence_id", "timetable_slot"})
+        options["source"] = source
         assignment = None
-        if request.timetable_slot is not None:
-            entries = timetable()["entries"]
+        if request.occurrence_id:
+            if request.timetable_slot is not None:
+                raise ValueError("Choose an occurrence by its ID only.")
+            assignment = get_occurrence(ROOT, request.occurrence_id)
+        elif request.timetable_slot is not None:
+            if source not in SCENARIOS:
+                raise ValueError("Recorded analysis requires a stable occurrence_id.")
+            entries = timetable_rows(ROOT)
             if request.timetable_slot >= len(entries):
-                raise HTTPException(422,"Refresh the timetable and select an existing lecture")
+                raise ValueError("Refresh the timetable and select an existing lecture.")
             assignment = entries[request.timetable_slot]
+        if assignment:
             options["room"] = assignment["room"]
-            if assignment.get("source") and request.source != assignment["source"]:
-                raise HTTPException(422,"Select the video source assigned to this lecture slot")
-            expected_mode = assignment.get("monitoring_mode", "recorded_neural")
-            selected_mode = "synthetic_demo" if request.source in SCENARIOS else "recorded_neural"
-            if expected_mode != selected_mode:
-                raise HTTPException(422,f"This lecture slot requires {expected_mode} mode")
-            def minute(text):
-                h,m = map(int,text.split(":"))
-                return 60*h+m
-            options["duration"] = 60*(minute(assignment["end"])-minute(assignment["start"]))
+            if assignment.get("source") and source != assignment["source"]:
+                raise ValueError("Select the recording assigned to this occurrence.")
+            selected_mode = "synthetic_demo" if source in SCENARIOS else "recorded_neural"
+            if assignment.get("monitoring_mode", "recorded_neural") != selected_mode:
+                raise ValueError("Source and scheduled monitoring mode differ.")
+            options["duration"] = scheduled_duration(assignment)
         session_id = monitor.start(**options, assignment=assignment)
         return dict(session_id=session_id)
     except RuntimeError as exc:
@@ -312,6 +345,10 @@ def stop_monitor(identifier: str):
 
 
 class TimetableEntry(BaseModel):
+    date: CalendarDate | None = None
+    timezone: str | None = Field(default=None, max_length=100)
+    period: str | None = Field(default=None, min_length=1, max_length=100)
+    capture_offset_seconds: float | None = Field(default=None, allow_inf_nan=False)
     room: str = Field(min_length=1,max_length=120)
     teacher: str = Field(min_length=1,max_length=120)
     start: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -326,32 +363,38 @@ class TimetableEntry(BaseModel):
 
 @app.put('/api/timetable')
 def save_timetable(entries: list[TimetableEntry]):
-    from tempfile import NamedTemporaryFile
     if len(entries)>500 or any(e.end<=e.start for e in entries):
         raise HTTPException(422,'Use at most 500 same-day lectures with end after start')
     rows=[]
     ids=set()
     for entry in entries:
-        row=entry.model_dump(exclude_none=True)
+        row=entry.model_dump(mode="json", exclude_none=True)
         row["lecture_id"]=row.get("lecture_id") or str(uuid.uuid4())
         row["classroom_id"]=row.get("classroom_id") or row["room"]
         if row["lecture_id"] in ids:
             raise HTTPException(422,'Each timetable lecture_id must be unique')
         ids.add(row["lecture_id"])
         rows.append(row)
-    def minute(text):
-        h,m=map(int,text.split(":")); return h*60+m
-    for index,row in enumerate(rows):
-        for other in rows[index+1:]:
-            if (row["classroom_id"]==other["classroom_id"]
-                    and minute(row["start"])<minute(other["end"])
-                    and minute(other["start"])<minute(row["end"])):
-                raise HTTPException(422,f"Timetable entries {row['lecture_id']} and {other['lecture_id']} overlap in classroom {row['classroom_id']}")
-    path = ROOT/'private-data'/'runtime'/'timetable.json'
-    path.parent.mkdir(parents=True,exist_ok=True)
-    with NamedTemporaryFile(mode='w',dir=path.parent,delete=False) as temp:
-        json.dump(rows,temp,indent=2)
-    Path(temp.name).replace(path)
+    try:
+        windows = []
+        for row in rows:
+            if any(k in row for k in ("date", "timezone", "period", "capture_offset_seconds")):
+                if not all(row.get(k) for k in ("date", "timezone", "period", "source")):
+                    raise ValueError("Dated occurrences require date, timezone, period and source.")
+                start, end = bounds(row)
+                if row["monitoring_mode"] == "recorded_neural" and row.get("capture_offset_seconds") is None:
+                    raise ValueError("Enter the clip start offset relative to the scheduled start.")
+            else:
+                start, end = row["start"], row["end"]
+            for other, a, b in windows:
+                if (other["classroom_id"] == row["classroom_id"]
+                        and bool(row.get("date")) == bool(other.get("date"))
+                        and start < b and a < end):
+                    raise ValueError("Timetable entries overlap in the same classroom.")
+            windows.append((row, start, end))
+        save_rows(ROOT, rows)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return timetable()
 
 
@@ -381,7 +424,6 @@ def guide_playback(scenario: str = DEMO):
 from .recordings import RecordingCatalog, RecordingError, EXTENSIONS
 from .recording_video import fingerprint
 from starlette.responses import JSONResponse, Response, StreamingResponse
-import re
 from fastapi import Depends, UploadFile, File, Request
 import shutil
 import tempfile

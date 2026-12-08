@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 
 from classpulse import server
 from classpulse.ledger import Ledger
-from classpulse.recordings import RecordingCatalog
+from classpulse.monitor import Monitor
+from classpulse.recordings import RecordingCatalog, RecordingError
 
 
 class RecordingPlaybackTests(unittest.TestCase):
@@ -23,6 +24,7 @@ class RecordingPlaybackTests(unittest.TestCase):
         self.catalog = RecordingCatalog(self.root)
         for prop, value in {
             "ROOT": self.root,
+            "monitor": Monitor(self.root),
             "ledger": Ledger(self.catalog.runtime / "reports.sqlite3"),
             "MIN_FREE_BYTES": 0,
         }.items():
@@ -221,3 +223,123 @@ class RecordingPlaybackTests(unittest.TestCase):
         path.parent.rename(moved)
         path.parent.symlink_to(moved, target_is_directory=True)
         self.assertEqual(self.client.get(url + "/media").status_code, 409)
+
+    def occurrence(self, source, **changes):
+        return dict(dict(lecture_id="A-1", room="Fixture room", teacher="Fixture assignment",
+                         date="2026-12-08", timezone="Asia/Kolkata", period="1",
+                         source=source, start="09:00", end="09:30", capture_offset_seconds=0),
+                    **changes)
+
+    def launch(self, ident):
+        return self.client.post("/api/monitor", json={"recording_id": ident, "occurrence_id": "A-1"})
+
+    def test_normal_occurrences_use_own_duration_and_no_immediate_exception(self):
+        for ident, end, seconds in [("half-hour", "09:30", 1800), ("three-quarters", "09:45", 2700)]:
+            row = self.occurrence("On time", lecture_id=ident, end=end, monitoring_mode="synthetic_demo")
+            self.assertEqual(self.client.put("/api/timetable", json=[row]).status_code, 200)
+            res = self.client.post("/api/monitor", json=dict(source="On time", occurrence_id=ident, duration=55))
+            self.assertEqual(res.status_code, 202)
+            server.monitor.worker.join(8)
+            snap = self.client.get("/api/monitor").json()
+            self.assertEqual((snap["duration"], snap["start_status"]), (seconds, "Started on time"))
+            self.assertEqual(sum(snap["totals"].values()), seconds)
+            reports = self.client.get(f"/api/monitor/{snap['session_id']}/reports").json()["reports"]
+            self.assertEqual([r["report"]["type"] for r in reports], ["Final lecture summary"])
+            self.assertEqual(reports[0]["report"]["duration"], seconds)
+
+    def test_dated_occurrence_is_immutable_across_removal_and_reschedule(self):
+        row = self.occurrence("a" * 32)
+        put = lambda rows: self.client.put("/api/timetable", json=rows)
+        self.assertEqual(put([row]).status_code, 200)
+        self.assertEqual(put([]).status_code, 200)
+        self.assertEqual(put([dict(row, end="09:31")]).status_code, 422)
+        self.assertFalse(self.client.get("/api/timetable").json()["entries"])
+        next_day = dict(row, lecture_id="other", date="2026-12-09")
+        self.assertEqual(put([row, next_day]).status_code, 200)
+        self.assertEqual(put([row, dict(next_day, date=row["date"])]).status_code, 422)
+        self.assertEqual(put([dict(next_day, timezone="Not/AZone")]).status_code, 422)
+
+    def test_recorded_start_requires_stable_assignment_and_explicit_clock(self):
+        url, _ = self.fixture()
+        ident = self.client.post(url + "/validate").json()["id"]
+        self.assertEqual(self.client.post("/api/monitor", json={"recording_id":ident}).status_code, 422)
+        row = self.occurrence(ident)
+        no_clock = dict(row)
+        del no_clock["capture_offset_seconds"]
+        self.assertEqual(self.client.put("/api/timetable", json=[no_clock]).status_code, 422)
+        self.assertEqual(self.client.put("/api/timetable", json=[dict(row, capture_offset_seconds=-4)]).status_code, 200)
+        self.assertEqual(self.launch(ident).status_code, 422)
+        self.assertEqual(self.client.post("/api/monitor", json={"recording_id":ident,"timetable_slot":0}).status_code, 422)
+
+    def test_lecture_purpose_and_reviewer_source_kind_are_independent_of_playback(self):
+        _, path = self.fixture()
+        url, item = self.upload(path.read_bytes(), {"approved": "true", "recording_kind": "lecture"})
+        ident = item["id"]
+        self.assertEqual(self.client.put("/api/timetable", json=[self.occurrence(ident)]).status_code, 200)
+        self.assertEqual(self.launch(ident).status_code, 403)
+        self.review_fixture(item)
+        self.assertEqual(self.client.post(url + "/validate").status_code, 200)
+        self.assertEqual(self.client.get(url + "/media").status_code, 200)
+        self.assertEqual(self.launch(ident).status_code, 403)
+        purposes = ["media_validation", "local_playback", "lecture_analysis"]
+        for kind in ("exam", "unknown", "generated_fixture"):
+            self.review_fixture(item, purposes=purposes, recording_kind=kind)
+            self.assertFalse(self.client.get(url).json()["can_analyze"])
+            self.assertEqual(self.launch(ident).status_code, 403)
+        manifest, _ = self.review_fixture(item, purposes=purposes, recording_kind="lecture")
+        with self.catalog.analysis(ident) as pinned:
+            pinned.check_access()
+            manifest.unlink()
+            with self.assertRaisesRegex(RecordingError, "revoked"):
+                pinned.check_access()
+        self.assertEqual(self.launch(ident).status_code, 403)
+        self.review_fixture(item, purposes=purposes, recording_kind="lecture",
+                            valid_until=datetime.now(timezone.utc).isoformat())
+        self.assertEqual(self.launch(ident).status_code, 403)
+
+    def test_changed_and_unvalidated_recording_cannot_launch(self):
+        url, path = self.fixture()
+        ident = self.client.get(url).json()["id"]
+        self.assertEqual(self.client.put("/api/timetable", json=[self.occurrence(ident)]).status_code, 200)
+        self.assertEqual(self.launch(ident).status_code, 409)
+        self.assertEqual(self.client.post(url + "/validate").status_code, 200)
+        with self.catalog.analysis(ident) as pinned:
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(RecordingError, "changed"):
+                pinned.check_access()
+        self.assertEqual(self.launch(ident).status_code, 409)
+
+    def test_cli_refuses_an_unreviewed_id_and_legacy_path_before_decoding(self):
+        from classpulse import infer
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import sys
+        _, item = self.upload(b"inert")
+        for args in (["--recording-id",item["id"],"--occurrence-id","A-1"],
+                     ["--video","private.mp4","--approved"]):
+            with (patch.object(infer, "ROOT", self.root), patch.object(sys, "argv", ["infer", *args]),
+                  patch.object(infer, "_run", side_effect=AssertionError("unauthorized inference")),
+                  redirect_stderr(StringIO()), self.assertRaises(SystemExit)):
+                infer.main()
+
+    def test_revocation_during_worker_session_fails_without_completed_summary(self):
+        from classpulse.detectors import SyntheticDetector
+        from classpulse.fusion import Fusion
+        from classpulse.session import Session
+        _, path = self.fixture()
+        url, item = self.upload(path.read_bytes())
+        manifest, _ = self.review_fixture(item, recording_kind="lecture",
+                                          purposes=["media_validation", "lecture_analysis"])
+        self.assertEqual(self.client.post(url + "/validate").status_code, 200)
+        self.assertEqual(self.client.get(url + "/media").status_code, 403)
+        session = Session(self.root / "worker", 1800, .5, Fusion(SyntheticDetector({})))
+        frames = Monitor.recording(self.catalog, item["id"], session, 15)
+
+        def revoke_after_first_sample():
+            yield next(frames)
+            manifest.unlink()
+            yield from frames
+        with self.assertRaisesRegex(RecordingError, "revoked"):
+            session.run(revoke_after_first_sample())
+        self.assertEqual(session.snapshot["lifecycle"], "FAILED")
+        self.assertFalse(session.ledger.current(session.id))
