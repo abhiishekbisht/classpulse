@@ -142,3 +142,7 @@ M5 local-origin permission was declined. Do not bypass that decision. When brows
 6. Verify responsive layout and visible errors for invalid source, missing model and timetable mismatch; confirm actual inference errors never switch to simulation.
 
 Do not use unauthorized classroom footage. Keep the three synthetic student-role false-confirmation cases documented (seated, presenting, moving). Independent college accuracy, real event/report accuracy, generic model deployment terms, SCB5 permissions, real ByteTrack verification and original competition-brief confirmation remain release blockers.
+
+## M5.1B-R interim recording boundary
+
+Direct `Monitor.start` now rejects recorded sources regardless of the old approval flag. The application currently supports synthetic sessions only. Recording inspection, playback, and recorded inference remain blocked until authorization and validation are implemented. Upload ingress still requires actual-byte, concurrency, and temporary-storage hardening; avoid accepting untrusted upload clients in this interim state. Full regression: 195 passed, 0 failed, 0 skipped. Browser acceptance was not run.

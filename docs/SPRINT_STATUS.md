@@ -277,3 +277,7 @@ All proposed internal engineering targets passed only for these generated worklo
 ## M5.1B recording library · 8 December 2026
 
 Engineering **PARTIAL**: metadata-only recording discovery and private quarantined uploads are implemented, with a functional picker/drop upload interface. One existing file was discovered without decoding. Institutional authorization, authorized inspection/playback including seeking, exam diagnostics and inference via catalog selection remain unavailable. HTTP recorded inference is blocked until a verified authorization path exists; direct legacy monitor callers are not an authorization boundary. Multipart spool location, request-length enforcement and concurrency need further hardening. Automated verification **PASS for implemented subset**: 194 passed, 0 failed, 0 skipped; browser verification **NOT RUN**. Experimental/real-world validation **PENDING**; external readiness **UNRESOLVED**. See BUILD_LOG for limits.
+
+## M5.1B-R recording integration · 8 December 2026
+
+Engineering **PARTIAL**: direct `Monitor.start` now rejects recorded sources even when the legacy approval flag is true. Multipart ingress hardening, eligible generated-video authorization and validation, playback/seek and catalog-ID monitor integration remain unfinished. Automated verification **PASS for the changed boundary only**: 195 passed, 0 failed, 0 skipped. Browser and real-world validation **NOT RUN / PENDING**; external institutional footage permissions **UNRESOLVED**. See BUILD_LOG for scope.

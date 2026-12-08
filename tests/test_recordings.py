@@ -40,3 +40,9 @@ class RecordingTests(unittest.TestCase):
                 response=TestClient(server.app).post('/api/recordings/upload',files={'file':('a.mp4',b'123','video/mp4')})
                 self.assertEqual(response.status_code,413)
                 self.assertEqual(list((root/'private-data/recordings/uploads').iterdir()),[])
+
+    def test_direct_monitor_cannot_bypass_authorization(self):
+        from classpulse.monitor import Monitor
+        with tempfile.TemporaryDirectory() as t:
+            with self.assertRaisesRegex(ValueError, 'legacy approval flag'):
+                Monitor(Path(t)).start('private.mp4', 'model.json', True, 60, 'room')

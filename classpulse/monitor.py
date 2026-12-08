@@ -100,6 +100,8 @@ class Monitor:
         return inference, tracking_id, tracking, role_id, role, preferred_device
 
     def start(self, source, model, approved, duration, room, assignment=None, device=None):
+        if source not in SCENARIOS:
+            raise ValueError("Recorded inference requires verified recording authorization and validation; the legacy approval flag is insufficient")
         with self.lock:
             if self.worker and self.worker.is_alive():
                 raise RuntimeError("Monitoring is already running")
