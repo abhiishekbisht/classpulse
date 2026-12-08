@@ -69,7 +69,8 @@ Automated suite: **180 passed, 0 failed, 0 skipped**; nine M4 tests were added t
 - [x] Source-only ignore policy prepared for local Git; private datasets/recordings, credentials, weights, generated artifacts/runtime, notebooks, and authorization evidence excluded. No remote or push.
 - [x] Full lightweight regression: 188 passed, 0 failed, 0 skipped; dashboard inline JavaScript syntax check passed.
 - [ ] Browser acceptance checklist: open local dashboard, inspect health, select an authorized recording/model/mode, start and stop/completion, inspect source/device/coverage/events, review report and export, then start an independent scheduled session. Browser automation was not run because local-origin access permission was declined.
-- [ ] Verify latest MPS availability and actual device on authorized field workload; no M5 neural inference or inference-memory measurement was performed.
+- [x] Host runtime query: Torch 2.15.0 reports MPS built and available; this does not verify actual checkpoint inference.
+- [ ] Verify actual detector device, availability and resource use on an authorized field workload; no M5 neural inference or inference-memory measurement was performed.
 - [ ] Resolve generic YOLO/Ultralytics project distribution or network-use licensing and SCB5 dataset/checkpoint/derivative permissions.
 - [ ] Obtain authorized exam-hall footage and independent college-domain detection labels; evaluate real lecture event/report accuracy.
 - [ ] Verify optional ByteTrack backend against its installed real implementation.
