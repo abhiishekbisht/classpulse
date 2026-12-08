@@ -1,6 +1,7 @@
 """Local session dashboard and report review API."""
 from contextlib import asynccontextmanager
 import hashlib
+import os
 import fcntl
 import json
 from pathlib import Path
@@ -44,6 +45,22 @@ async def single_worker(app: FastAPI):
 app=FastAPI(title='ClassPulse AI', lifespan=single_worker)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '[::1]', 'testserver'])
 ledger = Ledger(ROOT/'private-data'/'runtime'/'reports.sqlite3')
+
+@app.middleware('http')
+async def upload_request_limit(request, call_next):
+    if request.url.path == '/api/recordings/upload' and request.method == 'POST':
+        from starlette.responses import JSONResponse
+        origin = request.headers.get('origin')
+        if origin and origin not in {'http://127.0.0.1:8000', 'http://localhost:8000'}:
+            return JSONResponse({'detail':'Upload origin is not permitted'}, status_code=403)
+        try:
+            length = int(request.headers.get('content-length', ''))
+        except ValueError:
+            return JSONResponse({'detail':'Content-Length required for upload'}, status_code=411)
+        limit = int(os.environ.get('CLASSPULSE_UPLOAD_MAX_BYTES', str(2 * 1024**3)))
+        if length < 0 or length > limit + 65536:
+            return JSONResponse({'detail':'Upload exceeds configured size limit'}, status_code=413)
+    return await call_next(request)
 
 def startup_health():
     """Read-only local preflight; never deserializes or executes model weights."""
@@ -253,6 +270,8 @@ def monitor_options():
 @app.post('/api/monitor',status_code=202)
 def start_monitor(request: StartRequest):
     try:
+        if request.source not in SCENARIOS:
+            raise HTTPException(422, "Recording analysis is blocked pending institutional authorization and video validation; exam diagnostics are not available")
         options = request.model_dump(exclude={"timetable_slot"})
         assignment = None
         if request.timetable_slot is not None:
@@ -357,3 +376,89 @@ def guide_playback(scenario: str = DEMO):
     if scenario not in SCENARIOS:
         raise HTTPException(404, "Unknown scripted scenario")
     return playback(scenario)
+
+# Recording bytes and catalog remain private. Discovery never decodes media.
+from .recordings import RecordingCatalog, EXTENSIONS
+from fastapi import UploadFile, File, Request
+import os
+import shutil
+import tempfile
+
+MAX_RECORDING_BYTES = int(os.environ.get('CLASSPULSE_UPLOAD_MAX_BYTES', str(2 * 1024**3)))
+MIN_FREE_BYTES = int(os.environ.get('CLASSPULSE_UPLOAD_MIN_FREE_BYTES', str(10 * 1024**3)))
+
+def recording_catalog():
+    return RecordingCatalog(ROOT, ledger.path.parent)
+
+@app.get('/api/recordings')
+def list_recordings():
+    return {'recordings': recording_catalog().list()}
+
+@app.post('/api/recordings/rescan')
+def rescan_recordings():
+    catalog = recording_catalog()
+    return {'discovered': catalog.scan(), 'recordings': catalog.list()}
+
+@app.get('/api/recordings/{recording_id}')
+def recording_details(recording_id: str):
+    item = recording_catalog().get(recording_id)
+    if not item:
+        raise HTTPException(404, 'Recording not found')
+    return item
+
+@app.get('/api/recordings/{recording_id}/media')
+def recording_media(recording_id: str):
+    if not recording_catalog().get(recording_id):
+        raise HTTPException(404, 'Recording not found')
+    raise HTTPException(403, 'Playback unavailable: institutional authorization and media validation are pending')
+
+@app.post('/api/recordings/upload')
+async def upload_recording(request: Request, file: UploadFile = File(...)):
+    origin = request.headers.get('origin')
+    if origin and origin not in {'http://127.0.0.1:8000', 'http://localhost:8000'}:
+        raise HTTPException(403, 'Upload origin is not permitted')
+    name = file.filename or ''
+    if not name or name != Path(name).name or '\\' in name or any(ord(c) < 32 for c in name):
+        raise HTTPException(422, 'Provide a filename without directory components')
+    suffix = Path(name).suffix.lower()
+    if suffix not in EXTENSIONS:
+        raise HTTPException(422, 'Supported extensions: MP4, MOV, AVI and MKV')
+    catalog = recording_catalog()
+    catalog.uploads.mkdir(parents=True, exist_ok=True)
+    if catalog.uploads.is_symlink() or not catalog.uploads.resolve().is_relative_to(ROOT.resolve()):
+        raise HTTPException(400, 'Upload storage path is unsafe')
+    if shutil.disk_usage(catalog.uploads).free < MIN_FREE_BYTES:
+        raise HTTPException(507, 'Insufficient free disk space for upload')
+    tmp = None
+    try:
+        digest = hashlib.sha256()
+        size = 0
+        with tempfile.NamedTemporaryFile(dir=catalog.uploads, prefix='.partial-', delete=False) as out:
+            tmp = Path(out.name)
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_RECORDING_BYTES:
+                    raise HTTPException(413, 'Upload exceeds configured size limit')
+                if shutil.disk_usage(catalog.uploads).free - len(chunk) < MIN_FREE_BYTES:
+                    raise HTTPException(507, 'Insufficient free disk space for upload')
+                digest.update(chunk)
+                out.write(chunk)
+        if size == 0:
+            raise HTTPException(422, 'The selected file is empty')
+        with catalog.connect() as db:
+            old = db.execute('SELECT * FROM recordings WHERE checksum=? AND source=?', (digest.hexdigest(), 'uploaded')).fetchone()
+            if old:
+                return {'recording': catalog.public(old), 'duplicate': True}
+        target = catalog.uploads / (uuid.uuid4().hex + suffix)
+        tmp.replace(target)
+        tmp = target
+        item, duplicate = catalog.add(target, 'uploaded', digest.hexdigest())
+        # The original user-facing name is metadata, never a filesystem path.
+        with catalog.connect() as db:
+            db.execute('UPDATE recordings SET name=? WHERE id=?', (name, item['id']))
+        tmp = None
+        return {'recording': catalog.get(item['id']), 'duplicate': duplicate}
+    finally:
+        await file.close()
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
