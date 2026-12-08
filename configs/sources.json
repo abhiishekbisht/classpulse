@@ -1,7 +1,32 @@
-[
- {"id":"omr","url":"https://universe.roboflow.com/omrtraining/student_teacher_detection","role":"primary teacher/student detector candidate; source dataset","status":"listing verified; local weights not obtained; dataset CC BY 4.0 listed; checkpoint terms pending"},
- {"id":"scb5","url":"https://huggingface.co/datasets/wintonYF/SCB-Dataset/tree/main/SCB5_Teacher_Behavior_Stand_BlackBoard_Sreen_20250406","role":"explicit teacher class and behavior annotations; secondary candidate","status":"archive and YAML verified; reuse permission and checkpoint compatibility pending"},
- {"id":"scb","url":"https://github.com/Whiffe/SCB-dataset","role":"context and hard negatives; avoid overlap with SCB5","status":"repository verified; subset rights and completeness pending"},
- {"id":"tbu","url":"https://github.com/cai-KU/TBU","role":"temporal behavior research; not direct box labels","status":"repository and example annotations verified; full data access and rights pending"},
- {"id":"classvision","url":"https://github.com/Pranay-Rokade/ClassVision-ACAR","role":"workflow reference only; exclude face recognition","status":"repository verified; not imported"}
-]
+                                                                                                    [
+                                                                                                        {
+                                                                                                            "id": "omr",
+                                                                                                            "url": "https://universe.roboflow.com/omrtraining/student_teacher_detection",
+                                                                                                            "role": "primary teacher/student detector candidate; source dataset",
+                                                                                                            "status": "listing verified; local weights not obtained; dataset CC BY 4.0 listed; checkpoint terms pending"
+                                                                                                        },
+                                                                                                        {
+                                                                                                            "id": "scb5",
+                                                                                                            "url": "https://huggingface.co/datasets/wintonYF/SCB-Dataset/tree/main/SCB5_Teacher_Behavior_Stand_BlackBoard_Sreen_20250406",
+                                                                                                            "role": "explicit teacher class and behavior annotations; secondary candidate",
+                                                                                                            "status": "archive and YAML verified; reuse permission and checkpoint compatibility pending"
+                                                                                                        },
+                                                                                                        {
+                                                                                                            "id": "scb",
+                                                                                                            "url": "https://github.com/Whiffe/SCB-dataset",
+                                                                                                            "role": "context and hard negatives; avoid overlap with SCB5",
+                                                                                                            "status": "repository verified; subset rights and completeness pending"
+                                                                                                        },
+                                                                                                        {
+                                                                                                            "id": "tbu",
+                                                                                                            "url": "https://github.com/cai-KU/TBU",
+                                                                                                            "role": "temporal behavior research; not direct box labels",
+                                                                                                            "status": "repository and example annotations verified; full data access and rights pending"
+                                                                                                        },
+                                                                                                        {
+                                                                                                            "id": "classvision",
+                                                                                                            "url": "https://github.com/Pranay-Rokade/ClassVision-ACAR",
+                                                                                                            "role": "workflow reference only; exclude face recognition",
+                                                                                                            "status": "repository verified; not imported"
+                                                                                                        }
+                                                                                                    ]
