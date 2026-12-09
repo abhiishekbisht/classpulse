@@ -30,6 +30,9 @@ let selectedUpload = null;
 let refreshTimer = null;
 let examTimer = null;
 let currentExamRun = null;
+let detectionHistorySessionId = null;
+const detectionHistoryWindows = [];
+const detectionInflight = new Set();
 
 const formatPeriod = p => {
   if (!p) return null;
@@ -125,6 +128,9 @@ function clearLiveStage() {
 
 function clearStaleSessionState(message) {
   current = null;
+  detectionHistorySessionId = null;
+  detectionHistoryWindows.length = 0;
+  detectionInflight.clear();
   $('monitor-stop').disabled = true;
   put('banner', message);
   $('banner').className = 'banner error';
@@ -151,6 +157,9 @@ function clearStaleSessionState(message) {
 function findFrameNearTime(sessionData, tSec, maxDelta = 0.75) {
   if (!sessionData || tSec == null || !Number.isFinite(tSec)) return null;
   const candidates = [];
+  if (detectionHistorySessionId === sessionData.session_id) {
+    for (const win of detectionHistoryWindows) candidates.push(...(win.frames || []));
+  }
   if (Array.isArray(sessionData.recent_frames)) candidates.push(...sessionData.recent_frames);
   if (sessionData.frame && sessionData.frame.source_video_seconds != null) candidates.push(sessionData.frame);
   let best = null;
@@ -164,6 +173,33 @@ function findFrameNearTime(sessionData, tSec, maxDelta = 0.75) {
     }
   }
   return bestDiff <= maxDelta ? best : null;
+}
+
+function maybeFetchDetectionWindow(sessionData, tSec) {
+  const sid = sessionData?.session_id;
+  if (!sid || !Number.isFinite(tSec)) return;
+  if ((sessionData.detection_history_count || 0) <= (sessionData.recent_frames?.length || 0)) return;
+  if (detectionHistorySessionId !== sid) {
+    detectionHistorySessionId = sid;
+    detectionHistoryWindows.length = 0;
+    detectionInflight.clear();
+  }
+  const bucket = Math.floor(Math.max(0, tSec) / 30);
+  if (detectionHistoryWindows.some(w => w.bucket === bucket)) return;
+  if (detectionInflight.has(bucket)) return;
+  detectionInflight.add(bucket);
+  const start = Math.max(0, bucket * 30 - 1.5);
+  const end = (bucket + 1) * 30 + 1.5;
+  fetch(`/api/monitor/${encodeURIComponent(sid)}/detections?start=${start}&end=${end}&limit=200`, { cache: 'no-store' })
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (!data || current?.session_id !== sid) return;
+      detectionHistoryWindows.push({ bucket, frames: data.frames || [] });
+      while (detectionHistoryWindows.length > 6) detectionHistoryWindows.shift();
+      syncLiveOverlayToCurrentVideoTime();
+    })
+    .catch(() => {})
+    .finally(() => detectionInflight.delete(bucket));
 }
 
 function paintLiveCanvas(ctx, canvas, detections, cameraHealth, teacherPresent, { drawGrid = false } = {}) {
@@ -228,13 +264,16 @@ function syncLiveOverlayToCurrentVideoTime() {
   const vTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
   const match = findFrameNearTime(current, vTime, 0.75);
   if (match) {
-    const dets = Array.isArray(match.detections) ? match.detections : [];
+    const dets = (match.camera_health === 'no_data' || match.teacher_present === 'N/A' || match.teacher_present === 'NO')
+      ? []
+      : (Array.isArray(match.detections) ? match.detections : []);
     paintLiveCanvas(ctx, canvas, dets, match.camera_health || 'healthy', match.teacher_present ?? 'NO', { drawGrid: false });
     put('live-stage-note', `Recorded playback · video ${vTime.toFixed(2)}s (sample ${match.source_video_seconds.toFixed(2)}s)`);
     put('bounding-box', dets.length
       ? dets.map(d => `${d.track_id || 'cand'} ${d.confidence_percent}% [${d.box_xyxy.join(', ')}]`).join(' | ')
       : `Video ${vTime.toFixed(2)}s: No active detection box on sampled frame.`);
   } else {
+    maybeFetchDetectionWindow(current, vTime);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     put('live-stage-note', `Recorded playback · video ${vTime.toFixed(2)}s (no sample at this timestamp)`);
     put('bounding-box', 'No active detection box on current video timestamp.');
@@ -393,8 +432,10 @@ function render(s) {
   const perf = s.performance || {};
   const coverage = perf.observation_coverage == null ? '—' : pc(perf.observation_coverage);
   const rssMib = perf.peak_process_memory_bytes ? `${(perf.peak_process_memory_bytes / 1048576).toFixed(1)} MiB` : '—';
+  const wallFps = perf.wall_clock_fps != null ? perf.wall_clock_fps : perf.effective_processing_fps;
+  const srcFps = perf.source_sampling_fps != null ? `${perf.source_sampling_fps.toFixed(1)} Hz` : '—';
   put('live-summary', `${s.mode || 'Session'} · ${s.lifecycle || ''} · ${tm(s.elapsed)} / ${tm(s.duration)}`);
-  put('live-metrics', `Device: ${perf.actual_device || 'not yet reported'} · Frames: ${perf.frames_processed ?? 0} · Sampled FPS: ${perf.effective_processing_fps != null ? perf.effective_processing_fps.toFixed(2) : '—'} · p95: ${perf.p95_total_latency_ms != null ? perf.p95_total_latency_ms.toFixed(1) + ' ms' : '—'} · Peak RSS: ${rssMib} · Coverage: ${coverage}`);
+  put('live-metrics', `Device: ${perf.actual_device || 'not yet reported'} · Frames: ${perf.frames_processed ?? 0} · Source rate: ${srcFps} · Wall FPS: ${wallFps != null ? wallFps.toFixed(2) : '—'} · p95: ${perf.p95_total_latency_ms != null ? perf.p95_total_latency_ms.toFixed(1) + ' ms' : '—'} · Peak RSS: ${rssMib} · Coverage: ${coverage}`);
   put('live-raw-panel', `Raw teacher presence: ${rawPres} · Highest box: ${rawConf == null ? 'N/A' : `${pc(rawConf)} (${frame.confidence_color})`} · Sub-threshold boxes: ${frame.sub_threshold_candidates ?? 0}`);
   put('live-role-panel', `Role decision: ${(s.role_decision || {}).status || '—'} · Confirmed track: ${frame.confirmed_role_track_id || 'none'} · Arrival basis: ${s.arrival_basis || '—'}`);
   put('live-health-panel', `Camera health: ${frame.camera_health || 'no_data'} · Negative evidence confirmed: ${s.negative_evidence?.confirmed ? 'YES (Provisional)' : 'NO'} (${(s.negative_evidence?.streak_seconds || 0).toFixed(1)}s streak)`);
@@ -1159,7 +1200,10 @@ async function loadReports() {
             : (r.reason || '—');
       const retStr = off.return_time ?? (r.return_at != null ? tm(r.return_at) : null);
 
-      td(tr, `${r.type} — ${r.status}`);
+      const statusCell = td(tr, `${r.type} — ${r.status}`);
+      if (off.requires_human_review) {
+        statusCell.append(document.createElement('br'), makeBadge('Provisional · Review required', 'yellow'));
+      }
       td(tr, occ);
       td(tr, `${sched}\nObs: ${obs}`).style.whiteSpace = 'pre-line';
       td(tr, (item.published_at_utc || '—').replace('T', ' ').replace(/\.\d+\+00:00$/, ' UTC'));
@@ -1382,6 +1426,14 @@ async function loadEvaluation() {
     const field = d.independent_field_evaluation || {};
     put('evaluation-field-badge', field.available ? 'Available' : 'Pending (F03)');
     put('evaluation-field-message', field.message || 'Independent college evaluation pending.');
+    const sem = d.metric_semantics || {};
+    put('evaluation-semantics', sem.selective_accuracy_definition
+      ? `Metric contract: selective accuracy (${sem.selective_accuracy_definition}), coverage (${sem.decision_coverage_definition}), and overall (${sem.correct_over_all_frames_definition}).${sem.profile_digest ? ` Baseline profile digest: ${sem.profile_digest.slice(0, 12)}.` : ''}`
+      : '');
+    const bench = d.release_benchmark;
+    put('evaluation-benchmark', bench
+      ? `30-min release benchmark (${bench.workload || '1,800s'}): MPS ${bench.mps?.wall_clock_fps != null ? bench.mps.wall_clock_fps.toFixed(2) : '—'} wall FPS (${bench.mps?.wall_clock_seconds?.toFixed(1) || '—'}s wall for ${bench.mps?.source_sampling_fps || 2} FPS source, peak RSS ${bench.mps?.peak_rss_mib?.toFixed(1) || '—'} MiB).`
+      : '');
   } catch (err) {
     put('evaluation-message', err.message);
   }

@@ -11,7 +11,7 @@ def divide(n, d):
     return n/d if d else None
 
 
-def evaluate(frames, threshold=.6, nms=.6, match_iou=.5):
+def evaluate(frames, threshold=.6, nms=.6, match_iou=.5, *, profile_digest=None):
     counts = Counter()
     confusion = Counter()
     for frame in frames:
@@ -40,11 +40,37 @@ def evaluate(frames, threshold=.6, nms=.6, match_iou=.5):
     tp, fp, fn = (counts[k] for k in ('tp','fp','fn'))
     sens = divide(confusion['tp'], confusion['tp']+confusion['fn'])
     spec = divide(confusion['tn'], confusion['tn']+confusion['fp'])
-    known = sum(confusion.values()) - confusion['unknown']
-    return dict(detections=dict(tp=tp,fp=fp,fn=fn,precision=divide(tp,tp+fp),recall=divide(tp,tp+fn),
-                                f1=divide(2*tp,2*tp+fp+fn)), confusion=dict(confusion),
-                coverage=divide(known,len(frames)), accuracy=divide(confusion['tp']+confusion['tn'],known),
-                sensitivity=sens,specificity=spec,balanced_accuracy=mean((sens,spec)) if None not in (sens,spec) else None)
+    total = len(frames)
+    abstained = confusion['unknown']
+    known = sum(confusion.values()) - abstained
+    correct = confusion['tp'] + confusion['tn']
+    selective_acc = divide(correct, known)
+    decision_cov = divide(known, total)
+    overall_acc = divide(correct, total)
+    return dict(
+        detections=dict(tp=tp,fp=fp,fn=fn,precision=divide(tp,tp+fp),recall=divide(tp,tp+fn),
+                        f1=divide(2*tp,2*tp+fp+fn)),
+        confusion=dict(confusion),
+        frame_counts=dict(
+            tp=confusion['tp'],
+            tn=confusion['tn'],
+            fp=confusion['fp'],
+            fn=confusion['fn'],
+            abstained=abstained,
+            total=total,
+        ),
+        abstained_frames=abstained,
+        total_frames=total,
+        coverage=decision_cov,
+        decision_coverage=decision_cov,
+        accuracy=selective_acc,
+        selective_accuracy=selective_acc,
+        correct_over_all_frames=overall_acc,
+        profile_digest=profile_digest,
+        sensitivity=sens,
+        specificity=spec,
+        balanced_accuracy=mean((sens,spec)) if None not in (sens,spec) else None,
+    )
 
 
 def main():

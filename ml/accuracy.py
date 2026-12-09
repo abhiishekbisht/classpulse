@@ -112,10 +112,29 @@ def analyze(data, threshold=.6, nms=.6):
         if state is not None and type(state) is not bool:
             raise ValueError('role_present must be boolean or null')
         available['unknown' if state is None else 'correct' if state==present else 'incorrect']+=1
-    return dict(detection=summary([r for rows in details.values() for r in rows]),
-                conditions={tag:summary(rows) for tag,rows in conditions.items()},
-                frame_detector=dict(confusion),role=dict(available),
-                role_coverage=1-available['unknown']/len(details),calibration=calibration(raw),errors=details)
+    total_frames = len(details)
+    known_role = total_frames - available['unknown']
+    selective_role_acc = (available['correct'] / known_role) if known_role else None
+    overall_role_acc = (available['correct'] / total_frames) if total_frames else None
+    decision_cov = (known_role / total_frames) if total_frames else None
+    return dict(
+        detection=summary([r for rows in details.values() for r in rows]),
+        conditions={tag:summary(rows) for tag,rows in conditions.items()},
+        frame_detector=dict(confusion),
+        role=dict(available),
+        role_coverage=decision_cov,
+        role_metrics=dict(
+            selective_accuracy=selective_role_acc,
+            decision_coverage=decision_cov,
+            correct_over_all_frames=overall_role_acc,
+            abstained_frames=available['unknown'],
+            known_frames=known_role,
+            total_frames=total_frames,
+            frame_counts=dict(confusion),
+        ),
+        calibration=calibration(raw),
+        errors=details,
+    )
 
 
 def sweep(data, config):

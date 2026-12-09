@@ -213,6 +213,23 @@ def build_official_report_fields(record: dict[str, Any]) -> dict[str, Any]:
     if criterion is None and report_type == "Final lecture summary":
         criterion = status
 
+    neg_ctx = context.get("negative_evidence") if isinstance(context.get("negative_evidence"), dict) else {}
+    neg_field_validated = bool(neg_ctx.get("field_validated", False))
+    adverse_provisional = bool(
+        (report_type == "Class Start Report" and status == "Not attended")
+        or (report_type == "Early End Report" and status == "Ended early")
+        or (report_type == "Final lecture summary" and criterion == "NO")
+    ) and not neg_field_validated
+    review_status = record.get("review_status")
+    human_confirmed = review_status == ReviewStatus.CONFIRMED.value
+    requires_human_review = adverse_provisional and not human_confirmed
+    definitive_adverse_allowed = (not adverse_provisional) or human_confirmed
+    effective_status = (
+        f"PROVISIONAL (HUMAN REVIEW REQUIRED) — {status}"
+        if requires_human_review
+        else status
+    )
+
     return {
         "revision": record.get("revision"),
         "report_id": record.get("report_id"),
@@ -235,6 +252,16 @@ def build_official_report_fields(record: dict[str, Any]) -> dict[str, Any]:
         "scheduled_duration_minutes": duration_min,
         "report_type": report_type,
         "status": status,
+        "effective_judgment_status": effective_status,
+        "adverse_judgment_provisional": adverse_provisional,
+        "negative_evidence_field_validated": neg_field_validated,
+        "requires_human_review": requires_human_review,
+        "definitive_adverse_judgment_allowed": definitive_adverse_allowed,
+        "provisional_notice": (
+            "Unvalidated negative-evidence/attendance rule: provisional until confirmed by human review."
+            if adverse_provisional
+            else None
+        ),
         "start_status": report.get("start_status") or (status if report_type == "Class Start Report" else None),
         "end_status": report.get("end_status") or (status if report_type == "Early End Report" else None),
         "actual_start_seconds": actual_start if isinstance(actual_start, (int, float)) else None,
@@ -258,7 +285,7 @@ def build_official_report_fields(record: dict[str, Any]) -> dict[str, Any]:
         "generated_at_iso": _offset_iso(anchor_start, generated_at),
         "when_generated_rule": _when_generated_rule(report_type, status),
         "published_at_utc": record.get("published_at_utc"),
-        "review_status": record.get("review_status"),
+        "review_status": review_status,
         "reviewer_note": record.get("reviewer_note"),
         "evidence": record.get("evidence", []),
     }

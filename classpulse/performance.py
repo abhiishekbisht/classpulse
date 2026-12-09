@@ -49,11 +49,36 @@ class PerformanceRecorder:
         self.latency_totals = {key: 0.0 for key in
             ("decode_ms", "preprocessing_ms", "inference_ms", "postprocessing_ms",
              "pipeline_overhead_ms", "total_ms")}
-        self.started = self.last_timestamp = None
+        self.started = self.last_timestamp = self.first_timestamp = None
+        self.cold_first_frame_total_ms: float | None = None
+        self.rss_start_bytes: int | None = None
+        self.queue_wait_ms_total = 0.0
+        self.backpressure_dropped_frames = 0
+        self.publish_delays_ms = deque(maxlen=capacity)
+
+    @staticmethod
+    def _current_rss_bytes() -> int | None:
+        try:
+            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            if sys.platform != "darwin" and rss < 10**9:
+                rss *= 1024
+            return int(rss)
+        except (AttributeError, OSError):
+            return None
 
     def begin(self):
         if self.started is None:
             self.started = perf_counter()
+            self.rss_start_bytes = self._current_rss_bytes()
+
+    def record_publish_delay(self, delay_ms: float) -> None:
+        if math.isfinite(delay_ms) and delay_ms >= 0:
+            self.publish_delays_ms.append(float(delay_ms))
+
+    def record_pacing(self, *, queue_wait_ms: float = 0.0, dropped_frames: int = 0) -> None:
+        if math.isfinite(queue_wait_ms) and queue_wait_ms >= 0:
+            self.queue_wait_ms_total = float(queue_wait_ms)
+        self.backpressure_dropped_frames = max(self.backpressure_dropped_frames, int(dropped_frames))
 
     def add_tracking(self, elapsed_ms: float, *, active_count: int, lost_count: int,
                      history_count: int) -> None:
@@ -89,6 +114,10 @@ class PerformanceRecorder:
         if not math.isfinite(timestamp) or timestamp < 0 or not math.isfinite(total_ms) or total_ms < 0:
             raise ValueError("invalid performance sample")
         self.begin()
+        if self.first_timestamp is None:
+            self.first_timestamp = timestamp
+        if self.cold_first_frame_total_ms is None:
+            self.cold_first_frame_total_ms = float(total_ms)
         self.last_timestamp = timestamp
         self.model_initialization_ms = max(self.model_initialization_ms, initialization_ms or 0.0)
         for name, value in (initialization_by_detector or {}).items():
@@ -124,13 +153,20 @@ class PerformanceRecorder:
     def snapshot(self, *, actual_device: str | None, actual_devices: dict | None = None):
         rows = list(self.samples)
         total = [r["total_ms"] for r in rows]
+        warm_totals = total[1:] if (self.frames == len(rows) and len(rows) > 1) else total
         elapsed = max(0.0, perf_counter() - self.started) if self.started is not None else 0.0
-        try:
-            peak_memory = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-            if sys.platform != "darwin" and peak_memory < 10**9:
-                peak_memory *= 1024
-        except (AttributeError, OSError):
-            peak_memory = None
+        peak_memory = self._current_rss_bytes()
+        rss_delta = (
+            (peak_memory - self.rss_start_bytes)
+            if (peak_memory is not None and self.rss_start_bytes is not None)
+            else None
+        )
+        source_span = (
+            max(0.0, float(self.last_timestamp) - float(self.first_timestamp))
+            if (self.last_timestamp is not None and self.first_timestamp is not None)
+            else 0.0
+        )
+        wall_fps = self.frames / elapsed if elapsed > 0 else 0.0
         requested_device = self.configuration.get("requested_device")
         actual_normalized = (actual_device or "").split(":")[0].lower()
         requested_normalized = str(requested_device or "").split(":")[0].lower()
@@ -184,6 +220,18 @@ class PerformanceRecorder:
                 "total_processing_latency_ms": self.latency_totals["total_ms"],
                 "p50_total_latency_ms": _percentile(total, .50),
                 "p95_total_latency_ms": _percentile(total, .95),
-                "effective_processing_fps": self.frames / elapsed if elapsed > 0 else 0.0,
+                "cold_first_frame_total_ms": self.cold_first_frame_total_ms,
+                "warm_p50_total_ms": _percentile(warm_totals, .50),
+                "warm_p95_total_ms": _percentile(warm_totals, .95),
+                "source_sampling_fps": 1.0 / self.sampling_period if self.sampling_period > 0 else None,
+                "wall_clock_seconds": elapsed,
+                "wall_clock_fps": wall_fps,
+                "effective_processing_fps": wall_fps,
+                "realtime_factor": (source_span / elapsed) if (elapsed > 0 and source_span > 0) else None,
+                "queue_wait_ms_total": self.queue_wait_ms_total,
+                "backpressure_dropped_frames": self.backpressure_dropped_frames,
+                "event_to_screen_p95_ms": _percentile(list(self.publish_delays_ms), .95),
+                "rss_start_bytes": self.rss_start_bytes,
+                "rss_delta_bytes": rss_delta,
                 "peak_process_memory_bytes": peak_memory,
                 "latency_window_frames": len(rows)}

@@ -5,8 +5,10 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
+import threading
 import uuid
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
@@ -30,6 +32,63 @@ class RecordingError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
         self.status = status
+
+
+class UploadCoordinator:
+    """Coordinate concurrent upload slots and atomic free-space reservations."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._active = 0
+        self._reservations: dict[str, int] = {}
+
+    def begin(
+        self,
+        uploads_dir: Path,
+        expected_bytes: int,
+        min_free_bytes: int,
+        *,
+        max_concurrent: int = 2,
+    ) -> str:
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        expected = max(0, int(expected_bytes))
+        with self._lock:
+            if self._active >= max_concurrent:
+                raise RecordingError(429, "Too many concurrent uploads in progress; retry shortly.")
+            free = shutil.disk_usage(uploads_dir).free
+            reserved_total = sum(self._reservations.values())
+            if free - reserved_total - expected < min_free_bytes:
+                raise RecordingError(507, "Insufficient free disk space after active upload reservations.")
+            token = uuid.uuid4().hex
+            self._active += 1
+            self._reservations[token] = expected
+            return token
+
+    def ensure_additional(
+        self,
+        token: str,
+        uploads_dir: Path,
+        written_bytes: int,
+        min_free_bytes: int,
+    ) -> None:
+        with self._lock:
+            free = shutil.disk_usage(uploads_dir).free
+            other_reserved = sum(v for k, v in self._reservations.items() if k != token)
+            self._reservations[token] = max(self._reservations.get(token, 0), int(written_bytes))
+            if free - other_reserved < min_free_bytes:
+                raise RecordingError(507, "Insufficient free disk space for upload.")
+
+    def release(self, token: str | None) -> None:
+        if not token:
+            return
+        with self._lock:
+            if token in self._reservations:
+                self._reservations.pop(token, None)
+                self._active = max(0, self._active - 1)
+
+    def state(self) -> dict[str, int]:
+        with self._lock:
+            return {"active": self._active, "reserved_bytes": sum(self._reservations.values())}
 
 
 RECORDS = """SELECT r.*, v.result FROM recordings r

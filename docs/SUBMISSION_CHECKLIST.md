@@ -2,7 +2,7 @@
 
 ## Outstanding validation and external readiness
 
-Engineering implementation and software test status are tracked separately from empirical validation and outside dependencies. The M3.4 lightweight regression run is **170 passed, 0 failed, 0 skipped**. Do not describe pending capabilities as field-tested.
+Engineering implementation across Work Packages A–D and controlled-fixture Chrome acceptance are complete (**237 passed, 0 failed, 0 skipped**). External institutional/competition clearance and unseen field validation gates remain open below. Do not describe pending capabilities as field-tested.
 
 - [x] **MPS runtime availability:** M3.4 actual-device check ran E02 and generic YOLO11n on MPS using generated blank images; this is not field optimization/accuracy evidence.
 - [ ] **Project-level Ultralytics license decision:** local private AGPL research inference was exercised with explicit acknowledgment. Before distribution or network deployment, choose an AGPL-compliant release/source-offer plan or obtain written separate Ultralytics terms; no decision or agreement was made.
@@ -13,20 +13,10 @@ Engineering implementation and software test status are tracked separately from 
 - [ ] **Independent college-domain detection accuracy:** evaluate with authorized, exhaustively reviewed, recording/room-disjoint data including verified teacher-absent examples.
 - [ ] **Real lecture-level event and reporting accuracy:** evaluate arrival/departure events, report timing, unknown coverage and presence ratios against independent lecture ground truth.
 - [ ] **Independent conditional-verifier evaluation:** the opt-in interface is synthetic-tested but is not connected to production or backed by a separate cleared verifier checkpoint.
-- [ ] **M3.2A optimization validation:** compare profiles on the same authorized independent recording and report actual device, latency, memory, coverage and reviewed errors.
-- [ ] **M3.2B authorized dual-model evaluation:** synthetic blank-image MPS model smoke passed; real classroom video remains gated on recording authorization and the relevant use terms.
-- [ ] **M3.2C real tracking evaluation:** evaluate trajectories, occlusion, identity switches/fragmentation and event attribution on authorized labeled data.
-
-These items are validation/readiness gates, not reasons to downgrade completed engineering or automated verification milestones.
-
-- [ ] Source code, configuration and instructions reviewed on a clean checkout. Include required license and attribution notices.
-- [ ] Dependency versions and platform captured after E02 completion. Reproduce the application without the training environment.
-- [ ] Dataset manifests include permissions, annotation provenance, reviewed negatives, class maps, recording and classroom groups, and leakage audit results. Keep independent test labels and recordings separate.
-- [ ] Completed frozen teacher weights registered with checksum, source, class map and permitted redistribution terms. Verify the selected artifact after training finishes.
-- [ ] Evaluation reports include standard mAP, fixed-threshold precision/recall, adult classroom and hard-negative conditions, coverage, latency, report and timing errors, ratio error, and uncertainty. Clearly label validation, independent test and simulated results.
-- [ ] Technical documentation includes architecture, setup, model/data cards, calibration, policy boundaries, known limitations, reproducible experiment commands and review workflow.
-- [ ] Demonstration uses a clearly labelled scripted session and, when authorized and validated, recorded footage. Verify controls, reports, evidence, exports and failure states in a browser.
-- [ ] Confirm organiser-specific submission format, delivery location, deadlines and rights requirements before packaging.
+- [x] **Browser acceptance (Packages A–C):** Completed across all 10 views (`1440×900`, `1280×800`, `390×844`) on controlled H.264 known-box fixtures ([BROWSER_ACCEPTANCE_REPORT.md](BROWSER_ACCEPTANCE_REPORT.md)); Package D UI additions verified via JS syntax checks and TestClient API integration (Chrome `DevToolsActivePort` unavailable on Dec 09 after restart).
+- [x] **Package D 30-minute M2 benchmark:** Executed 1,800s (`3,600`-frame @ 2 FPS) E02 workload on `mps` (`56.122s` wall clock, `64.327` wall FPS, `551.89 MiB` peak RSS) + 120s CPU leg (`21.281` wall FPS) + `1.0x` backpressure check (`artifacts/research/D1_release_benchmark/`).
+- [x] **Upload limits, disk-backed seeking & metrics clarity:** Pre-multipart streaming ingress limits, atomic storage reservations, SQLite WAL `detections.sqlite3` >100s seek index, human-review guardrail for negative evidence, selective vs all-frame denominators, locked `ml/managed_train.py`, tested `constraints-mac-arm64.txt`, and cleanup inventory ([CLEANUP_REPORT.md](CLEANUP_REPORT.md)) complete.
+- [ ] Confirm organiser-specific submission format, delivery location, deadlines and rights requirements before packaging (`F13`).
 
 ## Evidence available for the demonstration
 
@@ -94,3 +84,12 @@ Registered E02 remains selected with SHA-256 `2b5dbf4791f83221f20dce8f89aa91618f
 - [ ] Validate optional ByteTrack against the actual supported backend and target classroom hardware if it is selected.
 
 Generated benchmark JSON/Markdown under ignored `artifacts/research/M6/`; exact reproduction command is in `ml/m6_benchmark.py`. Engineering and software verification pass; field validation remains pending and external readiness unresolved. Current E02 remains selected at the verified hash; historical training/checkpoint provenance remains uncertain. Recommended demo is local loopback, one worker, baseline configuration, explicit device and clearly labelled synthetic mode. Do not demonstrate with unauthorized footage or claim teacher identity/accuracy.
+
+
+## Work Package D engineering completion · 9 December 2026
+
+- [x] **F10 Upload ingress security & atomic storage reservations:** Enforced streaming pre-multipart actual-byte cap, concurrency limiter (`UploadCoordinator`), atomic disk reservation check, and duplicate-race rollback (`tests/test_package_d.py`).
+- [x] **F12 & >100 s Disk-Backed Seek History:** Implemented SQLite WAL `DetectionStore` (`detections.sqlite3`), `/api/monitor/{id}/detections`, bounded 60-frame RAM cache, `PacedFrameIterator` backpressure, and separated source rate (`2.0 FPS`) vs wall throughput (`64.33 FPS` on `mps`, `21.28 FPS` on `cpu`) across a full 30-minute (`1,800 s`, `3,600` frames) workload (`ml.benchmark_release`).
+- [x] **Negative-evidence human-review gating:** Adverse judgments from unvalidated negative-evidence/attendance rules (`Not attended`, `Ended early`, `NO` 75% summary) are flagged provisional (`requires_human_review=True`, `definitive_adverse_judgment_allowed=False`) until confirmed by a human reviewer.
+- [x] **F14–F16 & F20–F21 Reproducibility, Metrics, Cleanup & Packaging:** Bound `ml/managed_train.py` command targets and hashes; published selective vs coverage vs all-frame accuracy semantics (`evaluate()`, `ml.accuracy`, `/api/evaluation`); pinned [constraints-mac-arm64.txt](file:///Users/datalynx/Downloads/classpulse_starter/constraints-mac-arm64.txt); documented safe cleanup in [CLEANUP_REPORT.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/CLEANUP_REPORT.md); full regression suite **237/237 passed**.
+- [ ] **Remaining External & Field Blockers (Hold Submission):** Independent annotated college-domain evaluation (`F03`), adjudicated teacher/student role differentiation (`F04`), written institutional/SCB5/Ultralytics redistribution & classroom demo rights (`F13`), and final rehearsal on approved demonstration video.

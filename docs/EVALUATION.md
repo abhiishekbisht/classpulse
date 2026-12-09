@@ -156,3 +156,70 @@ Cold app process-to-healthy localhost response was 320.07 ms (one measurement); 
 - **Independent college-domain evaluation:** pending. No real college footage or independent ground truth was used.
 
 Three student-related false confirmations remain a central known limitation. Results do not support personal identity, real attendance accuracy, CCTV throughput, or release-level generalization claims.
+
+---
+
+## Package D Metric Semantics, Negative-Evidence Guardrail & 30-Minute Release Benchmark · 9 December 2026
+
+### 1. Selective vs All-Frame Accuracy Denominators (`F21`)
+`classpulse.evaluation.evaluate()` and `ml.accuracy.analyze()` explicitly report distinct non-conflated frame metrics alongside any profile digest:
+- `selective_accuracy`: `(TP + TN) / known_decisions` (conditional on non-abstained frames only; never safe as an unlabelled headline metric).
+- `decision_coverage`: `known_decisions / total_frames`.
+- `correct_over_all_frames`: `(TP + TN) / total_frames` (counts `unknown` / `no_data` abstentions in the full denominator).
+- **Verified counterexample (`tests/test_package_d.py`):** Across 1 verified negative frame (`TN`) and 9 missed/abstained frames (`unknown`), `selective_accuracy = 1.0`, while `decision_coverage = 0.1` and `correct_over_all_frames = 0.1`.
+
+### 2. Unvalidated Negative-Evidence Adverse Judgment Guardrail
+Reports triggered under unvalidated negative-evidence rules (`Not attended`, `Ended early`, or `NO` 75% criterion summary when `field_validated=False`) include `adverse_judgment_provisional=True`, `requires_human_review=True`, and `definitive_adverse_judgment_allowed=False` across UI tables and JSON/CSV/HTML exports until confirmed by a human reviewer (`review_status="confirmed"`).
+
+### 3. Current-Release 30-Minute Generated-Video Benchmark (`D1_release_benchmark`)
+Reproduce via `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m ml.benchmark_release --workload-seconds 1800 --cpu-seconds 120` (writes `artifacts/research/D1_release_benchmark/benchmark_summary.json` and `benchmark_report.md`; preserves historical `M6` immutable).
+
+| Metric | Full 30m MPS Run | 2m CPU Comparison Leg |
+|---|---:|---:|
+| Workload (`640×480` H.264 @ `2 FPS`) | `1,800.0 s` (`3,600` frames) | `120.0 s` (`240` frames) |
+| Actual backend device reported | `mps` | `cpu` |
+| Source sampling rate | `2.0 Hz` | `2.0 Hz` |
+| Wall-clock elapsed / recorder span | `56.122 s` (`55.964 s` inner) | `11.354 s` (`11.278 s` inner) |
+| Actual wall-clock throughput | **`64.327 FPS`** (`32.155×` realtime) | **`21.281 FPS`** (`10.596×` realtime) |
+| Cold initialization / first frame total | `1,106.24 ms` init / `3,073.30 ms` total | `28.12 ms` init / `122.58 ms` total |
+| Warm steady-state total latency (p50 / p95) | `13.20 ms` / `13.66 ms` | `44.88 ms` / `45.99 ms` |
+| Snapshot / event-to-screen publish p95 | `2.64 ms` | `2.97 ms` |
+| In-memory `recent_frames` / SQLite disk index | `60` cap / `3,600` persisted (`detections.sqlite3`) | `60` cap / `240` persisted |
+| Process peak RSS / delta | `551.89 MiB` (`+438.31 MiB` model init delta) | `552.33 MiB` (`+0.44 MiB`) |
+| `PacedFrameIterator` `1.0x` backpressure check | `2.505 s` wall over `2.5 s` source (`queue_wait_ms=2504.81`, `0` dropped) | — |
+
+As before, blank generated frames prove decode, E02 inference stability, bounded RSS, and disk-indexed seeking — **not** unseen classroom accuracy or institutional field generalization (`F03` open).
+
+
+## Package D current-release evaluation & 30-minute benchmark · 9 December 2026
+
+### Disambiguated frame-presence & role accuracy contract (F21)
+Both `classpulse.evaluation.evaluate()` and `ml.accuracy.analyze()` emit explicit, separate metrics so abstentions cannot inflate headline accuracy:
+- `selective_accuracy`: `(TP + TN) / known_decisions` (evaluated only over non-abstained frames).
+- `decision_coverage`: `known_decisions / total_frames`.
+- `correct_over_all_frames`: `(TP + TN) / total_frames` (full-period denominator including abstentions).
+- `abstained_frames` and raw `frame_counts` (`tp`, `tn`, `fp`, `fn`, `abstained`, `total`), tagged with baseline profile SHA-256 digest.
+- **Verified counterexample (`tests/test_package_d.py`):** 10 frames (`1` verified TN, `9` abstentions over missed teacher boxes) yields `selective_accuracy = 1.0`, `decision_coverage = 0.1`, `correct_over_all_frames = 0.1`.
+
+### Current-release 30-minute workload benchmark (`ml.benchmark_release`)
+Reproduce in an isolated disposable root (`artifacts/research/M6/` historical files remain untouched):
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m ml.benchmark_release --workload-seconds 1800 --cpu-seconds 120
+```
+Outputs are stored under ignored `artifacts/research/D1_release_benchmark/benchmark_summary.json` and `benchmark_report.md`:
+
+| Metric | Full 30m MPS Workload | 2m CPU Comparison |
+|---|---|---:|
+| Workload duration (s) | `1800.0` (30 min) | `120.0` (2 min) |
+| Actual device | `mps` (`E02`) | `cpu` (`E02`) |
+| Frames processed / Disk indexed | `3,600` / `3,600` | `240` / `240` |
+| In-memory `recent_frames` (bounded) | `60` | `60` |
+| Source sampling rate | `2.0 FPS` | `2.0 FPS` |
+| Actual wall-clock throughput | `64.327 FPS` (`32.155×` real-time) | `21.281 FPS` (`10.596×` real-time) |
+| Wall-clock elapsed (s) | `56.122 s` | `11.354 s` |
+| Cold first-frame latency | `3,073.3 ms` | `122.58 ms` |
+| Warm p50 / p95 total latency | `13.20 / 13.66 ms` | `44.88 / 45.99 ms` |
+| Publish/event-to-screen p95 | `2.64 ms` | `2.97 ms` |
+| Peak process RSS | `551.89 MiB` | `552.33 MiB` |
+
+Paced `1.0×` replay over `2.5s` source span executed in `2.505s` wall time (`queue_wait_ms: 2504.81`, `0` dropped frames). Independent college-domain classroom accuracy (`F03`), teacher/student role discrimination (`F04`), and field punctuality/ratio error remain **Pending** until authorized annotated institutional footage exists.

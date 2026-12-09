@@ -11,6 +11,7 @@ import uuid
 
 from .behavior import extract_behavioral_features
 from .calibration import DoorwayObserver
+from .detection_store import DetectionStore
 from .detectors import Frame
 from .evidence import EvidenceStore, is_pixel_image
 from .intelligence import CandidateEvidence, RoleIntelligenceConfig, TeacherIntelligence
@@ -205,6 +206,9 @@ class Session:
     def _evidence_store(self) -> EvidenceStore:
         return EvidenceStore(self.ledger.path.parent)
 
+    def _detection_store(self) -> DetectionStore:
+        return DetectionStore(self.ledger.path.parent / "detections.sqlite3")
+
     def _report_context(self) -> dict:
         occ = self.metadata.get("occurrence") if isinstance(self.metadata.get("occurrence"), dict) else {}
         return {
@@ -238,6 +242,10 @@ class Session:
             self.write(dict(self.snapshot, error=self.error))
             raise
         finally:
+            flush = getattr(self, "_flush_detections", None)
+            if callable(flush):
+                flush()
+            self._flush_detections = None
             close = getattr(frames, "close", None)
             if close:
                 close()
@@ -333,7 +341,10 @@ class Session:
         last_detections: list[dict] = []
         last_frame_size: tuple[int | None, int | None] = (None, None)
         last_pts_seconds: float | None = None
-        recent_frames: deque[dict] = deque(maxlen=200)
+        recent_frames: deque[dict] = deque(maxlen=60)
+        detection_batch: list[dict] = []
+        detection_seq = 0
+        persisted_detection_count = 0
         last_end = 0.
         previous = -1.
         last_flush = -1.
@@ -438,7 +449,22 @@ class Session:
                         ensure_frame(record, "return", ret_t, candidate_packets.get(round(float(ret_t), 6)))
             return attached_any
 
+        def flush_detections() -> None:
+            nonlocal persisted_detection_count
+            if not detection_batch:
+                return
+            try:
+                self._detection_store().append_batch(self.id, detection_batch)
+                persisted_detection_count += len(detection_batch)
+                detection_batch.clear()
+            except OSError:
+                detection_batch.clear()
+
+        self._flush_detections = flush_detections
+
         def publish(now, role_score, role_detected, *, sampled=False, raw_detected=None, raw_score=None, raw_box=None, sub_threshold=0, detections=None, frame_size=(None, None), source_video_seconds=None):
+            pub_started = perf_counter()
+            flush_detections()
             result = lecture.snapshot(now)
             frame_detected = raw_detected if sampled else None
             frame_conf = raw_score if sampled else None
@@ -454,6 +480,7 @@ class Session:
                 track_id=active.track_id if active else None,
                 observation_state=pending[1].value if (sampled and pending) else "no_data",
                 recent_frames=list(recent_frames),
+                detection_history_count=persisted_detection_count + len(detection_batch),
                 negative_evidence={
                     "confirmed": negative_evidence_confirmed,
                     "rule": "consecutive_healthy_empty_frames",
@@ -511,6 +538,12 @@ class Session:
                 else None
             )
             if hasattr(self.fusion, "metrics_snapshot"):
+                perf_obj = getattr(self.fusion, "performance", None)
+                if perf_obj is not None:
+                    if hasattr(frames, "queue_wait_ms") and hasattr(frames, "dropped_frames") and hasattr(perf_obj, "record_pacing"):
+                        perf_obj.record_pacing(queue_wait_ms=frames.queue_wait_ms, dropped_frames=frames.dropped_frames)
+                    if hasattr(perf_obj, "record_publish_delay"):
+                        perf_obj.record_publish_delay((perf_counter() - pub_started) * 1000.0)
                 result["performance"] = self.fusion.metrics_snapshot()
             result["reports"] = [
                 dict(r.report, evidence_event=self.event_refs.get(r.report["event_at"]))
@@ -547,12 +580,18 @@ class Session:
                 )
             nonlocal persisted
             if result["reports"] != persisted:
+                report_ctx = self._report_context()
+                report_ctx["negative_evidence"] = {
+                    "confirmed": negative_evidence_confirmed,
+                    "field_validated": False,
+                    "exit_confirmed_without_doorway": exit_confirmed_without_doorway,
+                }
                 synced = self.ledger.sync(
                     self.id,
                     result["reports"],
                     lecture_id=self.metadata.get("lecture_id", self.id),
                     source_mode=self.metadata.get("source_mode", "unknown"),
-                    context=self._report_context(),
+                    context=report_ctx,
                 )
                 capture_report_evidence(synced, now, latest_packet)
                 persisted = [dict(row) for row in result["reports"]]
@@ -1078,7 +1117,8 @@ class Session:
                         "role_confirmed": bool(detected and tr.track_id == latest_track),
                     })
             last_detections = frame_dets
-            recent_frames.append({
+            det_record = {
+                "seq": detection_seq,
                 "elapsed": round(float(t), 3),
                 "source_video_seconds": round(float(last_pts_seconds), 3) if last_pts_seconds is not None else None,
                 "teacher_present": "YES" if raw_detected else "NO",
@@ -1092,7 +1132,12 @@ class Session:
                 "role_confirmed": bool(detected),
                 "observation_state": state.value,
                 "camera_health": "healthy",
-            })
+            }
+            detection_seq += 1
+            recent_frames.append(det_record)
+            detection_batch.append(det_record)
+            if len(detection_batch) >= 25:
+                flush_detections()
             current_band = _confidence_band(raw_score)
             now = monotonic()
             if (

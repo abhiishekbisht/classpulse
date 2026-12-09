@@ -68,6 +68,10 @@ def _is_allowed_upload_origin(request) -> bool:
     return not host or parsed.netloc == host
 
 
+class _UploadLimitExceeded(Exception):
+    pass
+
+
 @app.middleware('http')
 async def upload_request_limit(request, call_next):
     if request.url.path == '/api/recordings/upload' and request.method == 'POST':
@@ -78,9 +82,31 @@ async def upload_request_limit(request, call_next):
             length = int(request.headers.get('content-length', ''))
         except ValueError:
             return JSONResponse({'detail':'Content-Length required for upload'}, status_code=411)
-        limit = int(os.environ.get('CLASSPULSE_UPLOAD_MAX_BYTES', str(2 * 1024**3)))
+        limit = min(int(os.environ.get('CLASSPULSE_UPLOAD_MAX_BYTES', str(2 * 1024**3))), MAX_RECORDING_BYTES)
         if length < 0 or length > limit + 65536:
             return JSONResponse({'detail':'Upload exceeds configured size limit'}, status_code=413)
+        raw_receive = request._receive
+        received = 0
+        exceeded = False
+
+        async def bounded_receive():
+            nonlocal received, exceeded
+            message = await raw_receive()
+            if message.get('type') == 'http.request':
+                received += len(message.get('body') or b'')
+                if received > limit + 65536:
+                    exceeded = True
+                    raise _UploadLimitExceeded()
+            return message
+
+        request._receive = bounded_receive
+        try:
+            response = await call_next(request)
+        except _UploadLimitExceeded:
+            return JSONResponse({'detail':'Upload exceeds configured size limit'}, status_code=413)
+        if exceeded:
+            return JSONResponse({'detail':'Upload exceeds configured size limit'}, status_code=413)
+        return response
     return await call_next(request)
 
 def startup_health():
@@ -238,6 +264,29 @@ def evaluation():
             f"mAP50 {std.get('map50', 0)*100:.2f}%, mAP50–95 {std.get('map50_95', 0)*100:.2f}%. "
             f"Independent unseen college evaluation remains pending."
         )
+        release_benchmark = None
+        bench_path = ROOT / 'artifacts' / 'research' / 'D1_release_benchmark' / 'benchmark_summary.json'
+        if bench_path.is_file():
+            try:
+                release_benchmark = json.loads(bench_path.read_text())
+            except (OSError, json.JSONDecodeError):
+                release_benchmark = None
+        profile_info = {}
+        prof_path = ROOT / 'configs' / 'inference_profiles.json'
+        if prof_path.is_file():
+            try:
+                prof_data = json.loads(prof_path.read_text())
+                base_id = prof_data.get('defaults', {}).get('baseline', 'baseline')
+                base_prof = next((p for p in prof_data.get('profiles', []) if p.get('id') == base_id), None)
+                if base_prof:
+                    profile_info = {
+                        'baseline_profile': base_prof,
+                        'profile_digest': hashlib.sha256(
+                            json.dumps(base_prof, sort_keys=True, separators=(',', ':')).encode()
+                        ).hexdigest(),
+                    }
+            except (OSError, json.JSONDecodeError):
+                profile_info = {}
         return {
             'available': bool(std or op),
             'selected_model': {
@@ -247,6 +296,14 @@ def evaluation():
                 'sha256': details.get('sha256'),
             },
             'metrics': metrics,
+            'metric_semantics': {
+                'headline_requires_all_frame_denominator': True,
+                'selective_accuracy_definition': 'correct / known_decisions (abstained frames excluded)',
+                'decision_coverage_definition': 'known_decisions / total_frames',
+                'correct_over_all_frames_definition': 'correct / total_frames (abstentions counted against all-frame completeness)',
+                **profile_info,
+            },
+            'release_benchmark': release_benchmark,
             'independent_field_evaluation': {
                 'available': False,
                 'status': prov.get('independent_college_accuracy', 'not evaluated'),
@@ -386,7 +443,8 @@ def export_report(report_id: str, format: Literal['json','csv','html'] = 'json')
         'Actual end', 'Minutes ended early', 'Return time',
         'Present minutes', 'Duration minutes', 'Presence percent',
         'Presence ratio', '75% criterion', 'Start status', 'End status',
-        'Status', 'When generated', 'Review', 'Evidence',
+        'Status', 'Effective judgment', 'Requires human review',
+        'When generated', 'Review', 'Evidence',
     )
     rows = []
     for r in revisions:
@@ -412,12 +470,19 @@ def export_report(report_id: str, format: Literal['json','csv','html'] = 'json')
             off.get('present_minutes'), off.get('scheduled_duration_minutes'),
             off.get('presence_percent'), off.get('presence_ratio'),
             off.get('meets_75_criterion'), off.get('start_status'), off.get('end_status'),
-            r['report']['status'], off.get('when_generated_rule'),
+            r['report']['status'], off.get('effective_judgment_status'),
+            bool(off.get('requires_human_review')),
+            off.get('when_generated_rule'),
             r['review_status'], json.dumps(ev_summary),
         ))
     if format == 'html':
         body = ''.join('<tr>' + ''.join('<td>' + html.escape(str(v if v is not None else '—')) + '</td>' for v in row) + '</tr>' for row in [headings, *rows])
         latest = revisions[-1].get('official_fields') or build_official_report_fields(revisions[-1])
+        notice = (
+            f"<p style='background:#fef3c7;border:1px solid #f59e0b;padding:8px;'><strong>Human Review Required:</strong> {html.escape(str(latest.get('provisional_notice')))}</p>"
+            if latest.get('requires_human_review')
+            else ""
+        )
         summary_items = ''.join(
             f"<li><strong>{html.escape(k)}:</strong> {html.escape(str(v if v is not None else '—'))}</li>"
             for k, v in (
@@ -425,14 +490,14 @@ def export_report(report_id: str, format: Literal['json','csv','html'] = 'json')
                 ('Date / Period / Room', f"{latest.get('date') or '—'} / {latest.get('period') or '—'} / {latest.get('room') or '—'}"),
                 ('Assigned teacher', latest.get('teacher')),
                 ('Scheduled window', f"{latest.get('scheduled_start') or '—'} – {latest.get('scheduled_end') or '—'}"),
-                ('Report', f"{latest.get('report_type')} · {latest.get('status')}"),
+                ('Report', f"{latest.get('report_type')} · {latest.get('effective_judgment_status') or latest.get('status')}"),
                 ('Published UTC', latest.get('published_at_utc')),
             )
         )
         return HTMLResponse(
             '<!doctype html><meta charset="utf-8"><title>ClassPulse report</title>'
             '<h1>ClassPulse Official Report</h1>'
-            f'<ul>{summary_items}</ul>'
+            f'{notice}<ul>{summary_items}</ul>'
             f'<h2>Revision History</h2><table>{body}</table>'
         )
     output = io.StringIO()
@@ -739,6 +804,37 @@ def monitor_events(identifier: str):
     return ledger.events(identifier)
 
 
+@app.get('/api/monitor/{identifier}/detections')
+def monitor_detections(
+    identifier: str,
+    t: float | None = None,
+    tolerance: float = 0.75,
+    start: float = 0.0,
+    end: float | None = None,
+    limit: int = 200,
+):
+    from .detection_store import DetectionStore
+    active = monitor.active
+    if not ((active and active.id == identifier) or ledger.get_session(identifier) is not None):
+        raise HTTPException(404, 'Unknown session')
+    store = DetectionStore(ledger.path.parent / 'detections.sqlite3')
+    if t is not None:
+        return {
+            'session_id': identifier,
+            'target_seconds': t,
+            'tolerance': tolerance,
+            'total_indexed': store.count(identifier),
+            'frame': store.query_nearest(identifier, t, tolerance=tolerance),
+        }
+    return {
+        'session_id': identifier,
+        'start': start,
+        'end': end,
+        'total_indexed': store.count(identifier),
+        'frames': store.query_window(identifier, start=start, end=end, limit=limit),
+    }
+
+
 @app.get('/guide')
 def guide_page():
     return FileResponse(ROOT / 'web' / 'guide.html')
@@ -752,15 +848,18 @@ def guide_playback(scenario: str = DEMO):
     return playback(scenario)
 
 # Recording bytes and catalog remain private. Discovery never decodes media.
-from .recordings import RecordingCatalog, RecordingError, EXTENSIONS
+from .recordings import RecordingCatalog, RecordingError, EXTENSIONS, UploadCoordinator
 from .recording_video import fingerprint
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from fastapi import Depends, UploadFile, File, Request
 import shutil
+import sqlite3
 import tempfile
 
 MAX_RECORDING_BYTES = int(os.environ.get('CLASSPULSE_UPLOAD_MAX_BYTES', str(2 * 1024**3)))
 MIN_FREE_BYTES = int(os.environ.get('CLASSPULSE_UPLOAD_MIN_FREE_BYTES', str(10 * 1024**3)))
+MAX_CONCURRENT_UPLOADS = int(os.environ.get('CLASSPULSE_MAX_CONCURRENT_UPLOADS', '2'))
+UPLOAD_COORDINATOR = UploadCoordinator()
 
 def recording_catalog():
     return RecordingCatalog(ROOT, ledger.path.parent)
@@ -868,8 +967,17 @@ async def upload_recording(request: Request, file: UploadFile = File(...)):
     catalog.uploads.mkdir(parents=True, exist_ok=True)
     if catalog.uploads.is_symlink() or not catalog.uploads.resolve().is_relative_to(ROOT.resolve()):
         raise HTTPException(400, 'Upload storage path is unsafe')
-    if shutil.disk_usage(catalog.uploads).free < MIN_FREE_BYTES:
-        raise HTTPException(507, 'Insufficient free disk space for upload')
+    expected_bytes = 0
+    try:
+        expected_bytes = max(0, int(request.headers.get('content-length', '0')))
+    except ValueError:
+        expected_bytes = 0
+    token = UPLOAD_COORDINATOR.begin(
+        catalog.uploads,
+        min(expected_bytes, MAX_RECORDING_BYTES),
+        MIN_FREE_BYTES,
+        max_concurrent=MAX_CONCURRENT_UPLOADS,
+    )
     tmp = None
     try:
         digest = hashlib.sha256()
@@ -880,26 +988,40 @@ async def upload_recording(request: Request, file: UploadFile = File(...)):
                 size += len(chunk)
                 if size > MAX_RECORDING_BYTES:
                     raise HTTPException(413, 'Upload exceeds configured size limit')
-                if shutil.disk_usage(catalog.uploads).free - len(chunk) < MIN_FREE_BYTES:
-                    raise HTTPException(507, 'Insufficient free disk space for upload')
+                UPLOAD_COORDINATOR.ensure_additional(token, catalog.uploads, size, MIN_FREE_BYTES)
                 digest.update(chunk)
                 out.write(chunk)
         if size == 0:
             raise HTTPException(422, 'The selected file is empty')
+        checksum = digest.hexdigest()
         with catalog.connect() as db:
-            old = db.execute('SELECT * FROM recordings WHERE checksum=? AND source=?', (digest.hexdigest(), 'uploaded')).fetchone()
+            old = db.execute('SELECT * FROM recordings WHERE checksum=? AND source=?', (checksum, 'uploaded')).fetchone()
             if old:
                 return {'recording': catalog.get(old['id']), 'duplicate': True}
         target = catalog.uploads / (uuid.uuid4().hex + suffix)
         tmp.replace(target)
         tmp = target
-        item, duplicate = catalog.add(target, 'uploaded', digest.hexdigest())
+        try:
+            item, duplicate = catalog.add(target, 'uploaded', checksum)
+        except sqlite3.IntegrityError:
+            with catalog.connect() as db:
+                old = db.execute('SELECT * FROM recordings WHERE checksum=? AND source=?', (checksum, 'uploaded')).fetchone()
+            if old:
+                target.unlink(missing_ok=True)
+                tmp = None
+                return {'recording': catalog.get(old['id']), 'duplicate': True}
+            raise
+        if duplicate:
+            target.unlink(missing_ok=True)
+            tmp = None
+            return {'recording': catalog.get(item['id']), 'duplicate': True}
         # The original user-facing name is metadata, never a filesystem path.
         with catalog.connect() as db:
             db.execute('UPDATE recordings SET name=? WHERE id=?', (name, item['id']))
         tmp = None
         return {'recording': catalog.get(item['id']), 'duplicate': duplicate}
     finally:
+        UPLOAD_COORDINATOR.release(token)
         await file.close()
         if tmp is not None:
             tmp.unlink(missing_ok=True)

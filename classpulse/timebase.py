@@ -155,3 +155,50 @@ class LiveFrameSource:
         return self._observations
     def close(self) -> None:
         self.closed = True
+
+
+class PacedFrameIterator:
+    """Pace frame replay at a factor of source time with bounded backpressure accounting."""
+
+    def __init__(
+        self,
+        frames: Iterable[object],
+        *,
+        pace_factor: float = 0.0,
+        max_lag_seconds: float = 2.0,
+    ) -> None:
+        if not isfinite(pace_factor) or pace_factor < 0:
+            raise ValueError("pace_factor must be non-negative")
+        if not isfinite(max_lag_seconds) or max_lag_seconds <= 0:
+            raise ValueError("max_lag_seconds must be positive")
+        self._frames = frames
+        self.pace_factor = float(pace_factor)
+        self.max_lag_seconds = float(max_lag_seconds)
+        self.dropped_frames = 0
+        self.queue_wait_ms = 0.0
+        self.emitted_frames = 0
+
+    def __iter__(self):
+        from time import monotonic, sleep
+
+        wall_origin: float | None = None
+        source_origin: float | None = None
+        for packet in self._frames:
+            t = float(getattr(packet, "timestamp", 0.0))
+            if self.pace_factor > 0:
+                now = monotonic()
+                if wall_origin is None:
+                    wall_origin = now
+                    source_origin = t
+                due_wall = wall_origin + (t - source_origin) / self.pace_factor
+                wait = due_wall - now
+                if wait > 0:
+                    sleep_started = monotonic()
+                    sleep(wait)
+                    self.queue_wait_ms += (monotonic() - sleep_started) * 1000.0
+                elif -wait > self.max_lag_seconds:
+                    # Drop stale late packet under backpressure rather than accumulating delay.
+                    self.dropped_frames += 1
+                    continue
+            self.emitted_frames += 1
+            yield packet
