@@ -740,3 +740,4 @@ dialog p {
 .lec-badge.unattended_cutoff, .lec-badge.no_data { background:rgba(201,107,101,.18); color:#f4a29d; }
 .lec-timeline { display:grid; gap:4px; margin-top:6px; border-top:1px solid #262930; padding-top:8px; font-size:11px; color:var(--cp-muted,#9299a3); }
 .lec-event { display:flex; justify-content:space-between; gap:8px; }
+.two-col[hidden] { display:none !important; }

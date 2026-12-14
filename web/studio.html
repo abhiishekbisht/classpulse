@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassPulse · Studio</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=38">
-  <link rel="stylesheet" href="/static/studio.css?v=38">
+  <link rel="stylesheet" href="/static/tokens.css?v=39">
+  <link rel="stylesheet" href="/static/studio.css?v=39">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
@@ -35,6 +35,7 @@
       <button type="button" class="nav-tab" data-view="reports">Reports</button>
     </nav>
     <div class="head-right">
+      <button type="button" id="notif-btn" aria-label="In-app notifications" style="font-size:12px">Alerts (<span id="notif-count">0</span>)</button>
       <span class="health-label"><i class="dot" id="engine-dot"></i> <span id="engine-status">Checking engine…</span></span>
       <button type="button" id="about-btn" aria-label="About ClassPulse Studio">
         <svg><use href="#ic-info"/></svg>
@@ -332,14 +333,21 @@
 
   <dialog id="report-dialog" aria-labelledby="report-title"><div class="actions"><h2 id="report-title">Video Analysis Report</h2><button type="button" id="close-report-btn">Close</button></div><div id="report-content"></div><div class="report-downloads"><a id="report-pdf" download>Download PDF</a><a id="report-csv" download>Download CSV observations</a><a id="report-json" download>Download JSON results</a></div></dialog>
 
-  <section class="wrap view-section" id="view-reports" hidden aria-label="Exception reports">
+  <section class="wrap view-section" id="view-reports" hidden aria-label="Reports and lecture history">
     <div class="intro">
       <div>
-        <h1>Exception Reports</h1>
-        <p>Automatically generated lecture exceptions for human review. Camera failures and uncertain observations are excluded from violations.</p>
+        <h1>Reports &amp; Lecture History</h1>
+        <p>Exception reports, consolidated lecture summaries, and in-app alerts. Camera failures and uncertain observations are separated from violations.</p>
+      </div>
+      <div class="actions">
+        <button type="button" id="rep-tab-exceptions" class="nav-tab active">Exception Reports</button>
+        <button type="button" id="rep-tab-history" class="nav-tab">Lecture History</button>
       </div>
     </div>
-    <div class="two-col">
+
+    <div id="notif-panel" class="msg-banner" hidden style="margin-bottom:14px"></div>
+
+    <div id="rep-pane-exceptions" class="two-col">
       <div class="panel" style="padding:18px">
         <div class="form-row" style="margin-bottom:12px">
           <label style="font-size:12px;color:var(--cp-muted)">Violation
@@ -382,8 +390,46 @@
         </div>
       </div>
     </div>
+
+    <div id="rep-pane-history" class="two-col" hidden>
+      <div class="panel" style="padding:18px">
+        <div class="form-grid">
+          <div class="form-row">
+            <label>Date <input type="date" id="hist-filter-date"></label>
+            <label>Status
+              <select id="hist-filter-status">
+                <option value="">All statuses</option>
+                <option value="completed">Completed</option>
+                <option value="active">Active</option>
+                <option value="upcoming">Upcoming</option>
+                <option value="missed">Missed</option>
+                <option value="uncertain">Uncertain</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row">
+            <label>Classroom
+              <select id="hist-filter-classroom"><option value="">All classrooms</option></select>
+            </label>
+            <label>Assigned faculty
+              <input type="text" id="hist-filter-faculty" placeholder="Filter faculty…">
+            </label>
+          </div>
+        </div>
+        <div class="report-downloads" style="padding:10px 0 4px">
+          <a id="hist-dl-pdf" download>Download Daily PDF</a>
+          <a id="hist-dl-csv" download>Download Daily CSV</a>
+        </div>
+        <div id="lecture-history-list" class="item-list"></div>
+      </div>
+
+      <div class="panel" style="padding:18px">
+        <h2>Final lecture summary</h2>
+        <div id="lecture-history-detail" class="hint">Select a lecture occurrence to inspect its final summary, departure/return events, and linked exceptions.</div>
+      </div>
+    </div>
   </section>
 
-  <script src="/static/studio.js?v=38"></script>
+  <script src="/static/studio.js?v=39"></script>
 </body>
 </html>

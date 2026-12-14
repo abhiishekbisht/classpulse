@@ -27,6 +27,7 @@ from .webcam import WebcamInferenceManager
 from .live_feed import LiveFeedManager
 from .classroom_timetable import ClassroomRepository, TimetableRepository
 from .exception_reports import ExceptionReportRepository
+from .lecture_history import LectureHistoryRepository
 from .punctuality import LecturePunctualityEngine, ScheduledLectureMonitor
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -709,6 +710,56 @@ def download_exception_report(report_id: str, extension: str):
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@app.get("/api/lecture-history")
+def list_lecture_history(
+    date: str | None = None,
+    classroom_id: str | None = None,
+    faculty: str | None = None,
+    status: str | None = None,
+):
+    try:
+        return {
+            "lectures": LectureHistoryRepository().list_history(
+                date_str=date or None,
+                classroom_id=classroom_id or None,
+                faculty=faculty or None,
+                status=status or None,
+            )
+        }
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/lecture-history/consolidated.{extension}")
+def download_consolidated_history(
+    extension: str,
+    date: str | None = None,
+    classroom_id: str | None = None,
+    faculty: str | None = None,
+    status: str | None = None,
+):
+    try:
+        payload, media_type, filename = LectureHistoryRepository().export_consolidated(
+            extension,
+            date_str=date or None,
+            classroom_id=classroom_id or None,
+            faculty=faculty or None,
+            status=status or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(
+        content=payload,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/notifications")
+def list_notifications():
+    return {"notifications": LectureHistoryRepository().list_notifications()}
 
 
 @app.post("/api/monitor/stop")

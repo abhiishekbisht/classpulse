@@ -1096,12 +1096,14 @@ function switchView(viewName) {
     refreshTimetable();
   } else if (viewName === 'reports') {
     refreshExceptionReports();
+    refreshLectureHistory();
+    refreshNotifications();
   } else {
     refreshTimetable();
   }
 }
 
-document.querySelectorAll('.nav-tab').forEach(btn => {
+document.querySelectorAll('.nav-tab[data-view]').forEach(btn => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
 });
 
@@ -1575,3 +1577,125 @@ $('rep-filter-type')?.addEventListener('change', refreshExceptionReports);
 $('rep-filter-review')?.addEventListener('change', refreshExceptionReports);
 $('rep-confirm-btn')?.addEventListener('click', () => submitExceptionReview('confirmed'));
 $('rep-dismiss-btn')?.addEventListener('click', () => submitExceptionReview('dismissed'));
+
+// --- Phase 3.9: Lecture History, Consolidated Downloads & Notifications ---
+function switchReportsSubTab(tab) {
+  const isHist = tab === 'history';
+  $('rep-tab-exceptions')?.classList.toggle('active', !isHist);
+  $('rep-tab-history')?.classList.toggle('active', isHist);
+  if ($('rep-pane-exceptions')) $('rep-pane-exceptions').hidden = isHist;
+  if ($('rep-pane-history')) $('rep-pane-history').hidden = !isHist;
+  if (isHist) refreshLectureHistory();
+}
+
+$('rep-tab-exceptions')?.addEventListener('click', () => switchReportsSubTab('exceptions'));
+$('rep-tab-history')?.addEventListener('click', () => switchReportsSubTab('history'));
+
+async function refreshNotifications() {
+  try {
+    const res = await fetch('/api/notifications');
+    if (!res.ok) return;
+    const data = await res.json();
+    const notes = data.notifications || [];
+    if ($('notif-count')) $('notif-count').textContent = String(notes.length);
+    const panel = $('notif-panel');
+    if (!panel) return;
+    if (!notes.length) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    panel.textContent = `Recent alerts (${notes.length}): ` + notes.slice(0, 3).map(n => `${n.title} — ${n.detail}`).join(' | ');
+  } catch (_) {}
+}
+
+$('notif-btn')?.addEventListener('click', () => {
+  switchView('reports');
+  refreshNotifications();
+});
+
+async function refreshLectureHistory() {
+  const list = $('lecture-history-list');
+  if (!list) return;
+  const clsSel = $('hist-filter-classroom');
+  if (clsSel && clsSel.options.length <= 1) {
+    try {
+      const cr = await fetch('/api/classrooms');
+      if (cr.ok) {
+        const cd = await cr.json();
+        for (const c of (cd.classrooms || [])) clsSel.add(new Option(`${c.room_code} · ${c.department}`, c.id));
+      }
+    } catch (_) {}
+  }
+
+  const qs = new URLSearchParams();
+  const dt = $('hist-filter-date')?.value || '';
+  const st = $('hist-filter-status')?.value || '';
+  const cid = clsSel?.value || '';
+  const fac = $('hist-filter-faculty')?.value.trim() || '';
+  if (dt) qs.set('date', dt);
+  if (st) qs.set('status', st);
+  if (cid) qs.set('classroom_id', cid);
+  if (fac) qs.set('faculty', fac);
+
+  const qStr = qs.toString() ? `?${qs}` : '';
+  if ($('hist-dl-pdf')) $('hist-dl-pdf').href = `/api/lecture-history/consolidated.pdf${qStr}`;
+  if ($('hist-dl-csv')) $('hist-dl-csv').href = `/api/lecture-history/consolidated.csv${qStr}`;
+
+  try {
+    const res = await fetch(`/api/lecture-history${qStr}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const rows = data.lectures || [];
+    list.replaceChildren();
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'No matching lecture occurrences.';
+      list.append(empty);
+      return;
+    }
+    for (const r of rows) {
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = `${r.subject} · ${r.room_code} · ${r.occurrence_date}`;
+      const sub = document.createElement('small');
+      sub.textContent = `${r.history_status.toUpperCase()} · ${r.assessment_badge} · ${r.assigned_faculty} · Exceptions: ${(r.exception_reports || []).length}`;
+      info.append(title, sub);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Summary';
+      btn.addEventListener('click', () => {
+        $('lecture-history-detail').replaceChildren(renderReportValue({
+          outcome: `${r.history_status} (${r.assessment_badge})`,
+          classroom: r.room_code,
+          subject: r.subject,
+          assigned_faculty: `${r.assigned_faculty} (timetable metadata only)`,
+          scheduled_start: r.scheduled_start_at,
+          scheduled_end: r.scheduled_end_at,
+          first_observed_at: r.first_observed_at,
+          role_confirmed_at: r.role_confirmed_at,
+          presence_duration_seconds: r.present_seconds,
+          presence_bounds: r.presence_ratio != null ? `${(r.presence_ratio * 100).toFixed(1)}%–${((r.presence_ratio_upper ?? r.presence_ratio) * 100).toFixed(1)}% (${r.criterion_75_status})` : 'Pending',
+          departure_return_events: r.departure_return_events,
+          linked_exception_reports: (r.exception_reports || []).map(e => ({
+            violation: e.violation_code,
+            review_status: e.review_status,
+            observed_at: e.observed_at,
+            return_at: e.return_at,
+          })),
+        }));
+      });
+      card.append(info, btn);
+      list.append(card);
+    }
+  } catch (_) {}
+}
+
+$('hist-filter-date')?.addEventListener('change', refreshLectureHistory);
+$('hist-filter-status')?.addEventListener('change', refreshLectureHistory);
+$('hist-filter-classroom')?.addEventListener('change', refreshLectureHistory);
+$('hist-filter-faculty')?.addEventListener('input', refreshLectureHistory);
+refreshNotifications();

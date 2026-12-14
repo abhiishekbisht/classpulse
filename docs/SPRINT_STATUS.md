@@ -29,3 +29,7 @@ Doorway-supported teacher departure/return tracking (`departure:N`, `return:N` v
 ## Phase 3.8 status — 14 December 2026
 
 Automatic exception report generation (`late_start`, `unattended_lecture`, `early_departure`, `below_75_presence`) persisted in PostgreSQL (`alembic` `0005` with `uq_exception_reports_occ_key`), live outcome updates on subsequent return/arrival, unobserved upper-bound fix (`0.0%–100.0% PENDING / UNCERTAIN` for zero-observation lectures), and Studio's `Reports` tab (filtering, human review, PDF/CSV/JSON export) are implemented. Verified via `8` focused tests (`1.07s`) and Chrome on `http://127.0.0.1:8000/`.
+
+## Phase 3.9 status — 14 December 2026
+
+Lecture History (`completed`, `active`, `upcoming`, `missed`, `uncertain`) with `Normal lecture` / `Provisional violation` / `Insufficient evidence` distinction, date/classroom/faculty/status filters, consolidated daily PDF/CSV exports, and in-app notifications for pending exceptions and camera failures are implemented. Verified via `6` focused tests (`1.40s`) and Chrome on `http://127.0.0.1:8000/`.
