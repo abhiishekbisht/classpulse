@@ -4,7 +4,11 @@ import { AppIcon } from "../components/AppIcon";
 import { Drawer } from "../components/Drawer";
 import { ReportExportBar } from "../components/ReportExportBar";
 import { StatusBadge, formatDateTime, formatDuration } from "../components/StatusBadge";
-import { drawDetectionsOnCanvas, interpolateDetections } from "../hooks/useOverlayCanvas";
+import {
+  drawDetectionsOnCanvas,
+  interpolateDetections,
+  isTeacherCandidateDet,
+} from "../hooks/useOverlayCanvas";
 import { useWebcamStream } from "../hooks/useWebcamStream";
 import { api } from "../services/api";
 import "../styles/studio.css";
@@ -76,6 +80,8 @@ export function StudioPage() {
   const [detectionsTimeline, setDetectionsTimeline] = useState([]);
   const [currentDetections, setCurrentDetections] = useState([]);
   const [playbackMode, setPlaybackMode] = useState("original"); // original | annotated
+  const [playbackTime, setPlaybackTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
   const [annotatedReady, setAnnotatedReady] = useState(false);
   const [exportingMp4, setExportingMp4] = useState(false);
   const [error, setError] = useState(null);
@@ -176,14 +182,34 @@ export function StudioPage() {
     };
   }, [redrawOverlay]);
 
-  // Sync detections to HTML5 video time during upload playback with bounded 60 Hz interpolation
+  // Sync detections & Detection Overview to HTML5 video time during upload playback
   const handleVideoTimeUpdate = useCallback(() => {
-    if (sourceMode !== "upload" || playbackMode === "annotated") return;
+    if (sourceMode !== "upload") return;
     const vid = videoRef.current;
-    if (!vid || detectionsTimeline.length === 0) return;
-    const synced = interpolateDetections(detectionsTimeline, vid.currentTime);
+    if (!vid) return;
+    const t = Number(vid.currentTime || 0);
+    setPlaybackTime(t);
+    if (Number.isFinite(vid.duration) && vid.duration > 0) {
+      setVideoDuration(vid.duration);
+    }
+    if (playbackMode === "annotated") {
+      setCurrentDetections([]);
+      return;
+    }
+    if (detectionsTimeline.length === 0) {
+      setCurrentDetections([]);
+      return;
+    }
+    const synced = interpolateDetections(detectionsTimeline, t);
     setCurrentDetections(synced);
   }, [sourceMode, playbackMode, detectionsTimeline]);
+
+  // Re-sync whenever detectionsTimeline updates (e.g. progressive frames or completed load)
+  useEffect(() => {
+    if (sourceMode === "upload" && videoRef.current) {
+      handleVideoTimeUpdate();
+    }
+  }, [sourceMode, detectionsTimeline, handleVideoTimeUpdate]);
 
   useEffect(() => {
     if (sourceMode !== "upload" || playbackMode === "annotated") return;
@@ -242,7 +268,9 @@ export function StudioPage() {
           const data = JSON.parse(raw);
           const dets = data.detections || data.frame?.detections || [];
           const ts = Number(data.source_timestamp ?? data.frame?.source_video_seconds ?? data.elapsed ?? 0);
-          setCurrentDetections(dets);
+          if (sourceMode !== "upload") {
+            setCurrentDetections(dets);
+          }
           setSnapshot((prev) => ({
             ...(prev || {}),
             session_id: sid,
@@ -774,14 +802,23 @@ export function StudioPage() {
 
             {sourceMode === "upload" && mediaSrc ? (
               <video
+                key={mediaSrc}
                 ref={videoRef}
                 className="video-stage-media"
                 src={mediaSrc}
                 controls
                 playsInline
+                preload="auto"
                 onTimeUpdate={handleVideoTimeUpdate}
+                onSeeking={handleVideoTimeUpdate}
                 onSeeked={handleVideoTimeUpdate}
-                onLoadedMetadata={redrawOverlay}
+                onPlay={handleVideoTimeUpdate}
+                onPause={handleVideoTimeUpdate}
+                onEnded={handleVideoTimeUpdate}
+                onLoadedMetadata={() => {
+                  handleVideoTimeUpdate();
+                  redrawOverlay();
+                }}
               />
             ) : null}
 
@@ -1049,16 +1086,31 @@ export function StudioPage() {
                 <span className="mono">
                   {sourceMode === "webcam"
                     ? webcam.telemetry?.candidate_count ?? 0
-                    : activeDetections.filter((d) =>
-                        String(d.role || d.label || "").toLowerCase().includes("teacher")
-                      ).length}
+                    : activeDetections.filter((d) => isTeacherCandidateDet(d)).length}
                 </span>
               </div>
               <div className="metric-row">
                 <span style={{ color: "var(--text-secondary)" }}>Progress</span>
                 <span className="mono">
-                  {snapshot?.duration
-                    ? `${Math.round(((snapshot.elapsed || 0) / snapshot.duration) * 100)}%`
+                  {sourceMode === "upload" && isRunning
+                    ? `${Math.min(
+                        100,
+                        Math.round(
+                          (snapshot?.progress ??
+                            ((snapshot?.elapsed || 0) /
+                              (snapshot?.duration || videoDuration || selectedRecording?.duration_seconds || 1))) *
+                            100
+                        )
+                      )}%`
+                    : sourceMode === "upload" && (videoDuration || selectedRecording?.duration_seconds)
+                    ? `${Math.min(
+                        100,
+                        Math.round(
+                          (playbackTime / (videoDuration || selectedRecording?.duration_seconds || 1)) * 100
+                        )
+                      )}%`
+                    : snapshot?.duration
+                    ? `${Math.min(100, Math.round(((snapshot.elapsed || 0) / snapshot.duration) * 100))}%`
                     : snapshot?.performance?.frames_processed
                     ? `${snapshot.performance.frames_processed} frames`
                     : "—"}
@@ -1070,6 +1122,8 @@ export function StudioPage() {
                   {formatDuration(
                     sourceMode === "webcam"
                       ? webcam.telemetry?.status?.elapsed_seconds
+                      : sourceMode === "upload" && mediaSrc
+                      ? playbackTime
                       : snapshot?.elapsed
                   )}
                 </span>
@@ -1106,8 +1160,8 @@ export function StudioPage() {
                     <span>Teacher &lt; 70%</span>
                   </div>
                   <div className="legend-item">
-                    <span className="legend-swatch" style={{ background: "#60A5FA" }} />
-                    <span>Other person</span>
+                    <span className="legend-swatch" style={{ background: "#64748B" }} />
+                    <span>Secondary person</span>
                   </div>
                 </div>
               </div>

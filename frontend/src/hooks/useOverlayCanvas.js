@@ -1,22 +1,74 @@
 /**
  * Synchronized bounding-box renderer for HTML5 video & image stages.
- * Accounts for object-fit: contain letterboxing, DPR scaling, and webcam mirroring.
- * Implements exact 90/70 confidence colour bands and bounded tracking interpolation.
+ * Implements a strict Primary vs. Secondary detection hierarchy:
+ * - At most ONE primary box (confirmed teacher first, else highest-scoring teacher candidate)
+ *   rendered last with a thicker border, confidence colour band (90/70), and prominent label.
+ * - All other detections rendered as muted slate secondary boxes so they never compete visually.
  */
-export function detectionColor(det) {
-  const role = String(det.role || det.label || det.kind || "").toLowerCase();
-  const isTeacherCandidate =
-    role.includes("teacher") ||
-    role.includes("candidate") ||
-    det.is_teacher_candidate === true ||
-    det.role_confirmed === true;
-  if (!isTeacherCandidate || role === "other_person") return "#60A5FA"; // Other person
-  const pct =
-    det.confidence_percent ??
-    (typeof det.confidence === "number" ? det.confidence * 100 : 0);
-  if (pct >= 90) return "#10B981"; // >=90%
-  if (pct >= 70) return "#F59E0B"; // 70-89%
-  return "#F43F5E"; // <70%
+
+export function isTeacherCandidateDet(det) {
+  if (!det) return false;
+  const kind = String(det.kind || "").toLowerCase();
+  const role = String(det.role || det.label || "").toLowerCase();
+  if (kind === "other_person" || role === "other_person" || role === "person") {
+    return Boolean(det.role_confirmed);
+  }
+  return true;
+}
+
+export function getConfidencePercent(det) {
+  if (det.confidence_percent !== undefined && det.confidence_percent !== null) {
+    return Math.round(Number(det.confidence_percent));
+  }
+  if (typeof det.confidence === "number") {
+    return Math.round(det.confidence * 100);
+  }
+  return 0;
+}
+
+export function primaryConfidenceColor(pct) {
+  if (pct >= 90) return "#10B981"; // Strong green (>= 90%)
+  if (pct >= 70) return "#F59E0B"; // Amber / yellow (70-89%)
+  return "#F43F5E"; // Coral / red (< 70%)
+}
+
+/**
+ * Partition detections into { primary, secondary } enforcing at most one primary box.
+ */
+export function partitionDetections(detections = []) {
+  if (!detections || detections.length === 0) {
+    return { primary: null, secondary: [] };
+  }
+  let primaryIdx = -1;
+  let bestScore = -1;
+
+  // 1. Prefer confirmed teacher first
+  detections.forEach((d, idx) => {
+    if (d?.role_confirmed) {
+      const score = Number(d.confidence ?? 0);
+      if (score > bestScore) {
+        bestScore = score;
+        primaryIdx = idx;
+      }
+    }
+  });
+
+  // 2. Otherwise pick highest-scoring teacher candidate
+  if (primaryIdx === -1) {
+    detections.forEach((d, idx) => {
+      if (isTeacherCandidateDet(d)) {
+        const score = Number(d.confidence ?? 0);
+        if (score > bestScore) {
+          bestScore = score;
+          primaryIdx = idx;
+        }
+      }
+    });
+  }
+
+  const primary = primaryIdx >= 0 ? detections[primaryIdx] : null;
+  const secondary = detections.filter((_, idx) => idx !== primaryIdx);
+  return { primary, secondary };
 }
 
 /**
@@ -57,7 +109,10 @@ export function interpolateDetections(timeline, currentTime, maxGapSeconds = 0.4
     for (const d of prev.obs.detections || []) {
       const b1 = d.box_xyxy || d.bbox || d.xyxy;
       if (!Array.isArray(b1) || b1.length < 4) continue;
-      const match = d.track_id !== undefined && d.track_id !== null ? nextByTrack.get(String(d.track_id)) : null;
+      const match =
+        d.track_id !== undefined && d.track_id !== null
+          ? nextByTrack.get(String(d.track_id))
+          : null;
       const b2 = match ? match.box_xyxy || match.bbox || match.xyxy : null;
       if (Array.isArray(b2) && b2.length >= 4) {
         const interpBox = [
@@ -81,6 +136,28 @@ export function interpolateDetections(timeline, currentTime, maxGapSeconds = 0.4
     return (next.obs.detections || []).map((d) => ({ ...d, interpolated: false }));
   }
   return [];
+}
+
+function toCanvasRect(det, natW, natH, scale, offsetX, offsetY, mirrored) {
+  const bbox = det.box_xyxy || det.bbox || det.xyxy;
+  if (!Array.isArray(bbox) || bbox.length < 4) return null;
+  const isNorm = bbox.every((v) => v <= 1.05);
+  let x1 = isNorm ? bbox[0] * natW : bbox[0];
+  let y1 = isNorm ? bbox[1] * natH : bbox[1];
+  let x2 = isNorm ? bbox[2] * natW : bbox[2];
+  let y2 = isNorm ? bbox[3] * natH : bbox[3];
+  if (mirrored) {
+    const mx1 = natW - x2;
+    const mx2 = natW - x1;
+    x1 = mx1;
+    x2 = mx2;
+  }
+  return {
+    px: offsetX + x1 * scale,
+    py: offsetY + y1 * scale,
+    pw: Math.max(2, (x2 - x1) * scale),
+    ph: Math.max(2, (y2 - y1) * scale),
+  };
 }
 
 export function drawDetectionsOnCanvas(
@@ -108,10 +185,8 @@ export function drawDetectionsOnCanvas(
 
   if (!detections || detections.length === 0) return;
 
-  const natW =
-    sourceWidth || mediaEl.videoWidth || mediaEl.naturalWidth || rect.width;
-  const natH =
-    sourceHeight || mediaEl.videoHeight || mediaEl.naturalHeight || rect.height;
+  const natW = sourceWidth || mediaEl.videoWidth || mediaEl.naturalWidth || rect.width;
+  const natH = sourceHeight || mediaEl.videoHeight || mediaEl.naturalHeight || rect.height;
   if (!natW || !natH) return;
 
   const scale = Math.min(rect.width / natW, rect.height / natH);
@@ -120,58 +195,70 @@ export function drawDetectionsOnCanvas(
   const offsetX = (rect.width - drawW) / 2;
   const offsetY = (rect.height - drawH) / 2;
 
-  ctx.lineWidth = 2;
-  ctx.font = '500 11px "JetBrains Mono", monospace';
-  ctx.textBaseline = "top";
+  const { primary, secondary } = partitionDetections(detections);
 
-  for (const det of detections) {
-    const bbox = det.box_xyxy || det.bbox || det.xyxy;
-    if (!Array.isArray(bbox) || bbox.length < 4) continue;
+  // 1. Draw secondary detections first (muted slate, thin border, small label)
+  for (const det of secondary) {
+    const box = toCanvasRect(det, natW, natH, scale, offsetX, offsetY, mirrored);
+    if (!box) continue;
 
-    const isNorm = bbox.every((v) => v <= 1.05);
-    let x1 = isNorm ? bbox[0] * natW : bbox[0];
-    let y1 = isNorm ? bbox[1] * natH : bbox[1];
-    let x2 = isNorm ? bbox[2] * natW : bbox[2];
-    let y2 = isNorm ? bbox[3] * natH : bbox[3];
-
-    if (mirrored) {
-      const mx1 = natW - x2;
-      const mx2 = natW - x1;
-      x1 = mx1;
-      x2 = mx2;
-    }
-
-    const px = offsetX + x1 * scale;
-    const py = offsetY + y1 * scale;
-    const pw = Math.max(2, (x2 - x1) * scale);
-    const ph = Math.max(2, (y2 - y1) * scale);
-
-    const color = detectionColor(det);
     ctx.save();
-    if (det.interpolated) {
-      ctx.setLineDash([5, 4]);
-    }
-    ctx.strokeStyle = color;
-    ctx.strokeRect(px, py, pw, ph);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.65)";
+    ctx.lineWidth = 1.25;
+    if (det.interpolated) ctx.setLineDash([4, 3]);
+    ctx.strokeRect(box.px, box.py, box.pw, box.ph);
     ctx.restore();
 
-    const pct =
-      det.confidence_percent !== undefined
-        ? Math.round(det.confidence_percent)
-        : typeof det.confidence === "number"
-        ? Math.round(det.confidence * 100)
-        : null;
-    const trackPart = det.track_id !== undefined && det.track_id !== null ? `#${det.track_id} ` : "";
-    const roleText = det.kind === "other_person" ? "person" : det.role || det.label || "candidate";
-    const trackTag = det.interpolated ? " · tracked" : "";
-    const label = `${trackPart}${roleText}${pct !== null ? ` ${pct}%` : ""}${trackTag}`;
+    const pct = getConfidencePercent(det);
+    const tid = det.track_id !== undefined && det.track_id !== null ? `#${det.track_id} ` : "";
+    const label = `${tid}person ${pct}%`;
+    ctx.font = '500 10px "JetBrains Mono", monospace';
+    ctx.textBaseline = "top";
+    const tw = ctx.measureText(label).width + 8;
+    const th = 15;
+    const ly = box.py - th >= 0 ? box.py - th : box.py;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+    ctx.fillRect(box.px, ly, tw, th);
+    ctx.fillStyle = "#94A3B8";
+    ctx.fillText(label, box.px + 4, ly + 2);
+  }
 
-    const tw = ctx.measureText(label).width + 10;
-    const th = 18;
-    const ly = py - th >= 0 ? py - th : py;
-    ctx.fillStyle = color;
-    ctx.fillRect(px, ly, tw, th);
-    ctx.fillStyle = "#0B0D10";
-    ctx.fillText(label, px + 5, ly + 3);
+  // 2. Draw ONE primary box last (dominant thickness, confidence colour band, prominent label)
+  if (primary) {
+    const box = toCanvasRect(primary, natW, natH, scale, offsetX, offsetY, mirrored);
+    if (box) {
+      const pct = getConfidencePercent(primary);
+      const color = primaryConfidenceColor(pct);
+
+      ctx.save();
+      ctx.fillStyle =
+        pct >= 90
+          ? "rgba(16, 185, 129, 0.08)"
+          : pct >= 70
+          ? "rgba(245, 158, 11, 0.08)"
+          : "rgba(244, 63, 94, 0.08)";
+      ctx.fillRect(box.px, box.py, box.pw, box.ph);
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      if (primary.interpolated) ctx.setLineDash([6, 4]);
+      ctx.strokeRect(box.px, box.py, box.pw, box.ph);
+      ctx.restore();
+
+      const roleText = primary.role_confirmed ? "Verified teacher" : "Primary candidate";
+      const tid = primary.track_id !== undefined && primary.track_id !== null ? `#${primary.track_id} ` : "";
+      const trackTag = primary.interpolated ? " · tracked" : "";
+      const label = `${tid}${roleText} ${pct}%${trackTag}`;
+
+      ctx.font = '600 12px "JetBrains Mono", monospace';
+      ctx.textBaseline = "top";
+      const tw = ctx.measureText(label).width + 12;
+      const th = 21;
+      const ly = box.py - th >= 0 ? box.py - th : box.py;
+      ctx.fillStyle = color;
+      ctx.fillRect(box.px, ly, tw, th);
+      ctx.fillStyle = "#0B0D10";
+      ctx.fillText(label, box.px + 6, ly + 4);
+    }
   }
 }
