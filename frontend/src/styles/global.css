@@ -6,6 +6,7 @@
 
 html,
 body {
+  color-scheme: dark;
   margin: 0;
   padding: 0;
   background-color: var(--bg-canvas);
@@ -346,6 +347,14 @@ a {
 .textarea:focus {
   outline: none;
   border-color: var(--accent-primary);
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text-primary);
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-inset) inset;
+  transition: background-color 5000s ease-in-out 0s;
 }
 
 /* Badges */

@@ -40,11 +40,31 @@ async function request(url, options = {}) {
   }
 
   if (!response.ok) {
-    const detail =
-      (payload && typeof payload === "object" && (payload.detail || payload.message)) ||
-      (typeof payload === "string" && payload) ||
-      `HTTP ${response.status}`;
-    throw new ApiError(String(detail), response.status, payload);
+    let detail = `HTTP ${response.status}`;
+    if (payload && typeof payload === "object") {
+      const raw = payload.detail ?? payload.message;
+      if (Array.isArray(raw)) {
+        detail = raw
+          .map((item) => {
+            if (typeof item === "string") return item;
+            if (item && typeof item === "object") {
+              const loc = Array.isArray(item.loc)
+                ? item.loc.filter((p) => p !== "body").join(".")
+                : "";
+              return loc ? `${loc}: ${item.msg || "Invalid value"}` : item.msg || JSON.stringify(item);
+            }
+            return String(item);
+          })
+          .join(" · ");
+      } else if (raw && typeof raw === "object") {
+        detail = raw.message || raw.msg || JSON.stringify(raw);
+      } else if (raw) {
+        detail = String(raw);
+      }
+    } else if (typeof payload === "string" && payload.trim()) {
+      detail = payload;
+    }
+    throw new ApiError(detail, response.status, payload);
   }
 
   return payload;
@@ -213,17 +233,18 @@ export const api = {
       method: "POST",
     }),
   timetableTemplateUrl: (ext = "xlsx") => `/api/timetable/import/template.${ext}`,
-  previewTimetableImport: (file, classroomId = "") => {
+  previewTimetableImport: (file, defaultRoomCode = "") => {
     const fd = new FormData();
     fd.append("file", file);
-    if (classroomId) fd.append("classroom_id", classroomId);
+    if (defaultRoomCode) fd.append("default_room_code", defaultRoomCode);
     return request("/api/timetable/import/preview", { method: "POST", body: fd });
   },
-  confirmTimetableImport: (rows, classroomId = "") =>
-    request("/api/timetable/import/confirm", {
-      method: "POST",
-      body: { rows, classroom_id: classroomId || null },
-    }),
+  confirmTimetableImport: (file, defaultRoomCode = "") => {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (defaultRoomCode) fd.append("default_room_code", defaultRoomCode);
+    return request("/api/timetable/import/confirm", { method: "POST", body: fd });
+  },
 
   // Exception Reports, History & Notifications
   listExceptionReports: (params = {}) => {
@@ -236,10 +257,10 @@ export const api = {
   },
   getExceptionReport: (id) =>
     request(`/api/exception-reports/${encodeURIComponent(id)}`),
-  reviewExceptionReport: (id, { decision, notes = "", reviewed_by = "reviewer" }) =>
+  reviewExceptionReport: (id, { decision, notes = "" }) =>
     request(`/api/exception-reports/${encodeURIComponent(id)}/review`, {
       method: "POST",
-      body: { decision, notes, reviewed_by },
+      body: { review_status: decision, review_note: notes || "" },
     }),
   exceptionReportDownloadUrl: (id, ext = "pdf") =>
     `/api/exception-reports/${encodeURIComponent(id)}/download.${ext}`,

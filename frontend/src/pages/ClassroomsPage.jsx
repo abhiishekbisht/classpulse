@@ -36,6 +36,7 @@ export function ClassroomsPage() {
   const [calFrameRecId, setCalFrameRecId] = useState("");
   const calCanvasRef = useRef(null);
   const calVideoRef = useRef(null);
+  const calSectionRef = useRef(null);
 
   // Bulk Import Drawer
   const [importOpen, setImportOpen] = useState(false);
@@ -134,10 +135,19 @@ export function ClassroomsPage() {
   };
 
   const openCalibration = (room) => {
+    const tz = room.calibration?.teaching_zone ?? room.teaching_zone;
+    const ez = room.calibration?.entrance_zone ?? room.entrance_zone;
     setCalRoom(room);
-    setTeachingZone(Array.isArray(room.teaching_zone) ? room.teaching_zone : []);
-    setEntranceZone(Array.isArray(room.entrance_zone) ? room.entrance_zone : []);
+    setTeachingZone(Array.isArray(tz) ? tz : []);
+    setEntranceZone(Array.isArray(ez) ? ez : []);
     setActiveZone("teaching");
+    window.requestAnimationFrame(() => {
+      const el = calSectionRef.current;
+      if (!el) return;
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+      el.focus({ preventScroll: true });
+    });
   };
 
   const drawCalibrationCanvas = useCallback(() => {
@@ -380,8 +390,10 @@ export function ClassroomsPage() {
               </tr>
             ) : (
               filtered.map((room) => {
-                const hasTeaching = Array.isArray(room.teaching_zone) && room.teaching_zone.length >= 3;
-                const hasEntrance = Array.isArray(room.entrance_zone) && room.entrance_zone.length >= 3;
+                const tz = room.calibration?.teaching_zone ?? room.teaching_zone;
+                const ez = room.calibration?.entrance_zone ?? room.entrance_zone;
+                const hasTeaching = Array.isArray(tz) && tz.length >= 3;
+                const hasEntrance = Array.isArray(ez) && ez.length >= 3;
                 const calibrated = hasTeaching && hasEntrance;
                 return (
                   <tr key={room.id}>
@@ -451,7 +463,13 @@ export function ClassroomsPage() {
 
       {/* Contextual Zone Calibration Workspace */}
       {calRoom ? (
-        <section className="panel" aria-label="Zone calibration workspace">
+        <section
+          ref={calSectionRef}
+          tabIndex={-1}
+          className="panel"
+          style={{ scrollMarginTop: "72px", outline: "none" }}
+          aria-label="Zone calibration workspace"
+        >
           <div className="panel-header">
             <div className="panel-title">
               <AppIcon name="crosshair" size={15} />

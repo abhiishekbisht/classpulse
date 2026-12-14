@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { Drawer } from "../components/Drawer";
+import { ReportExportBar } from "../components/ReportExportBar";
 import { StatusBadge, formatDateTime, formatDuration } from "../components/StatusBadge";
 import { drawDetectionsOnCanvas, interpolateDetections } from "../hooks/useOverlayCanvas";
 import { useWebcamStream } from "../hooks/useWebcamStream";
@@ -121,6 +122,7 @@ export function StudioPage() {
     }
     setCurrentDetections([]);
     setError(null);
+    setInfoBanner(null);
     navigate(src.route);
   };
 
@@ -235,60 +237,82 @@ export function StudioPage() {
       const es = new EventSource(api.streamUrl(sid));
       sseRef.current = es;
 
-      const handlePayload = (raw) => {
+      const handleFrameEvent = (raw) => {
         try {
           const data = JSON.parse(raw);
-          setSnapshot(data);
-          if (data.frame?.detections) {
-            setCurrentDetections(data.frame.detections);
-            const ts = Number(data.frame.source_video_seconds ?? data.elapsed ?? -1);
-            if (ts >= 0) {
-              setDetectionsTimeline((prev) => {
-                if (prev.length > 0 && Number(prev[prev.length - 1].source_video_seconds) === ts) {
-                  return prev;
-                }
-                const next = [...prev, { source_video_seconds: ts, detections: data.frame.detections }];
-                return next.length > 3600 ? next.slice(-3600) : next;
-              });
-            }
+          const dets = data.detections || data.frame?.detections || [];
+          const ts = Number(data.source_timestamp ?? data.frame?.source_video_seconds ?? data.elapsed ?? 0);
+          setCurrentDetections(dets);
+          setSnapshot((prev) => ({
+            ...(prev || {}),
+            session_id: sid,
+            lifecycle: data.lifecycle || "RUNNING",
+            elapsed: ts,
+            duration: data.duration ?? prev?.duration ?? selectedRecording?.duration_seconds ?? null,
+            progress: data.progress,
+            frame: {
+              ...(prev?.frame || {}),
+              detections: dets,
+              preview_jpeg_b64: data.jpeg ? data.jpeg.replace(/^data:image\/jpeg;base64,/, "") : prev?.frame?.preview_jpeg_b64,
+              camera_health: data.camera_health || "healthy",
+            },
+            performance: {
+              ...(prev?.performance || {}),
+              frames_processed: data.frames_processed ?? prev?.performance?.frames_processed,
+              inference_fps: data.processing_fps ?? prev?.performance?.inference_fps,
+            },
+          }));
+          if (ts >= 0) {
+            setDetectionsTimeline((prev) => {
+              if (prev.length > 0 && Number(prev[prev.length - 1].source_video_seconds) === ts) {
+                return prev;
+              }
+              const next = [...prev, { source_video_seconds: ts, detections: dets }];
+              return next.length > 3600 ? next.slice(-3600) : next;
+            });
           }
-          if (data.annotated_mp4_ready) {
-            setAnnotatedReady(true);
-          }
-          if (["COMPLETED", "FAILED", "CANCELLED", "STOPPED"].includes(data.lifecycle)) {
-            es.close();
-            sseRef.current = null;
-            api
-              .getMonitorDetections(sid)
-              .then((res) => {
-                const list = Array.isArray(res) ? res : res?.observations || res?.detections || [];
-                setDetectionsTimeline(list);
-              })
-              .catch(() => {});
-            loadMetadata();
-          }
+          if (data.annotated_mp4_ready) setAnnotatedReady(true);
         } catch {
           // ignore malformed SSE chunk
         }
       };
 
-      es.onmessage = (e) => handlePayload(e.data);
-      es.addEventListener("snapshot", (e) => handlePayload(e.data));
+      const handleCompleteEvent = () => {
+        es.close();
+        sseRef.current = null;
+        Promise.all([
+          api.getMonitorStatus(sid).catch(() => null),
+          api.getMonitorDetections(sid).catch(() => null),
+        ]).then(([st, detRes]) => {
+          if (st) {
+            setSnapshot(st);
+            if (st.annotated_mp4_ready) setAnnotatedReady(true);
+          }
+          if (detRes) {
+            const list = Array.isArray(detRes) ? detRes : detRes?.observations || detRes?.detections || [];
+            setDetectionsTimeline(list);
+          }
+          loadMetadata();
+        });
+      };
+
+      es.addEventListener("frame", (e) => handleFrameEvent(e.data));
+      es.addEventListener("snapshot", (e) => handleFrameEvent(e.data));
+      es.onmessage = (e) => handleFrameEvent(e.data);
+      es.addEventListener("complete", handleCompleteEvent);
       es.onerror = () => {
-        // Check persisted status before declaring failure
         api
           .getMonitorStatus(sid)
           .then((st) => {
             setSnapshot(st);
             if (["COMPLETED", "FAILED", "CANCELLED", "STOPPED"].includes(st?.lifecycle)) {
-              es.close();
-              sseRef.current = null;
+              handleCompleteEvent();
             }
           })
           .catch(() => {});
       };
     },
-    [closeSse, loadMetadata]
+    [closeSse, loadMetadata, selectedRecording]
   );
 
   // Upload & validate recording
@@ -1078,53 +1102,12 @@ export function StudioPage() {
             </div>
           </div>
 
-          {/* Exports & Reports Actions */}
-          <div className="panel">
-            <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!sessionId}
-                onClick={handleExportMp4}
-              >
-                <AppIcon name="film" size={14} />
-                <span>{exportingMp4 ? "Rendering MP4…" : "Export annotated MP4"}</span>
-              </button>
-
-              {sessionId && annotatedReady ? (
-                <a className="btn" href={api.annotatedMp4Url(sessionId)} download>
-                  <AppIcon name="download" size={14} />
-                  <span>Download annotated video</span>
-                </a>
-              ) : null}
-
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
-                <a
-                  className={`btn btn-sm ${!sessionId ? "disabled" : ""}`}
-                  href={sessionId ? api.analysisReportUrl(sessionId, "pdf") : "#"}
-                  onClick={(e) => !sessionId && e.preventDefault()}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  PDF
-                </a>
-                <a
-                  className={`btn btn-sm ${!sessionId ? "disabled" : ""}`}
-                  href={sessionId ? api.analysisReportUrl(sessionId, "csv") : "#"}
-                  onClick={(e) => !sessionId && e.preventDefault()}
-                >
-                  CSV
-                </a>
-                <a
-                  className={`btn btn-sm ${!sessionId ? "disabled" : ""}`}
-                  href={sessionId ? api.analysisReportUrl(sessionId, "json") : "#"}
-                  onClick={(e) => !sessionId && e.preventDefault()}
-                >
-                  JSON
-                </a>
-              </div>
-            </div>
-          </div>
+          <ReportExportBar
+            sessionId={sessionId}
+            annotatedReady={annotatedReady}
+            exportingMp4={exportingMp4}
+            onExportMp4={handleExportMp4}
+          />
         </aside>
       </div>
 

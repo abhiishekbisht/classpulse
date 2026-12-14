@@ -43,6 +43,8 @@ export function TimetablePage() {
   // Add lecture dialog
   const [addOpen, setAddOpen] = useState(false);
   const [lectureKind, setLectureKind] = useState("occurrence"); // occurrence | recurring
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState(null);
   const [form, setForm] = useState({
     classroom_id: "",
     subject: "",
@@ -149,14 +151,18 @@ export function TimetablePage() {
 
   const handleCreateLecture = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setFormError(null);
     setError(null);
+    setSubmitting(true);
     try {
       if (lectureKind === "occurrence") {
-        await api.createOccurrence({
+        await api.createSchedule({
           classroom_id: form.classroom_id,
-          subject: form.subject,
-          assigned_faculty: form.assigned_faculty,
-          occurrence_date: form.occurrence_date,
+          subject: form.subject.trim(),
+          assigned_faculty: form.assigned_faculty.trim(),
+          schedule_kind: "dated",
+          schedule_date: form.occurrence_date,
           start_time: form.start_time,
           end_time: form.end_time,
           timezone: form.timezone,
@@ -165,8 +171,9 @@ export function TimetablePage() {
       } else {
         await api.createSchedule({
           classroom_id: form.classroom_id,
-          subject: form.subject,
-          assigned_faculty: form.assigned_faculty,
+          subject: form.subject.trim(),
+          assigned_faculty: form.assigned_faculty.trim(),
+          schedule_kind: "recurring",
           day_of_week: Number(form.day_of_week),
           start_time: form.start_time,
           end_time: form.end_time,
@@ -177,7 +184,9 @@ export function TimetablePage() {
       setAddOpen(false);
       await loadData();
     } catch (err) {
-      setError(err.message || "Unable to create lecture (check for overlap).");
+      setFormError(err.message || "Unable to create lecture (check for overlap).");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -201,8 +210,7 @@ export function TimetablePage() {
     setImporting(true);
     setError(null);
     try {
-      const validRows = importPreview.rows.filter((r) => !r.errors || r.errors.length === 0);
-      const res = await api.confirmTimetableImport(validRows, selectedClassroom);
+      const res = await api.confirmTimetableImport(importFile, selectedClassroom);
       setImportResult(res);
       setImportPreview(null);
       await loadData();
@@ -441,13 +449,16 @@ export function TimetablePage() {
         </div>
       )}
 
-      {/* Recurring Schedules Summary */}
-      {schedules.length > 0 ? (
+      {/* Recurring Schedules Summary (recurring rules only) */}
+      {schedules.filter((s) => s.schedule_kind === "recurring").length > 0 ? (
         <section className="panel">
           <div className="panel-header">
             <span className="panel-title">
               <AppIcon name="repeat" size={15} />
-              <span>Recurring weekly rules ({schedules.length})</span>
+              <span>
+                Recurring weekly rules (
+                {schedules.filter((s) => s.schedule_kind === "recurring").length})
+              </span>
             </span>
           </div>
           <div className="table-wrap" style={{ border: "none", borderRadius: 0 }}>
@@ -462,25 +473,27 @@ export function TimetablePage() {
                 </tr>
               </thead>
               <tbody>
-                {schedules.map((s) => (
-                  <tr key={s.id}>
-                    <td>{DAYS[s.day_of_week] ?? (s.day_of_week || s.day || "—")}</td>
-                    <td className="mono">
-                      {s.start_time} – {s.end_time}
-                    </td>
-                    <td>{s.subject}</td>
-                    <td>{s.assigned_faculty}</td>
-                    <td style={{ textAlign: "right" }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        onClick={() => handleDeleteSchedule(s.id)}
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {schedules
+                  .filter((s) => s.schedule_kind === "recurring")
+                  .map((s) => (
+                    <tr key={s.id}>
+                      <td>{DAYS[s.day_of_week] ?? (s.day_of_week || s.day || "—")}</td>
+                      <td className="mono">
+                        {s.start_time} – {s.end_time}
+                      </td>
+                      <td>{s.subject}</td>
+                      <td>{s.assigned_faculty}</td>
+                      <td style={{ textAlign: "right" }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          onClick={() => handleDeleteSchedule(s.id)}
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
@@ -559,8 +572,13 @@ export function TimetablePage() {
             <button type="button" className="btn" onClick={() => setAddOpen(false)}>
               Cancel
             </button>
-            <button type="submit" form="lecture-form" className="btn btn-primary">
-              Save lecture
+            <button
+              type="submit"
+              form="lecture-form"
+              className="btn btn-primary"
+              disabled={submitting}
+            >
+              {submitting ? "Saving…" : "Save lecture"}
             </button>
           </>
         }
@@ -570,6 +588,12 @@ export function TimetablePage() {
           onSubmit={handleCreateLecture}
           style={{ display: "flex", flexDirection: "column", gap: 12 }}
         >
+          {formError ? (
+            <div className="alert-banner error" role="alert">
+              <AppIcon name="alert-circle" size={16} />
+              <span>{formError}</span>
+            </div>
+          ) : null}
           <div style={{ display: "flex", gap: 8 }}>
             <button
               type="button"
