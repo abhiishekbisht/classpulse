@@ -1,4 +1,3 @@
-import io
 from pathlib import Path
 import unittest
 
@@ -71,25 +70,25 @@ class WebcamPhase2BTests(unittest.TestCase):
         server.webcam_manager._person_detector = p_det
 
         r_start = client.post("/api/webcam/start", json={"device": "mps", "camera_label": "Cam A"})
-        self.assertEqual(r_start.status_code, 200)
-        self.assertTrue(r_start.json()["active"])
+        self.assertEqual(r_start.status_code, 202, r_start.text)
+        identifier = r_start.json()["session_id"]
+        self.assertTrue(server.webcam_manager.active)
 
         # Single heavy worker lock: /api/monitor rejected with 409 while webcam active
-        r_conflict = client.post("/api/monitor", json={"source": "On time", "device": "mps"})
+        r_conflict = client.post("/api/monitor", json={"recording_id": "0" * 32, "device": "mps"})
         self.assertEqual(r_conflict.status_code, 409)
 
         img = np.zeros((360, 640, 3), dtype=np.uint8)
         _, buf = cv2.imencode(".jpg", img)
-        r_frame = client.post(
-            "/api/webcam/frame",
-            files={"file": ("frame.jpg", io.BytesIO(buf.tobytes()), "image/jpeg")},
-            data={"client_ts": "0.2", "seq": "1"},
-        )
+        r_frame = client.post(f"/api/webcam/{identifier}/frame?client_ts=0.2&seq=1",
+                              content=buf.tobytes(), headers={"Content-Type": "image/jpeg"})
         self.assertEqual(r_frame.status_code, 200)
         body = r_frame.json()
         self.assertEqual(body["candidate_count"], 1)
         self.assertFalse(body["detections"][0]["role_confirmed"])
 
-        r_stop = client.post("/api/webcam/stop")
+        r_stop = client.post(f"/api/webcam/{identifier}/stop")
         self.assertEqual(r_stop.status_code, 200)
-        self.assertFalse(r_stop.json()["active"])
+        self.assertEqual(r_stop.json()["lifecycle"], "COMPLETED")
+        self.assertFalse(server.webcam_manager.active)
+        self.assertEqual(client.get(f"/api/monitor/{identifier}/report").status_code, 200)

@@ -140,13 +140,21 @@ class WebcamInferenceManager:
             return self.status()
 
     def stop(self) -> dict[str, Any]:
-        with self._lock:
-            self._active = False
-            self._bytetrack = None
-            self._tracker = None
-            self._intel = None
-            self._in_flight = False
-            return self.status()
+        with self._infer_lock:
+            with self._lock:
+                self._active = False
+                self._bytetrack = None
+                self._tracker = None
+                self._intel = None
+                self._in_flight = False
+                result = self.status()
+            for detector in (self._teacher_detector, self._person_detector):
+                close = getattr(detector, 'close', None)
+                if close:
+                    close()
+            self._teacher_detector = None
+            self._person_detector = None
+            return result
 
     def status(self) -> dict[str, Any]:
         return {

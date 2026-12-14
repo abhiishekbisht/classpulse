@@ -65,9 +65,9 @@ class StudioRepository:
         row = self.get_recording(ident)
         return dict(row.validation_data or {}) if row else {}
 
-    def create_analysis(self, session_id: str, recording_id: str, model_profile: str = "hybrid_g") -> None:
+    def create_analysis(self, session_id: str, recording_id: str | None, model_profile: str = "hybrid_g", source_type: str = "upload") -> None:
         with Session(self.engine) as db, db.begin():
-            db.add(AnalysisSession(id=_sid(session_id), recording_id=_sid(recording_id), source_type="upload",
+            db.add(AnalysisSession(id=_sid(session_id), recording_id=_sid(recording_id) if recording_id else None, source_type=source_type,
                                    lifecycle_status="CREATED", model_profile=model_profile))
 
     def save_snapshot(self, snapshot: dict) -> None:

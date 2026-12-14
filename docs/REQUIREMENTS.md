@@ -1,22 +1,21 @@
-# Competition requirements traceability
+# Original guide requirement checklist
 
-| Official requirement | Implementation location | Supporting test | Actual verification status | Remaining real-world evaluation |
-|---|---|---|---|---|
-| Teacher detection on hidden footage, 20% | `classpulse/detectors.py`, `fusion.py`, `tracking.py`, `intelligence.py`, `session.py` | `tests/test_session_pipeline.py`, `tests/test_competition_review.py` | Mock detections and tied doorway candidates passed, including fresh confirmation after a rival disappears. See `tests/test_guided_review.py`. Confidence is a raw detector score. | Teacher precision/recall and role errors on independent adult classrooms, including student presenters, seated teachers, occlusion and unseen camera views. |
-| Report accuracy and timeliness, 20% | `policy.py`, `reporting.py`, `ledger.py`, `server.py` | `tests/test_policy.py`, `tests/test_adversarial.py`, `tests/test_competition_review.py` | Synthetic boundary, same-track return, cross-track rejection, report revision and restart checks passed. See `tests/test_guided_review.py`. | Compare observed doorway events and report delay against independently annotated lectures. Review correction and withdrawal workflow on actual footage. |
-| Presence ratio accuracy, 20% | `policy.py`, `session.py` | `tests/test_session_pipeline.py`, `tests/test_policy.py` | Synthetic interval conservation, direct/inferred bounds, missing coverage and exact 75% passed. | Compare duration and ratio against timestamped human annotations, including missed entries and exits. |
-| Robustness, 15% | `timebase.py`, `tracking.py`, `calibration.py`, `session.py` | `tests/test_adversarial.py`, `tests/test_competition_review.py` | Synthetic ambiguity, source gap, stale state, partial recording and session-scoped report checks passed. | Test camera disruptions, crowded trajectories, ID switches and domain shift. RTSP recovery and cross-process session isolation are pending. |
-| Code quality and reproducibility, 10% | `configs/research/`, `ml/`, `docs/POST_TRAINING_RUNBOOK.md` | `tests/test_accuracy_research.py`, full unittest suite | 66 lightweight tests passed on 8 December 2026. Leakage tools prepared, source-group independence unverified. | Freeze dependencies and model provenance, audit actual recording/room splits, repeat experiments on a clean machine. |
-| Demonstration and viva, 15% | `web/index.html`, `server.py`, `monitor.py`, `docs/DEMO.md` | `tests/test_session_pipeline.py`, `tests/test_api.py` | Guided and managed API workflows passed. See `web/guide.html`, `classpulse/guide.py` and `tests/test_guided_review.py`. Browser access host unavailable during this review. Both dashboard scripts passed syntax checks. | Complete interactive browser and operator walkthrough with approved footage, functioning deliverables and actual measured results. |
+Source of truth: `ClassPulse - Detailed Problem and Requirements.pdf` (Gulzar Group of Institutions, supplied in `/Users/datalynx/Downloads`). The guide describes an eventual scheduled CCTV system. This checklist records the current Studio product; Phase 3.3 adds local webcam detection only.
 
-The competition weights are supplied criteria. They do not establish the organiser's exact scoring formula. Real teacher classification, hidden footage, model quality, recording-level independence and latency have not been verified by the synthetic suite.
+| Guide requirement | Studio status | Evidence or gap |
+|---|---|---|
+| Teacher-specific classroom detection, not every person as teacher | Partial | E02, YOLO11n, Hybrid G and ByteTrack run on video and webcam. Webcam roles remain unreviewed candidates without classroom calibration or identity proof. |
+| Per-frame teacher present YES/NO, detector confidence percent and 90/70 colour bands | Partial | Detections, confidence and anonymous IDs exist. Webcam reports uncertainty; Studio does not claim a verified teacher YES/NO or implement the guide's exact confidence bands. |
+| Accept video or folder of extracted frames | Partial | Uploaded videos validate, preview and analyze; frame-folder import is missing. |
+| Live feed in real time and changing on-screen class status | Partial | Webcam and progressive uploaded-video inference work locally. Scheduled CCTV feeds and per-class statuses are missing. |
+| Timetable-based start status: on time ≤5 min, late >5–15 min, absent after 15 min with reliable coverage | Missing from active Studio | Historical policy code exists; timetable alignment and real-world validation are not part of Phase 3.3. Camera gaps must stay unknown. |
+| End status: departure before last five minutes, return tracking | Missing from active Studio | Historical policy code exists; no verified scheduled-class workflow in current Studio. |
+| Total teacher-present minutes, class-period ratio and 75% decision | Missing from active Studio | Video report provides observation intervals and uncertainty bounds, not a timetable-aligned 75% class judgment. |
+| Class Start and Early End reports emitted when events are confirmed | Missing from active Studio | Studio generates video/webcam analysis reports only. |
+| No-data distinct from not attended | Implemented in analysis semantics | Webcam disconnect and invalid footage do not assert teacher absence; uncertainty remains explicit. |
+| Robustness to lighting, view angle, occlusion, sitting and movement | Not independently demonstrated | Requires controlled, labelled unseen classroom evaluation. |
+| Unseen-set precision, recall, F1, mAP@0.5 and mAP@0.5:0.95; presence, punctuality and report accuracy | Missing independent evidence | `docs/MODEL_PROFICIENCY.md` identifies unavailable independent labels. No fabricated score is reported. |
+| Reproducible code, requirements, training configuration and run instructions | Partial | Source, configs, requirements and runbooks exist; clean-machine and model provenance audit remain. |
+| Deliverables: dataset splits, final weights, evaluation report, demo video and technical documentation | Partial | Weights and documentation exist. Authorised dataset submission, independent evaluation and final demo video remain. |
 
-### Policy details from the supplied judging brief
-
-| Official requirement | Implementation location | Supporting test file | Verification | Outstanding field evidence |
-|---|---|---|---|---|
-| On time through 5:00 inclusive, late through 15:00 inclusive | policy.py, session.py | test_policy.py, test_adversarial.py | Synthetic boundaries and retrospective timestamps exercised | Clock alignment and doorway timing |
-| Not attended at 15:00 only with reliable coverage; camera failure remains unresolved | policy.py, reporting.py, session.py | test_competition_review.py, test_guided_review.py | Reviewed-empty scenario, corrections and missing coverage exercised | Define and validate sufficient reliable negative evidence on CCTV |
-| Departure before the final five minutes qualifies as early; a return preserves the report | policy.py, session.py, ledger.py | test_session_pipeline.py, test_guided_review.py | Boundary, same-track revised return and unrelated-track entry exercised | Missed or fragmented trajectories, door direction and event latency |
-| At least 75% presence | policy.py | test_session_pipeline.py | Exact threshold on shared pipeline; duration conservation tested | Independent human duration totals |
-| Optional ten-minute preliminary report alongside official reports | reporting.py, monitor.py | test_guided_review.py | Guide emitted preliminary at 600 s, start decision at 900 s and separate final summary; 7-second sampling produced the reports at 602 and 903 s | Operator workflow and timeliness with irregular real samples |
+Phase 3.3 webcam sessions save timestamped detections and PDF/CSV/JSON report metadata in PostgreSQL. Camera frames are processed locally in memory and are not automatically recorded. A webcam view alone cannot establish teacher identity, timetable status, or punctuality.

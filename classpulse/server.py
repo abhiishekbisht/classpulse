@@ -23,6 +23,7 @@ from .recording_video import fingerprint
 from .recordings import EXTENSIONS, RecordingCatalog, RecordingError, UploadCoordinator
 from .registry import selected_teacher
 from .repositories import StudioRepository
+from .webcam import WebcamInferenceManager
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_RECORDING_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MAX_BYTES", str(2 * 1024**3)))
@@ -30,6 +31,11 @@ MIN_FREE_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MIN_FREE_BYTES", str(10 *
 MAX_CONCURRENT_UPLOADS = int(os.environ.get("CLASSPULSE_MAX_CONCURRENT_UPLOADS", "2"))
 UPLOAD_COORDINATOR = UploadCoordinator()
 monitor = Monitor(ROOT)
+webcam = WebcamInferenceManager(ROOT)
+webcam_manager = webcam
+webcam_session_id: str | None = None
+webcam_snapshot: dict | None = None
+webcam_lock = threading.Lock()
 
 
 def recording_catalog():
@@ -68,6 +74,8 @@ async def lifespan(app):
                 raise RuntimeError(db_error(exc)) from exc
             yield
         finally:
+            if webcam.active:
+                webcam.stop()
             with monitor.lock:
                 active = monitor.active
                 if active and monitor.worker and monitor.worker.is_alive():
@@ -281,13 +289,103 @@ class StartRequest(BaseModel):
 @app.post("/api/monitor", status_code=202)
 def start_monitor(request: StartRequest):
     try:
-        session_id = monitor.start(source=request.recording_id, device=request.device,
-                                   profile_id="hybrid_g", room="Standalone video", mode=request.mode)
+        with webcam_lock:
+            if webcam.active:
+                raise RuntimeError("Stop webcam detection before analyzing an uploaded video.")
+            session_id = monitor.start(source=request.recording_id, device=request.device,
+                                       profile_id="hybrid_g", room="Standalone video", mode=request.mode)
         return {"session_id": session_id, "model_profile": "hybrid_g"}
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+class WebcamStartRequest(BaseModel):
+    camera_label: str | None = None
+
+
+@app.post("/api/webcam/start", status_code=202)
+def start_webcam(request: WebcamStartRequest):
+    global webcam_session_id, webcam_snapshot
+    with webcam_lock:
+        if webcam.active or (monitor.worker and monitor.worker.is_alive()):
+            raise HTTPException(409, "Another inference session is running.")
+        identifier = uuid.uuid4().hex
+        try:
+            webcam.start(device="mps", camera_label=request.camera_label)
+            StudioRepository().create_analysis(identifier, None, source_type="webcam")
+        except Exception as exc:
+            if webcam.active:
+                webcam.stop()
+            raise HTTPException(503, f"Webcam model could not start: {exc}") from exc
+        webcam_session_id = identifier
+        webcam_snapshot = dict(session_id=identifier, source_id=None, source_mode="webcam_neural",
+            lifecycle="RUNNING", duration=0.0, elapsed=0.0, frame_width=None, frame_height=None,
+            model_version="E02 + YOLO11n", tracker="ByteTrack + anonymous temporal tracker",
+            performance=dict(configuration=dict(profile="hybrid_g", image_size=640, sampling_fps=5),
+                             requested_device="mps", actual_device=None, frames_processed=0, dropped_preview_frames=0))
+        StudioRepository().save_snapshot(webcam_snapshot)
+        return {"session_id": identifier}
+
+
+@app.post("/api/webcam/{identifier}/frame")
+async def webcam_frame(identifier: str, request: Request, seq: int, client_ts: float):
+    from starlette.concurrency import run_in_threadpool
+    if identifier != webcam_session_id or not webcam.active:
+        raise HTTPException(404, "Webcam session is not active")
+    if seq < 0 or client_ts < 0 or client_ts > 86400:
+        raise HTTPException(422, "Invalid webcam frame timestamp")
+    payload = await request.body()
+    if not payload or len(payload) > 4 * 1024 * 1024:
+        raise HTTPException(413, "Webcam frame must be a JPEG under 4 MiB")
+    try:
+        result = await run_in_threadpool(webcam.process_jpeg_bytes, payload, client_ts=client_ts, seq=seq)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if result.get("dropped"):
+        return result
+    with webcam_lock:
+        if identifier != webcam_session_id or not webcam.active:
+            return {"dropped": True, "seq": seq}
+        dets = result["detections"]
+        primary = max(dets, key=lambda d: d.get("confidence", 0), default={})
+        row = dict(seq=seq, source_frame_index=seq, source_video_seconds=client_ts, elapsed=client_ts,
+            frame_width=result["frame_width"], frame_height=result["frame_height"], detections=dets,
+            confidence=primary.get("confidence"), confidence_percent=primary.get("confidence_percent"),
+            candidate_count=result["candidate_count"], role_confirmed=False,
+            teacher_present="unknown", observation_state=result["role_state"], camera_health="healthy")
+        repo = StudioRepository()
+        repo.append_observations(identifier, [row])
+        webcam_snapshot.update(duration=client_ts, elapsed=client_ts,
+            frame_width=result["frame_width"], frame_height=result["frame_height"],
+            frame=dict(detections=dets, camera_health="healthy"),
+            role_decision=dict(status=result["role_state"]))
+        webcam_snapshot["performance"].update(frames_processed=result["status"]["frames_analyzed"],
+            dropped_preview_frames=result["status"]["dropped_frames"],
+            actual_device=dict(teacher=result["status"].get("actual_device_teacher"),
+                               person=result["status"].get("actual_device_person")),
+            inference_fps=result["status"]["effective_fps"], peak_rss_mb=result["status"]["peak_rss_mb"])
+        repo.save_snapshot(webcam_snapshot)
+    result["session_id"] = identifier
+    return result
+
+
+@app.post("/api/webcam/{identifier}/stop")
+def stop_webcam(identifier: str):
+    global webcam_session_id, webcam_snapshot
+    with webcam_lock:
+        if identifier != webcam_session_id or not webcam.active:
+            raise HTTPException(404, "Webcam session is not active")
+        webcam.stop()
+        webcam_snapshot["lifecycle"] = "COMPLETED"
+        StudioRepository().save_snapshot(webcam_snapshot)
+        from .analysis_report import generate_report
+        generate_report(ROOT, identifier)
+        snapshot = webcam_snapshot
+        webcam_session_id = None
+        webcam_snapshot = None
+        return snapshot
 
 
 @app.post("/api/monitor/stop")

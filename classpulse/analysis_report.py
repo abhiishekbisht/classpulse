@@ -13,7 +13,7 @@ def generate_report(root, identifier, channel=None):
     snapshot = repo.analysis_snapshot(identifier)
     if not snapshot:
         raise ValueError('Analysis session not found')
-    recording = repo.get_recording(snapshot['source_id'])
+    recording = repo.get_recording(snapshot['source_id']) if snapshot.get('source_id') else None
     rows = repo.observations(identifier,limit=20000)
     total = repo.observation_count(identifier)
     if total > len(rows):
@@ -26,8 +26,10 @@ def generate_report(root, identifier, channel=None):
     observed_seconds = sum(g for g,r in zip(gaps,rows) if r["role_confirmed"])
     uncertain_seconds = sum(g for g,r in zip(gaps,rows) if not r["role_confirmed"])
     report = dict(session_id=identifier,generated_at=datetime.now(timezone.utc).isoformat(),
-        recording=dict(filename=recording.original_filename,duration=recording.duration_seconds,
-                       width=recording.width,height=recording.height,source_fps=recording.source_fps),
+        recording=(dict(filename=recording.original_filename,duration=recording.duration_seconds,
+                       width=recording.width,height=recording.height,source_fps=recording.source_fps) if recording else
+                   dict(filename='Live webcam (not recorded)',duration=duration,
+                        width=snapshot.get('frame_width'),height=snapshot.get('frame_height'),source_fps=None)),
         detection_summary=dict(analyzed_frames=total,valid_observations=sum(r.get('camera_health')!='no_data' for r in rows),
             person_counts=[len(r['detections']) for r in rows],supported_role_observations=supported,
             uncertain_observations=uncertain,observed_role_seconds=min(duration,observed_seconds),
