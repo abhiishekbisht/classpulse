@@ -20,6 +20,9 @@ class CandidateEvidence:
     continuity_reliable: bool = True
     spatial_reliability: float = 1.0
     spatial_hint: float = 0.0
+    posture_hint: float = 0.0
+    posture_label: str = "unknown"
+    dwell_seconds: float = 0.0
     contradictory: bool = False
     competing: bool = False
 
@@ -27,7 +30,7 @@ class CandidateEvidence:
         if (not self.track_id or not math.isfinite(self.timestamp) or self.timestamp < 0
                 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in
                        (self.detector_confidence, self.role_hint, self.spatial_reliability,
-                        self.spatial_hint))):
+                        self.spatial_hint, self.posture_hint))):
             raise ValueError("candidate evidence values must be within [0, 1]")
 
 
@@ -114,8 +117,29 @@ class TeacherIntelligence:
     def _score(e: CandidateEvidence) -> float:
         # Context raises confidence but cannot make a very weak detection definitive.
         contextual = (0.16 * float(e.teaching_zone) + 0.10 * float(e.at_front_of_room)
-                      + 0.12 * e.role_hint)
+                      + 0.12 * e.role_hint + 0.05 * e.posture_hint)
         return min(1.0, 0.72 * e.detector_confidence + contextual)
+
+    @classmethod
+    def explain_candidate(cls, e: CandidateEvidence, *, total_score: float | None = None,
+                          continuity_bonus: float = 0.0, mode: str = "baseline") -> dict:
+        """Return transparent factor contributions (never a calibrated probability)."""
+        raw_score = cls._score(e) if total_score is None else total_score
+        spatial_support = round(min(0.06, 0.06 * e.spatial_hint), 4) if mode == "temporal_spatial" else 0.0
+        return {
+            "track_id": e.track_id,
+            "detector_term": round(0.72 * e.detector_confidence, 4),
+            "teaching_zone_term": round(0.16 * float(e.teaching_zone), 4),
+            "front_of_room_term": round(0.10 * float(e.at_front_of_room), 4),
+            "role_hint_term": round(0.12 * e.role_hint, 4),
+            "posture_term": round(0.05 * e.posture_hint, 4),
+            "posture_label": e.posture_label,
+            "dwell_seconds": round(e.dwell_seconds, 2),
+            "spatial_support_term": spatial_support,
+            "continuity_bonus": round(continuity_bonus, 4),
+            "heuristic_score": round(min(1.0, raw_score), 4),
+            "calibrated_probability": False,
+        }
 
     def _temporal_score(self, e: CandidateEvidence) -> float:
         score = self._score(e)
@@ -160,22 +184,23 @@ class TeacherIntelligence:
         if not ranked:
             return TeacherDecision(timestamp, None, 0.0, "unknown_no_candidate", scores,
                                    "insufficient_teacher_evidence")
+        ev_map = {e.track_id: {"factor_breakdown": self.explain_candidate(e, total_score=scores.get(e.track_id), continuity_bonus=self.continuity_bonus if e.track_id == self._current else 0.0, mode=self.config.mode)} for e in evidence if e.timestamp == timestamp}
         leader, confidence = ranked[0]
         second = ranked[1][1] if len(ranked) > 1 else 0.0
         if leader == self._current:
             confidence = min(1.0, confidence + self.continuity_bonus)
         if confidence < self.minimum_confidence:
             return TeacherDecision(timestamp, None, confidence, "unknown_low_confidence", scores,
-                                   "insufficient_teacher_evidence")
+                                   "insufficient_teacher_evidence", ev_map)
         if len(ranked) > 1 and scores[leader] - second < self.ambiguity_margin:
             return TeacherDecision(timestamp, None, confidence, "unknown_competing_candidates", scores,
-                                   "competing_candidates")
+                                   "competing_candidates", ev_map)
         if len({t for t, _ in self._history[leader]}) < self.minimum_samples:
             return TeacherDecision(timestamp, None, confidence, "teacher_candidate", scores,
-                                   "insufficient_teacher_evidence")
+                                   "insufficient_teacher_evidence", ev_map)
         self._current = leader
         return TeacherDecision(timestamp, leader, confidence, "teacher_selected", scores,
-                               "stable_teacher_evidence")
+                               "stable_teacher_evidence", ev_map)
 
     def _update_temporal(self, timestamp: float, evidence: list[CandidateEvidence]) -> TeacherDecision:
         if not math.isfinite(timestamp) or timestamp < 0:
@@ -257,6 +282,11 @@ class TeacherIntelligence:
                 "spatial_reliability": (history[-1].spatial_reliability if history else None),
                 "track_continuity_reliable": (history[-1].continuity_reliable if history else None),
                 "competing": any(row.competing for row in history),
+                "factor_breakdown": (
+                    self.explain_candidate(current[track_id], total_score=scores.get(track_id), mode=self.config.mode)
+                    if track_id in current
+                    else None
+                ),
             }
 
         # Expired histories are removed above. Missing detections are uncertainty, never a negative vote.

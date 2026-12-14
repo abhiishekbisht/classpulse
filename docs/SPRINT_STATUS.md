@@ -292,3 +292,12 @@ Engineering **PARTIAL**: direct `Monitor.start` now rejects recorded sources eve
 | External dependency readiness | **INSTITUTIONAL PERMISSION PENDING** | Local evidence checks are implemented. A designated reviewer must verify genuine institutional permission before using college footage. |
 
 R1 closes the validation and playback items in the preceding M5.1B-R entry. Upload ingress and concurrency hardening and neural monitor integration by recording ID remain open.
+
+## Hybrid Model & Rule-Based Intelligence · 14 December 2026
+
+| Dimension | Status | Evidence or dependency |
+|---|---|---|
+| Hybrid CV & rule architecture | **IMPLEMENTED** | Added real Ultralytics `BYTETracker` adapter (`UltralyticsByteTrackAdapter`), `PostureEstimator`, explainable non-calibrated `TeacherIntelligence.explain_candidate()`, continuous H.264 `ClassroomVideoAnnotator` + authorized `render_authorized_recording` CLI, and `ml/hybrid_experiments.py` (Experiments A–F). |
+| Documentation & plan alignment | **UPDATED** | Created `docs/CLASSPULSE_2_IMPLEMENTATION_PLAN.md` and updated `docs/ARCHITECTURE.md`, `docs/ACCURACY_STRATEGY.md`, `docs/BUILD_LOG.md`, and `docs/SPRINT_STATUS.md` per faculty guidance (no retraining, MacBook M2 8 GiB, no facial recognition). |
+| Automated verification | **PASS** | `tests/test_hybrid_intelligence.py` (6/6 passed) and full isolated regression suite verified after final edit. |
+| Field validation on real college lectures | **INSTITUTIONAL PERMISSION & HELD-OUT LABELS PENDING** | Experiments A–F harness is ready; real college lecture evaluation awaits authorized held-out ground-truth recordings. |

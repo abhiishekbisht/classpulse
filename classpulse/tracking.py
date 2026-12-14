@@ -111,6 +111,94 @@ class ByteTrackAdapter:
         return list(self.backend.update(detections))
 
 
+class _ByteTrackBoxes:
+    """Minimal sliceable container matching Ultralytics BYTETracker input contract."""
+
+    def __init__(self, xywh, conf, cls) -> None:
+        self.xywh = xywh
+        self.conf = conf
+        self.cls = cls
+
+    def __len__(self) -> int:
+        return len(self.conf)
+
+    def __getitem__(self, mask):
+        return _ByteTrackBoxes(self.xywh[mask], self.conf[mask], self.cls[mask])
+
+
+class UltralyticsByteTrackAdapter:
+    """Real ByteTrack multi-object tracker backed by ultralytics.trackers.BYTETracker."""
+
+    def __init__(
+        self,
+        *,
+        track_high_thresh: float = 0.449,
+        track_low_thresh: float = 0.10,
+        new_track_thresh: float = 0.10,
+        track_buffer: int = 16,
+        match_thresh: float = 0.80,
+        fuse_score: bool = True,
+    ) -> None:
+        from types import SimpleNamespace
+        from ultralytics.trackers.byte_tracker import BYTETracker
+
+        args = SimpleNamespace(
+            track_high_thresh=float(track_high_thresh),
+            track_low_thresh=float(track_low_thresh),
+            new_track_thresh=float(new_track_thresh),
+            track_buffer=int(track_buffer),
+            match_thresh=float(match_thresh),
+            fuse_score=bool(fuse_score),
+        )
+        self._tracker = BYTETracker(args)
+
+    def update(self, detections: Iterable[Detection], *, image=None) -> list[Detection]:
+        import numpy as np
+
+        rows = list(detections)
+        if not rows:
+            empty = _ByteTrackBoxes(
+                np.zeros((0, 4), dtype=np.float32),
+                np.zeros((0,), dtype=np.float32),
+                np.zeros((0,), dtype=np.float32),
+            )
+            self._tracker.update(empty, img=image)
+            return []
+
+        xywh = np.array(
+            [
+                [
+                    (d.box[0] + d.box[2]) / 2.0,
+                    (d.box[1] + d.box[3]) / 2.0,
+                    max(1.0, d.box[2] - d.box[0]),
+                    max(1.0, d.box[3] - d.box[1]),
+                ]
+                for d in rows
+            ],
+            dtype=np.float32,
+        )
+        conf = np.array([float(d.confidence) for d in rows], dtype=np.float32)
+        cls = np.array([0.0 if d.role == "teacher_candidate" else 1.0 for d in rows], dtype=np.float32)
+        tracked = self._tracker.update(_ByteTrackBoxes(xywh, conf, cls), img=image)
+        if tracked is None or len(tracked) == 0:
+            return rows
+
+        assigned: list[Detection] = []
+        matched_indices: set[int] = set()
+        for row in tracked:
+            # ByteTrack output columns: [x1, y1, x2, y2, track_id, conf, cls, idx]
+            tid = int(row[4])
+            src_idx = int(row[7]) if len(row) >= 8 else -1
+            if 0 <= src_idx < len(rows):
+                matched_indices.add(src_idx)
+                d = rows[src_idx]
+                assigned.append(replace(d, backend_track_id=f"bt-{tid}"))
+        for idx, d in enumerate(rows):
+            if idx not in matched_indices:
+                assigned.append(d)
+        return assigned
+
+
 def intersection_over_union(a: Box, b: Box) -> float:
     ax1, ay1, ax2, ay2 = a; bx1, by1, bx2, by2 = b
     iw = max(0.0, min(ax2, bx2) - max(ax1, bx1))
