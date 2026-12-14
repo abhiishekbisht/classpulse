@@ -472,6 +472,10 @@ export function StudioPage() {
       ? webcam.telemetry?.role_state || (webcam.detecting ? "observing" : "idle")
       : snapshot?.role_decision?.status || snapshot?.lifecycle || "No source selected";
 
+  const isLiveConnected = ["connected", "reconnecting", "no_data"].includes(
+    liveStatus?.connection_state
+  );
+
   const isRunning =
     sourceMode === "webcam"
       ? webcam.detecting
@@ -631,8 +635,8 @@ export function StudioPage() {
               ) : null}
               {sourceMode === "live-feed" ? (
                 <StatusBadge
-                  status={liveStatus?.connected ? "connected" : "pending"}
-                  label={liveStatus?.connected ? "connected" : "disconnected"}
+                  status={isLiveConnected ? "connected" : "pending"}
+                  label={liveStatus?.connection_state || "disconnected"}
                 />
               ) : null}
             </div>
@@ -794,7 +798,7 @@ export function StudioPage() {
                 <div className="empty-state">
                   <AppIcon name="radio" size={28} />
                   <p>
-                    {liveStatus?.connected
+                    {isLiveConnected
                       ? "RTSP connected. Start detection to stream annotated frames."
                       : "Enter an RTSP stream URL below and click Connect."}
                   </p>
@@ -852,7 +856,15 @@ export function StudioPage() {
                     <button
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => setSelectedRecordingId("")}
+                      onClick={() => {
+                        setSelectedRecordingId("");
+                        setSessionId(null);
+                        setSnapshot(null);
+                        setDetectionsTimeline([]);
+                        setCurrentDetections([]);
+                        setAnnotatedReady(false);
+                        setPlaybackMode("original");
+                      }}
                     >
                       New upload
                     </button>
@@ -907,7 +919,7 @@ export function StudioPage() {
                     id="connectLiveFeedBtn"
                     type="button"
                     className="btn"
-                    disabled={liveConnecting || liveStatus?.connected}
+                    disabled={liveConnecting || isLiveConnected}
                     onClick={handleConnectRtsp}
                   >
                     {liveConnecting ? "Connecting…" : "Connect"}
@@ -923,7 +935,7 @@ export function StudioPage() {
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={!liveStatus?.connected}
+                      disabled={!isLiveConnected}
                       onClick={handleStartRtsp}
                     >
                       <AppIcon name="play" size={14} />
@@ -934,7 +946,7 @@ export function StudioPage() {
                     id="disconnectLiveFeedBtn"
                     type="button"
                     className="btn"
-                    disabled={!liveStatus?.connected}
+                    disabled={!isLiveConnected}
                     onClick={handleDisconnectRtsp}
                   >
                     Disconnect
