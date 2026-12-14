@@ -49,7 +49,13 @@ class Monitor:
         role = RoleIntelligenceConfig(**role_data['profiles'][role_id])
         return inference, tracking_id, tracking, role_id, role, preferred_device
 
-    def start(self, source, model="", approved=False, duration=None, room="Standalone video", assignment=None, device=None, profile_id=None, mode="live", lecture_occurrence_id=None, recording_offset_seconds=None):
+    @staticmethod
+    def resolve_sampling_fps(fps_preset: str | None) -> tuple[str, int]:
+        preset = str(fps_preset or "adaptive").lower()
+        mapping = {"5": 5, "10": 10, "15": 15, "30": 30, "adaptive": 10}
+        return (preset if preset in mapping else "adaptive"), mapping.get(preset, 10)
+
+    def start(self, source, model="", approved=False, duration=None, room="Standalone video", assignment=None, device=None, profile_id=None, mode="live", fps_preset="adaptive", lecture_occurrence_id=None, recording_offset_seconds=None):
         if not re.fullmatch("[0-9a-f]{32}", source):
             raise ValueError("Select an uploaded recording from the Studio library.")
         with self.lock:
@@ -60,6 +66,9 @@ class Monitor:
                 duration = pinned.duration
             spec = selected_teacher(self.root)
             profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root, profile_id="hybrid_g")
+            preset_name, target_fps = self.resolve_sampling_fps(fps_preset)
+            from dataclasses import replace
+            profile = replace(profile, sampling_fps=target_fps)
             requested_device = device or preferred_device
             if requested_device not in {"cpu", "mps"}:
                 raise ValueError("Choose MPS or CPU explicitly for local inference")
@@ -101,6 +110,7 @@ class Monitor:
                       "candidate_confidence": profile.candidate_confidence,
                       "role_confirmation_confidence": profile.role_confirmation_confidence,
                       "nms_iou": profile.nms_iou, "sampling_fps": profile.sampling_fps,
+                      "fps_preset": preset_name,
                       "preferred_device": requested_device, "tracking_profile": tracking_id,
                       "role_profile": role_id}
             session = Session(self.runtime, duration, period, Fusion(
@@ -186,15 +196,18 @@ class Monitor:
                     raise ValueError("Cannot decode recording or determine its frame rate")
                 stride = max(1, round(fps * session.period))
                 session.period = stride / fps
+                session.metadata["source_fps"] = round(float(fps), 2)
+                session.metadata["target_sampling_fps"] = round(float(fps / stride), 2)
+                # Process recorded frames ahead of native <video> playback without artificial real-time sleeps.
+                # Adaptive preset monitors measured processing throughput and adjusts effective reporting.
                 import time
-                started = None
+                started = time.perf_counter()
+                processed = 0
                 for packet in recorded_frames(cap, cv2, fps, stride, session, offset, source.check_access):
-                    if session.metadata.get("analysis_mode") == "live":
-                        if started is None:
-                            started = time.monotonic() - packet.timestamp
-                        delay = packet.timestamp - (time.monotonic() - started)
-                        if delay > 0 and session.cancel.wait(delay):
-                            break
+                    processed += 1
+                    if processed % 10 == 0:
+                        elapsed = max(0.001, time.perf_counter() - started)
+                        session.metadata["actual_processing_fps"] = round(processed / elapsed, 2)
                     yield packet
             finally:
                 cap.release()

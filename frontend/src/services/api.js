@@ -76,6 +76,7 @@ export const api = {
   startMonitor: ({
     recording_id,
     mode = "live",
+    fps_preset = "adaptive",
     device = "mps",
     lecture_occurrence_id = null,
     recording_offset_seconds = 0,
@@ -85,6 +86,7 @@ export const api = {
       body: {
         recording_id,
         mode,
+        fps_preset,
         device,
         lecture_occurrence_id: lecture_occurrence_id || null,
         recording_offset_seconds: Number(recording_offset_seconds) || 0,

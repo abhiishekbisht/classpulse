@@ -115,6 +115,7 @@ export function AppLayout() {
         title="Navigation"
         subtitle={`ClassPulse ${health?.version || "1.0.0"}`}
         width="min(300px, 85vw)"
+        side="left"
       >
         <nav style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="Mobile navigation">
           {NAV_ITEMS.map((item) => (

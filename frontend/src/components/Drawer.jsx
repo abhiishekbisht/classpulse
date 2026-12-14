@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { AppIcon } from "./AppIcon";
 
-export function Drawer({ open, onClose, title, subtitle, width, children, footer }) {
+export function Drawer({ open, onClose, title, subtitle, width, side = "right", children, footer }) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e) => {
@@ -15,7 +15,7 @@ export function Drawer({ open, onClose, title, subtitle, width, children, footer
 
   return (
     <div
-      className="backdrop"
+      className={`backdrop ${side === "left" ? "backdrop-left" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -23,7 +23,10 @@ export function Drawer({ open, onClose, title, subtitle, width, children, footer
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className="drawer" style={width ? { width } : undefined}>
+      <div
+        className={`drawer ${side === "left" ? "drawer-left" : ""}`}
+        style={width ? { width } : undefined}
+      >
         <div className="drawer-header">
           <div>
             <h2 style={{ fontSize: 15, fontWeight: 600 }}>{title}</h2>

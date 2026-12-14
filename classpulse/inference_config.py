@@ -27,8 +27,8 @@ class InferenceProfile:
             raise ValueError("role_confirmation_confidence must be in (0, 1]")
         if self.nms_iou not in {.50, .60, .70}:
             raise ValueError("nms_iou must be one of 0.50, 0.60, 0.70")
-        if self.sampling_fps not in {2, 5, 10}:
-            raise ValueError("sampling_fps must be one of 2, 5, 10")
+        if self.sampling_fps not in {2, 5, 10, 15, 30}:
+            raise ValueError("sampling_fps must be one of 2, 5, 10, 15, 30")
         if not math.isfinite(self.tracking_association_iou) or not 0 <= self.tracking_association_iou <= 1:
             raise ValueError("tracking_association_iou must be in [0, 1]")
 

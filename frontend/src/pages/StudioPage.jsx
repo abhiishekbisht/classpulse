@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { Drawer } from "../components/Drawer";
 import { StatusBadge, formatDateTime, formatDuration } from "../components/StatusBadge";
-import { drawDetectionsOnCanvas } from "../hooks/useOverlayCanvas";
+import { drawDetectionsOnCanvas, interpolateDetections } from "../hooks/useOverlayCanvas";
 import { useWebcamStream } from "../hooks/useWebcamStream";
 import { api } from "../services/api";
 import "../styles/studio.css";
@@ -67,6 +67,7 @@ export function StudioPage() {
 
   // Analysis & SSE state
   const [analysisMode, setAnalysisMode] = useState("live");
+  const [fpsPreset, setFpsPreset] = useState("adaptive");
   const [lectureId, setLectureId] = useState("");
   const [offsetSeconds, setOffsetSeconds] = useState("0");
   const [sessionId, setSessionId] = useState(null);
@@ -173,26 +174,33 @@ export function StudioPage() {
     };
   }, [redrawOverlay]);
 
-  // Sync detections to HTML5 video time during upload playback
+  // Sync detections to HTML5 video time during upload playback with bounded 60 Hz interpolation
   const handleVideoTimeUpdate = useCallback(() => {
     if (sourceMode !== "upload" || playbackMode === "annotated") return;
     const vid = videoRef.current;
     if (!vid || detectionsTimeline.length === 0) return;
-    const t = vid.currentTime;
-    // Find nearest observation within 0.6s tolerance; never show stale boxes across gaps
-    let best = null;
-    let bestDiff = 0.6;
-    for (const obs of detectionsTimeline) {
-      const ts = Number(obs.source_video_seconds ?? obs.elapsed ?? -1);
-      if (ts < 0) continue;
-      const diff = Math.abs(ts - t);
-      if (diff <= bestDiff) {
-        bestDiff = diff;
-        best = obs;
-      }
-    }
-    setCurrentDetections(best?.detections || []);
+    const synced = interpolateDetections(detectionsTimeline, vid.currentTime);
+    setCurrentDetections(synced);
   }, [sourceMode, playbackMode, detectionsTimeline]);
+
+  useEffect(() => {
+    if (sourceMode !== "upload" || playbackMode === "annotated") return;
+    const vid = videoRef.current;
+    if (!vid || detectionsTimeline.length === 0) return;
+    let rafId = 0;
+    const tick = () => {
+      if (!vid.paused && !vid.ended) {
+        const synced = interpolateDetections(detectionsTimeline, vid.currentTime);
+        drawDetectionsOnCanvas(canvasRef.current, vid, synced, {
+          sourceWidth: snapshot?.frame_width || 0,
+          sourceHeight: snapshot?.frame_height || 0,
+        });
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [sourceMode, playbackMode, detectionsTimeline, snapshot]);
 
   // Poll live-feed status when on live-feed tab
   useEffect(() => {
@@ -233,6 +241,16 @@ export function StudioPage() {
           setSnapshot(data);
           if (data.frame?.detections) {
             setCurrentDetections(data.frame.detections);
+            const ts = Number(data.frame.source_video_seconds ?? data.elapsed ?? -1);
+            if (ts >= 0) {
+              setDetectionsTimeline((prev) => {
+                if (prev.length > 0 && Number(prev[prev.length - 1].source_video_seconds) === ts) {
+                  return prev;
+                }
+                const next = [...prev, { source_video_seconds: ts, detections: data.frame.detections }];
+                return next.length > 3600 ? next.slice(-3600) : next;
+              });
+            }
           }
           if (data.annotated_mp4_ready) {
             setAnnotatedReady(true);
@@ -281,7 +299,7 @@ export function StudioPage() {
     setUploading(true);
     try {
       const uploaded = await api.uploadRecording(file);
-      const rid = uploaded.recording_id || uploaded.id;
+      const rid = uploaded.recording?.id || uploaded.recording_id || uploaded.id;
       await loadMetadata();
       setSelectedRecordingId(rid);
       setValidating(true);
@@ -304,7 +322,7 @@ export function StudioPage() {
     try {
       const res = await api.importFolder(folderPath.trim(), Number(folderFps) || 5);
       await loadMetadata();
-      const rid = res.recording_id || res.id;
+      const rid = res.recording?.id || res.recording_id || res.id;
       if (rid) setSelectedRecordingId(rid);
       setInfoBanner(`Imported frame folder (${res.frame_count || "frames"} ready).`);
     } catch (err) {
@@ -324,6 +342,7 @@ export function StudioPage() {
       const res = await api.startMonitor({
         recording_id: selectedRecordingId,
         mode: analysisMode,
+        fps_preset: fpsPreset,
         lecture_occurrence_id: lectureId || null,
         recording_offset_seconds: Number(offsetSeconds) || 0,
       });
@@ -814,6 +833,19 @@ export function StudioPage() {
                       New upload
                     </button>
                   ) : null}
+                  <select
+                    aria-label="Analysis FPS preset"
+                    className="select"
+                    style={{ width: 175, height: 32 }}
+                    value={fpsPreset}
+                    onChange={(e) => setFpsPreset(e.target.value)}
+                  >
+                    <option value="adaptive">Adaptive (10 FPS)</option>
+                    <option value="5">Performance (5 FPS)</option>
+                    <option value="10">Balanced (10 FPS)</option>
+                    <option value="15">Detailed (15 FPS)</option>
+                    <option value="30">Maximum (up to 30 FPS)</option>
+                  </select>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   {isRunning ? (
@@ -1004,6 +1036,16 @@ export function StudioPage() {
                       ? webcam.telemetry?.status?.elapsed_seconds
                       : snapshot?.elapsed
                   )}
+                </span>
+              </div>
+              <div className="metric-row">
+                <span style={{ color: "var(--text-secondary)" }}>Inference / Preview FPS</span>
+                <span className="mono">
+                  {sourceMode === "webcam"
+                    ? `${webcam.telemetry?.status?.effective_fps?.toFixed?.(1) || "—"} / 5.0`
+                    : `${snapshot?.performance?.inference_fps?.toFixed?.(1) || snapshot?.actual_processing_fps || "—"} / ${
+                        snapshot?.source_fps || "native"
+                      }`}
                 </span>
               </div>
               <div className="metric-row">

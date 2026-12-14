@@ -445,6 +445,10 @@ a {
   justify-content: flex-end;
 }
 
+.backdrop-left {
+  justify-content: flex-start;
+}
+
 .backdrop-center {
   justify-content: center;
   align-items: center;
@@ -460,6 +464,12 @@ a {
   display: flex;
   flex-direction: column;
   animation: slideInRight var(--dur-base) var(--ease-out);
+}
+
+.drawer-left {
+  border-left: none;
+  border-right: 1px solid var(--border-subtle);
+  animation: slideInLeft var(--dur-base) var(--ease-out);
 }
 
 .dialog {
@@ -514,6 +524,17 @@ a {
   }
 }
 
+@keyframes slideInLeft {
+  from {
+    transform: translateX(-24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
 /* States */
 .empty-state {
   padding: var(--space-8) var(--space-4);
@@ -555,6 +576,12 @@ a {
 }
 
 /* Responsive Breakpoints */
+@media (min-width: 901px) {
+  .mobile-menu-btn {
+    display: none;
+  }
+}
+
 @media (max-width: 900px) {
   .nav-links {
     display: none;

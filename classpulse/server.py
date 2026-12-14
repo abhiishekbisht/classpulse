@@ -178,11 +178,9 @@ def recording_details(recording_id: str):
 
 
 @app.post("/api/recordings/upload")
-async def upload_recording(request: Request, file: UploadFile = File(...), permitted_local_test: bool = Form(False)):
+async def upload_recording(request: Request, file: UploadFile = File(...)):
     if not _allowed_upload_origin(request):
         raise HTTPException(403, "Upload origin is not permitted")
-    if not permitted_local_test:
-        raise HTTPException(403, "Confirm that this is permitted local test footage before uploading.")
     name = file.filename or ""
     if not name or name != Path(name).name or "\\" in name or any(ord(c) < 32 for c in name):
         raise HTTPException(422, "Provide a filename without directory components")
@@ -318,6 +316,7 @@ class StartRequest(BaseModel):
     recording_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     device: str | None = Field(default=None, pattern=r"^(mps|cpu)$")
     mode: str = Field(default="live", pattern=r"^(live|fast)$")
+    fps_preset: str = Field(default="adaptive", pattern=r"^(adaptive|5|10|15|30)$")
     lecture_occurrence_id: str | None = None
     recording_offset_seconds: float | None = Field(default=None, ge=-86400, le=86400)
 
@@ -334,6 +333,7 @@ def start_monitor(request: StartRequest):
                 profile_id="hybrid_g",
                 room="Standalone video",
                 mode=request.mode,
+                fps_preset=request.fps_preset,
                 lecture_occurrence_id=request.lecture_occurrence_id,
                 recording_offset_seconds=request.recording_offset_seconds,
             )
