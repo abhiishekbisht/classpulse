@@ -33,9 +33,10 @@ export function primaryConfidenceColor(pct) {
 }
 
 /**
- * Partition detections into { primary, secondary } enforcing at most one primary box.
+ * Partition detections into { primary, secondary } enforcing at most one primary box,
+ * with temporal continuity via stickyTrackId to avoid flickering between competing candidates.
  */
-export function partitionDetections(detections = []) {
+export function partitionDetections(detections = [], stickyTrackId = null) {
   if (!detections || detections.length === 0) {
     return { primary: null, secondary: [] };
   }
@@ -53,17 +54,34 @@ export function partitionDetections(detections = []) {
     }
   });
 
-  // 2. Otherwise pick highest-scoring teacher candidate
+  // 2. Otherwise pick highest-scoring teacher candidate, keeping stickyTrackId within 0.08 margin
   if (primaryIdx === -1) {
-    detections.forEach((d, idx) => {
-      if (isTeacherCandidateDet(d)) {
-        const score = Number(d.confidence ?? 0);
-        if (score > bestScore) {
-          bestScore = score;
-          primaryIdx = idx;
+    const topScore = detections.reduce(
+      (mx, d) => (isTeacherCandidateDet(d) ? Math.max(mx, Number(d.confidence ?? 0)) : mx),
+      -1
+    );
+    if (stickyTrackId !== null && stickyTrackId !== undefined) {
+      const stickyIdx = detections.findIndex(
+        (d) =>
+          isTeacherCandidateDet(d) &&
+          d.track_id !== undefined &&
+          d.track_id !== null &&
+          String(d.track_id) === String(stickyTrackId) &&
+          Number(d.confidence ?? 0) >= topScore - 0.08
+      );
+      if (stickyIdx >= 0) primaryIdx = stickyIdx;
+    }
+    if (primaryIdx === -1) {
+      detections.forEach((d, idx) => {
+        if (isTeacherCandidateDet(d)) {
+          const score = Number(d.confidence ?? 0);
+          if (score > bestScore) {
+            bestScore = score;
+            primaryIdx = idx;
+          }
         }
-      }
-    });
+      });
+    }
   }
 
   const primary = primaryIdx >= 0 ? detections[primaryIdx] : null;
@@ -164,7 +182,7 @@ export function drawDetectionsOnCanvas(
   canvas,
   mediaEl,
   detections = [],
-  { mirrored = false, sourceWidth = 0, sourceHeight = 0 } = {}
+  { mirrored = false, sourceWidth = 0, sourceHeight = 0, stickyTrackId = null } = {}
 ) {
   if (!canvas || !mediaEl) return;
   const rect = canvas.getBoundingClientRect();
@@ -195,7 +213,7 @@ export function drawDetectionsOnCanvas(
   const offsetX = (rect.width - drawW) / 2;
   const offsetY = (rect.height - drawH) / 2;
 
-  const { primary, secondary } = partitionDetections(detections);
+  const { primary, secondary } = partitionDetections(detections, stickyTrackId);
 
   // 1. Draw secondary detections first (muted slate, thin border, small label)
   for (const det of secondary) {
@@ -245,7 +263,11 @@ export function drawDetectionsOnCanvas(
       ctx.strokeRect(box.px, box.py, box.pw, box.ph);
       ctx.restore();
 
-      const roleText = primary.role_confirmed ? "Verified teacher" : "Primary candidate";
+      const roleText = primary.reviewed_role
+        ? "Verified teacher"
+        : primary.role_confirmed
+        ? "Detected teacher"
+        : "Primary candidate";
       const tid = primary.track_id !== undefined && primary.track_id !== null ? `#${primary.track_id} ` : "";
       const trackTag = primary.interpolated ? " · tracked" : "";
       const label = `${tid}${roleText} ${pct}%${trackTag}`;

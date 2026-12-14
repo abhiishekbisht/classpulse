@@ -159,9 +159,12 @@ class ClassroomVideoAnnotator:
                         px1, py1, px2, py2 = px1 * w, py1 * h, px2 * w, py2 * h
                     cv2.rectangle(canvas, (int(px1), int(py1)), (int(px2), int(py2)), (210, 130, 40), 1)
 
-            # 4. Teacher candidates & confirmed role track + trails
-            box_font = max(0.34, min(0.50, w / 1000.0))
-            for det in state.detections:
+            # 4. Teacher candidates & confirmed role track (primary/secondary hierarchy)
+            from .progressive import confidence_bgr, partition_detections
+            box_font = max(0.36, min(0.52, w / 1000.0))
+            primary_det, secondary_dets = partition_detections(state.detections)
+            ordered = [(d, False) for d in secondary_dets] + ([(primary_det, True)] if primary_det else [])
+            for det, is_primary in ordered:
                 box = det.get("box_xyxy") or det.get("bbox")
                 if not box or len(box) != 4:
                     continue
@@ -170,14 +173,16 @@ class ClassroomVideoAnnotator:
                     bx1, by1, bx2, by2 = bx1 * w, by1 * h, bx2 * w, by2 * h
                 x1, y1, x2, y2 = int(round(bx1)), int(round(by1)), int(round(bx2)), int(round(by2))
                 conf = det.get("confidence")
+                pct = det.get("confidence_percent")
+                if pct is None and conf is not None:
+                    pct = float(conf) * 100.0
                 tid = str(det.get("track_id") or "cand")
                 is_role = bool(det.get("role_confirmed"))
-                # Phase 6 color scheme: Green for confirmed role, Yellow for candidate, Gray if low/unavailable
-                color = (69, 138, 11) if det.get("reviewed_role") else ((210, 130, 40) if det.get("kind") == "other_person" else (0, 165, 225))
-                thickness = 3 if is_role else 2
+                color = confidence_bgr(float(pct or 0.0)) if is_primary else (184, 163, 148)
+                thickness = 3 if is_primary else 1
                 cv2.rectangle(canvas, (x1, y1), (x2, y2), color, thickness)
 
-                if self.config.show_trails and tid:
+                if is_primary and self.config.show_trails and tid:
                     cx, cy = (x1 + x2) // 2, y2
                     trail = self._trails.setdefault(tid, deque(maxlen=self.config.trail_length))
                     trail.append((cx, cy))
@@ -185,13 +190,17 @@ class ClassroomVideoAnnotator:
                     for idx in range(1, len(pts)):
                         cv2.line(canvas, pts[idx - 1], pts[idx], color, 2, cv2.LINE_AA)
 
-                pct = det.get("confidence_percent")
-                if pct is None and conf is not None:
-                    pct = float(conf) * 100.0
-                pct_str = f"{pct:.1f}%" if pct is not None else "N/A"
+                pct_str = f"{pct:.0f}%" if pct is not None else "N/A"
                 posture = det.get("posture_label")
-                role_tag = "[REVIEWED]" if det.get("reviewed_role") else ("[PERSON]" if det.get("kind") == "other_person" else "[MODEL ROLE]" if is_role else "[CAND]")
-                label = f"{tid} {role_tag} {pct_str}" + (f" · {posture}" if posture and posture != "unknown" else "")
+                if not is_primary:
+                    role_tag = "person"
+                elif det.get("reviewed_role"):
+                    role_tag = "Verified teacher"
+                elif is_role:
+                    role_tag = "Detected teacher"
+                else:
+                    role_tag = "Primary candidate"
+                label = f"#{tid} {role_tag} {pct_str}" + (f" · {posture}" if is_primary and posture and posture != "unknown" else "")
                 (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
                 hud_h = 44 if w < 640 else 52
                 ly = max(hud_h + th + 10, y1)

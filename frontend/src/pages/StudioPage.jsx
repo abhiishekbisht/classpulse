@@ -8,6 +8,7 @@ import {
   drawDetectionsOnCanvas,
   interpolateDetections,
   isTeacherCandidateDet,
+  partitionDetections,
 } from "../hooks/useOverlayCanvas";
 import { useWebcamStream } from "../hooks/useWebcamStream";
 import { api } from "../services/api";
@@ -53,6 +54,7 @@ export function StudioPage() {
   const canvasRef = useRef(null);
   const fileInputRef = useRef(null);
   const sseRef = useRef(null);
+  const stickyPrimaryTrackRef = useRef(null);
 
   // Shared recordings, lectures & sessions
   const [recordings, setRecordings] = useState([]);
@@ -151,10 +153,16 @@ export function StudioPage() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (sourceMode === "webcam") {
-      drawDetectionsOnCanvas(canvas, webcam.videoRef.current, webcam.telemetry?.detections || [], {
+      const dets = webcam.telemetry?.detections || [];
+      const { primary } = partitionDetections(dets, stickyPrimaryTrackRef.current);
+      if (primary?.track_id !== undefined && primary?.track_id !== null) {
+        stickyPrimaryTrackRef.current = primary.track_id;
+      }
+      drawDetectionsOnCanvas(canvas, webcam.videoRef.current, dets, {
         mirrored: mirroredWebcam,
         sourceWidth: webcam.telemetry?.frame_width || 0,
         sourceHeight: webcam.telemetry?.frame_height || 0,
+        stickyTrackId: stickyPrimaryTrackRef.current,
       });
       return;
     }
@@ -162,9 +170,14 @@ export function StudioPage() {
       drawDetectionsOnCanvas(canvas, videoRef.current, []);
       return;
     }
+    const { primary } = partitionDetections(currentDetections, stickyPrimaryTrackRef.current);
+    if (primary?.track_id !== undefined && primary?.track_id !== null) {
+      stickyPrimaryTrackRef.current = primary.track_id;
+    }
     drawDetectionsOnCanvas(canvas, videoRef.current, currentDetections, {
       sourceWidth: snapshot?.frame_width || 0,
       sourceHeight: snapshot?.frame_height || 0,
+      stickyTrackId: stickyPrimaryTrackRef.current,
     });
   }, [sourceMode, webcam.telemetry, mirroredWebcam, playbackMode, currentDetections, snapshot]);
 
@@ -1090,9 +1103,11 @@ export function StudioPage() {
                 </span>
               </div>
               <div className="metric-row">
-                <span style={{ color: "var(--text-secondary)" }}>Progress</span>
+                <span style={{ color: "var(--text-secondary)" }}>Analysis progress</span>
                 <span className="mono">
-                  {sourceMode === "upload" && isRunning
+                  {snapshot?.lifecycle === "COMPLETED"
+                    ? "100%"
+                    : isRunning
                     ? `${Math.min(
                         100,
                         Math.round(
@@ -1102,30 +1117,21 @@ export function StudioPage() {
                             100
                         )
                       )}%`
-                    : sourceMode === "upload" && (videoDuration || selectedRecording?.duration_seconds)
-                    ? `${Math.min(
-                        100,
-                        Math.round(
-                          (playbackTime / (videoDuration || selectedRecording?.duration_seconds || 1)) * 100
-                        )
-                      )}%`
-                    : snapshot?.duration
-                    ? `${Math.min(100, Math.round(((snapshot.elapsed || 0) / snapshot.duration) * 100))}%`
                     : snapshot?.performance?.frames_processed
                     ? `${snapshot.performance.frames_processed} frames`
                     : "—"}
                 </span>
               </div>
               <div className="metric-row">
-                <span style={{ color: "var(--text-secondary)" }}>Source timestamp</span>
+                <span style={{ color: "var(--text-secondary)" }}>Playback time</span>
                 <span className="mono">
-                  {formatDuration(
-                    sourceMode === "webcam"
-                      ? webcam.telemetry?.status?.elapsed_seconds
-                      : sourceMode === "upload" && mediaSrc
-                      ? playbackTime
-                      : snapshot?.elapsed
-                  )}
+                  {sourceMode === "webcam"
+                    ? formatDuration(webcam.telemetry?.status?.elapsed_seconds)
+                    : sourceMode === "upload" && mediaSrc
+                    ? `${formatDuration(playbackTime)} / ${formatDuration(
+                        videoDuration || selectedRecording?.duration_seconds
+                      )}`
+                    : formatDuration(snapshot?.elapsed)}
                 </span>
               </div>
               <div className="metric-row">
