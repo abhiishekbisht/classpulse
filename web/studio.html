@@ -94,6 +94,13 @@
                 <input type="url" id="stream-url" class="streamfield" placeholder="rtsp://camera-address/stream" aria-label="Camera stream address">
               </div>
 
+              <div id="cam-controls" hidden>
+                <label class="hidden" for="webcam-device">Camera device</label>
+                <select id="webcam-device" class="selectfield" aria-label="Select camera device">
+                  <option value="">Default camera</option>
+                </select>
+              </div>
+
               <div class="actions" style="justify-content:center">
                 <button type="button" id="choose-btn" class="primary">
                   <svg><use id="choose-icon" href="#ic-upload"/></svg>
@@ -118,6 +125,7 @@
               <option value="">Select scheduled lecture…</option>
             </select>
             <button type="button" id="validate-btn" hidden>Validate recording</button>
+            <button type="button" id="mirror-cam-btn" hidden>Mirror</button>
             <button type="button" id="clear-btn" disabled>Clear</button>
             <button type="button" id="monitor-stop" class="danger-btn" hidden disabled>
               <svg><use href="#ic-stop"/></svg>

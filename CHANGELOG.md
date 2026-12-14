@@ -15,3 +15,10 @@
 - Scoped `spatial_support_term` in `explain_candidate()` to `temporal_spatial` mode so diagnostic hints never alter baseline/temporal role decisions.
 - Fixed HUD font scaling and normalized/pixel box coordinate handling in `classpulse/annotator.py`.
 - Fixed `StartRequest.profile` handling in `classpulse/server.py`, `#download-annotated-link` visibility in `web/index.html`, same-frame candidate deduplication in `classpulse/tracking.py`, and wired `hybrid_e` (`640px @ 5 FPS`) into `classpulse/monitor.py`.
+
+## [3.0.0-phase2b] — 2026-12-14
+### Added
+- `WebcamInferenceManager` and `WebcamMetrics` in `classpulse/webcam.py` for single-worker bounded-buffer local Hybrid G inference (`E02` + `yolo11n` + `ByteTrack` on `mps`) without disk recording or bare-webcam teacher confirmation.
+- Webcam API endpoints (`POST /api/webcam/start`, `POST /api/webcam/stop`, `GET /api/webcam/status`, `POST /api/webcam/frame`) with `409` mutual-exclusion lock in `classpulse/server.py`.
+- Studio webcam device selector (`#webcam-device`), mirror toggle (`#mirror-cam-btn`), `5 FPS` JPEG capture, disconnect/permission-denied handling, and mirrored/fullscreen overlay synchronization in `web/studio.html` and `web/studio.js`.
+- Regression tests in `tests/test_webcam_phase2b.py` and Phase 2B documentation (`docs/UI_PHASE_2B_WEBCAM.md`, `docs/WEBCAM_QA_REPORT.md`).

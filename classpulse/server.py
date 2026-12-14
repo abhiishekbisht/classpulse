@@ -12,10 +12,11 @@ from typing import Literal
 from datetime import date as CalendarDate, datetime, timezone
 from .occurrences import bounds, get_occurrence, save_rows, scheduled_duration, timetable_rows
 from .ledger import Ledger
+from .webcam import WebcamInferenceManager
 from .evidence import EvidenceError, EvidenceStore, is_expired
 from typing import Any
 import uuid
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from .scenarios import snapshot as scenario_snapshot
 from .calibration import CameraCalibration
@@ -54,6 +55,7 @@ async def single_worker(app: FastAPI):
 app=FastAPI(title='ClassPulse AI', lifespan=single_worker)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '[::1]', 'testserver'])
 ledger = Ledger(ROOT/'private-data'/'runtime'/'reports.sqlite3')
+webcam_manager = WebcamInferenceManager(ROOT)
 
 def _is_allowed_upload_origin(request) -> bool:
     """Allow direct same-origin loopback browser uploads on any local dashboard port."""
@@ -725,6 +727,8 @@ def start_monitor(request: StartRequest):
             options["duration"] = scheduled_duration(assignment)
         if exam_runner.worker and exam_runner.worker.is_alive():
             raise RuntimeError("Exam diagnostic worker is running; wait or stop it before starting lecture analysis.")
+        if webcam_manager.active:
+            raise RuntimeError("Webcam detection worker is running; stop it before starting lecture analysis.")
         if request.profile:
             options["profile_id"] = request.profile
         session_id = monitor.start(**options, assignment=assignment)
@@ -906,6 +910,52 @@ def get_annotated_mp4(identifier: str):
     if not out_path.exists():
         raise HTTPException(404, 'Annotated MP4 not exported yet for this session')
     return FileResponse(out_path, media_type='video/mp4', filename=f'{identifier}_annotated.mp4')
+
+
+class WebcamStartRequest(BaseModel):
+    device: Literal['mps', 'cpu'] = 'mps'
+    camera_label: str | None = Field(default=None, max_length=120)
+
+
+@app.post('/api/webcam/start')
+def webcam_start(request: WebcamStartRequest):
+    if (monitor.worker and monitor.worker.is_alive()) or (exam_runner.worker and exam_runner.worker.is_alive()):
+        raise HTTPException(409, 'Another analysis worker is running; stop it before starting webcam detection.')
+    try:
+        return webcam_manager.start(device=request.device, camera_label=request.camera_label)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, f'Webcam model initialization failed: {exc}') from exc
+
+
+@app.post('/api/webcam/stop')
+def webcam_stop():
+    return webcam_manager.stop()
+
+
+@app.get('/api/webcam/status')
+def webcam_status():
+    return webcam_manager.status()
+
+
+@app.post('/api/webcam/frame')
+async def webcam_frame(
+    file: UploadFile = File(...),
+    client_ts: float | None = Form(default=None),
+    seq: int | None = Form(default=None),
+):
+    raw = await file.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(413, 'Webcam frame exceeds 2 MB limit.')
+    try:
+        return webcam_manager.process_jpeg_bytes(raw, client_ts=client_ts, seq=seq)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, f'Webcam inference error: {exc}') from exc
 
 
 @app.get('/guide')

@@ -32,6 +32,14 @@ const appState = {
   localBlobUrl: null,
   modelHealthy: true,
   detCache: new Map(),
+  camTimer: null,
+  camInFlight: false,
+  camAbort: null,
+  camSeq: 0,
+  camStartedAt: 0,
+  camMirrored: false,
+  camOffscreen: null,
+  lastWebcamDets: [],
 };
 
 function setUIState(key, detail) {
@@ -46,16 +54,34 @@ function setUIState(key, detail) {
   if (detail) $('status-message').textContent = detail;
 }
 
+function stopWebcamInference(keepPreview = true) {
+  if (appState.camTimer) {
+    clearInterval(appState.camTimer);
+    appState.camTimer = null;
+  }
+  if (appState.camAbort) {
+    appState.camAbort.abort();
+    appState.camAbort = null;
+  }
+  appState.camInFlight = false;
+  appState.lastWebcamDets = [];
+  const c = $('studio-overlay');
+  c.getContext('2d').clearRect(0, 0, c.width, c.height);
+  fetch('/api/webcam/stop', { method: 'POST' }).catch(() => {});
+  if (!keepPreview && appState.mediaStream) {
+    appState.mediaStream.getTracks().forEach(t => t.stop());
+    appState.mediaStream = null;
+  }
+}
+
 function clearMedia() {
+  stopWebcamInference(false);
   if (appState.pollTimer) {
     clearInterval(appState.pollTimer);
     appState.pollTimer = null;
   }
-  if (appState.mediaStream) {
-    appState.mediaStream.getTracks().forEach(t => t.stop());
-    appState.mediaStream = null;
-  }
   const v = $('studio-video');
+  v.style.transform = '';
   v.pause();
   v.srcObject = null;
   v.removeAttribute('src');
@@ -71,12 +97,14 @@ function clearMedia() {
   $('toggle-annotated-btn').hidden = true;
   $('download-annotated-link').hidden = true;
   $('export-annotated-btn').disabled = true;
+  $('mirror-cam-btn').hidden = true;
   $('monitor-stop').hidden = true;
   $('monitor-stop').disabled = true;
   $('monitor-start').disabled = true;
   $('validate-btn').hidden = true;
   appState.annotatedUrl = null;
   appState.annotatedActive = false;
+  appState.camMirrored = false;
   appState.sessionId = null;
   appState.sessionData = null;
   appState.detCache.clear();
@@ -105,7 +133,7 @@ function configureSource(kind) {
   const cfg = {
     upload: ['ic-film', 'ic-upload', 'Drop your classroom video here', 'Choose an MP4, MOV, AVI or MKV recording to upload and inspect.', 'Choose video'],
     feed: ['ic-feed', 'ic-feed', 'Connect a live feed', 'Live RTSP stream analysis is not yet active in Phase 1. Enter an address to check format.', 'Check feed connection'],
-    cam: ['ic-cam', 'ic-cam', 'Use your webcam', 'Preview your device camera locally. Webcam AI inference is not active in Phase 1.', 'Enable webcam'],
+    cam: ['ic-cam', 'ic-cam', 'Use your webcam', 'Preview your device camera locally and run Hybrid G detection (5 FPS · MPS).', 'Enable webcam'],
   }[kind];
 
   $('source-icon').setAttribute('href', `#${cfg[0]}`);
@@ -114,8 +142,32 @@ function configureSource(kind) {
   $('prompt-desc').textContent = cfg[3];
   $('choose-label').textContent = cfg[4];
   $('feed-controls').hidden = kind !== 'feed';
+  $('cam-controls').hidden = kind !== 'cam';
   $('upload-extras').hidden = kind !== 'upload';
+  if (kind === 'cam') populateCameraDevices();
   setUIState('no_source', 'Local-first processing · No facial recognition or named identity inference.');
+}
+
+async function populateCameraDevices() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const cams = devs.filter(d => d.kind === 'videoinput');
+    const sel = $('webcam-device');
+    const prev = sel.value;
+    sel.innerHTML = '';
+    if (!cams.length) {
+      sel.innerHTML = '<option value="">Default camera</option>';
+      return;
+    }
+    cams.forEach((d, idx) => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `Camera ${idx + 1}`;
+      sel.append(opt);
+    });
+    if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  } catch (_) {}
 }
 
 async function refreshHealth() {
@@ -278,7 +330,7 @@ async function validateCurrent() {
   }
 }
 
-function drawDetections(dets, fw, fh) {
+function drawDetections(dets, fw, fh, mirrored = false) {
   const c = $('studio-overlay');
   if (c.width !== fw || c.height !== fh) {
     c.width = fw;
@@ -287,14 +339,23 @@ function drawDetections(dets, fw, fh) {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, c.width, c.height);
   for (const d of (dets || [])) {
-    const [x1, y1, x2, y2] = d.box_xyxy || [];
+    let [x1, y1, x2, y2] = d.box_xyxy || [];
     if (x1 == null) continue;
-    const stroke = d.role_confirmed ? '#69d7a1' : '#e5bc65';
+    if (mirrored) {
+      const nx1 = fw - x2;
+      const nx2 = fw - x1;
+      x1 = nx1;
+      x2 = nx2;
+    }
+    const stroke = d.role_confirmed
+      ? '#69d7a1'
+      : (d.kind === 'other_person' ? '#78a9e8' : '#e5bc65');
     ctx.strokeStyle = stroke;
     ctx.lineWidth = 2.5;
     ctx.strokeRect(x1, y1, Math.max(2, x2 - x1), Math.max(2, y2 - y1));
     const pct = d.confidence_percent != null ? `${Number(d.confidence_percent).toFixed(1)}%` : '';
-    const label = `${d.track_id || 'cand'} ${pct}${d.role_confirmed ? ' · Role' : ''}`.trim();
+    const tag = d.role_confirmed ? 'Role' : (d.kind === 'other_person' ? 'Person' : 'Candidate');
+    const label = `${d.track_id ? `${d.track_id} · ` : ''}${tag} ${pct}`.trim();
     ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
     const tw = ctx.measureText(label).width + 10;
     const ty = Math.max(20, y1);
@@ -379,7 +440,99 @@ function updateMetricsFromSession(s) {
   }
 }
 
+async function captureAndSendWebcamFrame() {
+  if (!appState.camTimer || appState.camInFlight || appState.sourceKind !== 'cam') return;
+  const v = $('studio-video');
+  if (!v.videoWidth || !v.videoHeight || v.paused || v.ended) return;
+
+  const scale = Math.min(1.0, 640 / Math.max(v.videoWidth, v.videoHeight));
+  const tw = Math.max(64, Math.round(v.videoWidth * scale));
+  const th = Math.max(64, Math.round(v.videoHeight * scale));
+  if (!appState.camOffscreen) appState.camOffscreen = document.createElement('canvas');
+  const off = appState.camOffscreen;
+  if (off.width !== tw || off.height !== th) {
+    off.width = tw;
+    off.height = th;
+  }
+  off.getContext('2d').drawImage(v, 0, 0, tw, th);
+
+  appState.camInFlight = true;
+  const ctrl = new AbortController();
+  appState.camAbort = ctrl;
+  try {
+    const blob = await new Promise(resolve => off.toBlob(resolve, 'image/jpeg', 0.82));
+    if (!blob || !appState.camTimer) return;
+    const seq = ++appState.camSeq;
+    const clientTs = (performance.now() - appState.camStartedAt) / 1000.0;
+    const fd = new FormData();
+    fd.append('file', blob, 'frame.jpg');
+    fd.append('client_ts', clientTs.toFixed(3));
+    fd.append('seq', String(seq));
+    const res = await fetch('/api/webcam/frame', { method: 'POST', body: fd, signal: ctrl.signal });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Webcam inference error (${res.status})`);
+    }
+    const data = await res.json();
+    if (!appState.camTimer || data.dropped) return;
+
+    const st = data.status || {};
+    appState.lastWebcamDets = data.detections || [];
+    $('studio-stage').style.aspectRatio = `${data.frame_width} / ${data.frame_height}`;
+    drawDetections(appState.lastWebcamDets, data.frame_width, data.frame_height, appState.camMirrored);
+    $('metric-people').textContent = String(data.person_count ?? 0);
+    $('metric-role').textContent = data.candidate_count > 0
+      ? `Candidate (${data.candidate_count})`
+      : (data.person_count > 0 ? 'Person only' : 'None');
+    $('metric-progress').textContent = `${st.frames_analyzed ?? 0} frames (${st.effective_fps ?? 0} FPS)`;
+    $('metric-time').textContent = `${clientTs.toFixed(1)}s`;
+    if (data.candidate_count > 0) {
+      setUIState('uncertain_teaching_role', `Hybrid G (${st.actual_device_teacher || 'mps'} · ${st.last_latency_ms} ms): candidate detected; unverified webcam.`);
+    } else {
+      setUIState('processing', `Hybrid G (${st.actual_device_teacher || 'mps'} · ${st.last_latency_ms} ms)`);
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    stopWebcamInference(true);
+    $('monitor-stop').hidden = true;
+    $('monitor-start').disabled = !appState.mediaStream;
+    setUIState('model_error', err.message || 'Webcam inference failed.');
+  } finally {
+    appState.camInFlight = false;
+  }
+}
+
+async function startWebcamAnalysis() {
+  if (!appState.mediaStream) return;
+  $('monitor-start').disabled = true;
+  $('monitor-stop').hidden = false;
+  $('monitor-stop').disabled = false;
+  setUIState('processing', 'Starting Hybrid G webcam worker (640px · 5 FPS · MPS)…');
+  try {
+    const camSel = $('webcam-device');
+    const camLabel = camSel.options[camSel.selectedIndex]?.textContent || 'Default camera';
+    const res = await fetch('/api/webcam/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device: 'mps', camera_label: camLabel }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Webcam start failed (${res.status})`);
+    appState.camSeq = 0;
+    appState.camStartedAt = performance.now();
+    appState.camTimer = setInterval(captureAndSendWebcamFrame, 200);
+    captureAndSendWebcamFrame();
+  } catch (err) {
+    $('monitor-stop').hidden = true;
+    $('monitor-start').disabled = false;
+    setUIState('model_error', err.message);
+  }
+}
+
 async function startAnalysis() {
+  if (appState.sourceKind === 'cam') {
+    return startWebcamAnalysis();
+  }
   if (!appState.recordingId) return;
   let occId = $('studio-occurrence').value;
   if (!occId) {
@@ -425,6 +578,13 @@ async function startAnalysis() {
 }
 
 async function stopAnalysis() {
+  if (appState.sourceKind === 'cam') {
+    stopWebcamInference(true);
+    $('monitor-stop').hidden = true;
+    $('monitor-start').disabled = !appState.mediaStream;
+    setUIState('ready_for_analysis', 'Webcam detection stopped. Camera preview remains active.');
+    return;
+  }
   try {
     await fetch('/api/monitor/stop', { method: 'POST' });
     if (appState.pollTimer) {
@@ -497,29 +657,75 @@ $('choose-btn').addEventListener('click', async () => {
     return;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    stopWebcamInference(false);
+    const devId = $('webcam-device').value;
+    const constraints = { video: devId ? { deviceId: { exact: devId } } : true, audio: false };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
     if (appState.sourceKind !== 'cam') {
       stream.getTracks().forEach(t => t.stop());
       return;
     }
     appState.mediaStream = stream;
+    populateCameraDevices();
     stream.getVideoTracks().forEach(track => {
-      track.onended = () => setUIState('camera_disconnected', 'Webcam stream disconnected.');
+      track.onended = () => {
+        stopWebcamInference(false);
+        $('monitor-stop').hidden = true;
+        $('monitor-start').disabled = true;
+        setUIState('camera_disconnected', 'Webcam stream disconnected.');
+      };
     });
     const v = $('studio-video');
+    v.onloadedmetadata = () => {
+      if (v.videoWidth && v.videoHeight) {
+        $('studio-stage').style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
+        $('monitor-start').disabled = false;
+      }
+    };
     v.srcObject = stream;
     v.controls = false;
     v.hidden = false;
     $('studio-empty').hidden = true;
     $('clear-btn').disabled = false;
-    $('file-label').textContent = 'Device camera (local preview only)';
+    $('mirror-cam-btn').hidden = false;
+    $('file-label').textContent = $('webcam-device').options[$('webcam-device').selectedIndex]?.textContent || 'Device camera';
     await v.play();
-    setUIState('video_selected', 'Local webcam preview active. Webcam AI inference is deferred to Phase 2.');
+    $('monitor-start').disabled = false;
+    setUIState('ready_for_analysis', 'Webcam preview active. Click Start analysis to run Hybrid G (5 FPS · MPS).');
   } catch (err) {
     const denied = err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
     setUIState(denied ? 'camera_permission_denied' : 'camera_disconnected', `Camera error: ${err.message || err.name}`);
   }
 });
+
+$('mirror-cam-btn').addEventListener('click', () => {
+  appState.camMirrored = !appState.camMirrored;
+  $('studio-video').style.transform = appState.camMirrored ? 'scaleX(-1)' : '';
+  const c = $('studio-overlay');
+  if (appState.lastWebcamDets.length) {
+    drawDetections(appState.lastWebcamDets, c.width, c.height, appState.camMirrored);
+  }
+});
+
+$('webcam-device').addEventListener('change', () => {
+  if (appState.sourceKind === 'cam' && appState.mediaStream) {
+    $('choose-btn').click();
+  }
+});
+
+function resyncCanvasLayout() {
+  const v = $('studio-video');
+  if (!v.hidden && v.videoWidth && v.videoHeight) {
+    $('studio-stage').style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
+  }
+  if (appState.sourceKind === 'cam' && appState.lastWebcamDets.length) {
+    const c = $('studio-overlay');
+    drawDetections(appState.lastWebcamDets, c.width, c.height, appState.camMirrored);
+  }
+}
+
+window.addEventListener('resize', resyncCanvasLayout);
+document.addEventListener('fullscreenchange', resyncCanvasLayout);
 
 $('video-file').addEventListener('change', () => uploadFile($('video-file').files[0]));
 $('existing-recording').addEventListener('change', async () => {
