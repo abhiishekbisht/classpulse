@@ -426,3 +426,12 @@ Browser playback inspection was not run because local-origin browser permission 
 - **Frontend (`web/studio.html`, `web/studio.js`):** Added camera device selector (`#webcam-device`), mirror toggle (`#mirror-cam-btn`), `5 FPS` `<= 640px` capture with `AbortController`, permission-denied/disconnect/source-switch cleanup, and mirrored/fullscreen overlay sync.
 - **Benchmarks & Chrome QA:** Direct MPS benchmark (`mit_a1.mp4`: `42.49 ms` mean latency, `22.67 FPS` max capacity, `553.61 MB` RSS; `ouc_high_v1.mp4`: `32.90 ms`, `26.31 FPS`, `613.36 MB` RSS). Playwright + Chrome QA on port `8012` passed all 9 checks (`35` frames @ `4.96 FPS`, `64.01 ms`, `mps/mps`, `0` overflow at `1280×800` and `390×844`).
 - **Docs:** Added [docs/UI_PHASE_2B_WEBCAM.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/UI_PHASE_2B_WEBCAM.md) and [docs/WEBCAM_QA_REPORT.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/WEBCAM_QA_REPORT.md); updated [docs/UI_IMPLEMENTATION_ROADMAP.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/UI_IMPLEMENTATION_ROADMAP.md), [docs/SPRINT_STATUS.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/SPRINT_STATUS.md), and [CHANGELOG.md](file:///Users/datalynx/Downloads/classpulse_starter/CHANGELOG.md).
+
+## Studio 3.1 — Legacy removal and PostgreSQL migration
+
+- Replaced the active dashboard route set with the Studio-only API. `/legacy` and legacy API routes are no longer registered; old dashboard frontend files were removed.
+- Added PostgreSQL 17, SQLAlchemy 2.x, Psycopg 3, Alembic revision `0001`, and four Studio domain tables.
+- Replaced active recording metadata and sampled observation persistence with PostgreSQL repositories. Observation frames write in bounded batches. Analysis sessions no longer require a timetable occurrence.
+- Preserved Hybrid G settings and the existing model files. Webcam AI, RTSP, timetable, reporting, analytics, and exam diagnostics are out of the active Studio scope.
+- Inspected the former recording catalog before reset and preserved its three unique restricted-upload checksums in an ignored denylist. No permission grants or historical application records were imported.
+- Created independent `classpulse` and `classpulse_test` databases; browser QA and automated test runs use the latter.

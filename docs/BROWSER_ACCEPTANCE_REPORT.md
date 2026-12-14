@@ -1,5 +1,7 @@
 # ClassPulse AI — Package C Browser Acceptance Report
 
+> Historical Studio 3.0 / Operations Console QA report. It documents the pre-3.1 application and is retained as an audit record. These routes and controls are no longer part of the active Studio; see [Studio 3.1 QA](STUDIO_3_1_QA.md).
+
 **Date:** 2026-12-08  
 **Branch / Starting Commit:** `main` (`aabea19`)  
 **Regression Test Suite After Browser QA Fixes:** **229 ran, 229 passed, 0 failed, 0 skipped** (`5.587s`, `.venv/bin/python -m unittest discover -s tests`)  

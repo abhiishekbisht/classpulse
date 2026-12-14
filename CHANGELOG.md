@@ -22,3 +22,12 @@
 - Webcam API endpoints (`POST /api/webcam/start`, `POST /api/webcam/stop`, `GET /api/webcam/status`, `POST /api/webcam/frame`) with `409` mutual-exclusion lock in `classpulse/server.py`.
 - Studio webcam device selector (`#webcam-device`), mirror toggle (`#mirror-cam-btn`), `5 FPS` JPEG capture, disconnect/permission-denied handling, and mirrored/fullscreen overlay synchronization in `web/studio.html` and `web/studio.js`.
 - Regression tests in `tests/test_webcam_phase2b.py` and Phase 2B documentation (`docs/UI_PHASE_2B_WEBCAM.md`, `docs/WEBCAM_QA_REPORT.md`).
+
+## 3.1 — Studio cleanup and PostgreSQL
+
+- Removed the Advanced console from the active application and deleted the old dashboard frontend.
+- Simplified recording analysis to run without timetable or lecture-occurrence metadata.
+- Replaced active SQLite application persistence with PostgreSQL, SQLAlchemy, and Alembic.
+- Added recordings, analysis sessions, observations, and annotated-output metadata schema.
+- Added local test footage confirmation and preserved previous institutional restrictions with a denylist.
+- Kept live feed and webcam AI explicitly unimplemented.

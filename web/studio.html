@@ -30,7 +30,6 @@
     </div>
     <div class="head-right">
       <span class="health-label"><i class="dot" id="engine-dot"></i> <span id="engine-status">Checking engine…</span></span>
-      <a href="/legacy" class="legacy-link">Advanced console</a>
       <button type="button" id="about-btn" aria-label="About ClassPulse Studio">
         <svg><use href="#ic-info"/></svg>
         <span>About</span>
@@ -55,12 +54,12 @@
       </button>
       <button type="button" class="source" data-source="feed" role="radio" aria-checked="false">
         <span class="ic"><svg><use href="#ic-feed"/></svg></span>
-        <span><strong>Live feed</strong><small>Connect an IP camera</small></span>
+        <span><strong>Live feed</strong><small>Not implemented yet</small></span>
         <span class="radio"></span>
       </button>
       <button type="button" class="source" data-source="cam" role="radio" aria-checked="false">
         <span class="ic"><svg><use href="#ic-cam"/></svg></span>
-        <span><strong>Webcam</strong><small>Use your device camera</small></span>
+        <span><strong>Webcam</strong><small>Preview only · analysis not implemented</small></span>
         <span class="radio"></span>
       </button>
     </div>
@@ -89,10 +88,7 @@
               <h2 id="prompt-title">Drop your classroom video here</h2>
               <p id="prompt-desc">Choose an MP4, MOV, AVI or MKV recording to upload and inspect.</p>
 
-              <div id="feed-controls" hidden>
-                <label class="hidden" for="stream-url">Stream address</label>
-                <input type="url" id="stream-url" class="streamfield" placeholder="rtsp://camera-address/stream" aria-label="Camera stream address">
-              </div>
+              <div id="feed-controls" hidden><p class="hint">Live feed support is not implemented yet.</p></div>
 
               <div id="cam-controls" hidden>
                 <label class="hidden" for="webcam-device">Camera device</label>
@@ -121,9 +117,6 @@
         <div class="controls">
           <span class="mini" id="file-label">No source selected</span>
           <div class="actions">
-            <select id="studio-occurrence" class="selectfield" style="width:auto;margin:0;padding:8px 10px" aria-label="Select scheduled lecture" hidden>
-              <option value="">Select scheduled lecture…</option>
-            </select>
             <button type="button" id="validate-btn" hidden>Validate recording</button>
             <button type="button" id="mirror-cam-btn" hidden>Mirror</button>
             <button type="button" id="clear-btn" disabled>Clear</button>
@@ -176,23 +169,23 @@
             <svg><use href="#ic-download"/></svg>
             <span>Export annotated video</span>
           </button>
-          <a id="download-annotated-link" class="legacy-link" style="text-align:center" hidden download>Download annotated MP4</a>
+          <a id="download-annotated-link" class="download-link" style="text-align:center" hidden download>Download annotated MP4</a>
         </div>
 
-        <p class="hint" id="context-hint">Hybrid G (640px · 5 FPS · MPS). Only authorized and validated recordings can run neural inference.</p>
+        <p class="hint" id="context-hint">Hybrid G (640px · 5 FPS · MPS). Upload and analyze permitted local test footage.</p>
       </aside>
     </div>
 
     <div class="foot">
       <span id="status-message" role="status" aria-live="polite">Local-first processing · No facial recognition or named identity inference.</span>
-      <span>ClassPulse Studio · <a href="/legacy" style="color:inherit">Open advanced console</a></span>
+      <span>ClassPulse Studio · Hybrid G</span>
     </div>
   </main>
 
   <dialog id="about-dialog" aria-labelledby="about-title">
     <h2 id="about-title">About ClassPulse Studio</h2>
-    <p>ClassPulse Studio provides a video-first workspace for authorized classroom recordings using Hybrid G (E02 teacher candidate detection, YOLO11n person detection, ByteTrack, and spatial/temporal classroom rules).</p>
-    <p>Live RTSP camera streams and live webcam AI inference are not active in Phase 1; webcam offers local browser preview only. Calibration, timetable management, full reports, and session history remain accessible in the <a href="/legacy" style="color:var(--cp-accent)">Advanced console</a>.</p>
+    <p>ClassPulse Studio analyzes permitted local video with Hybrid G (E02 teacher detection, YOLO11n person detection, ByteTrack, and spatial and temporal role intelligence).</p>
+    <p>Live feed and webcam analysis are not implemented yet. Webcam preview uses your browser camera and stays on this device.</p>
     <button type="button" id="close-about-btn" class="primary">Close</button>
   </dialog>
 

@@ -4,7 +4,6 @@ from enum import Enum
 import json
 import math
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from threading import Event
 from time import monotonic, perf_counter
 import uuid
@@ -15,9 +14,9 @@ from .detection_store import DetectionStore
 from .detectors import Frame
 from .evidence import EvidenceStore, is_pixel_image
 from .intelligence import CandidateEvidence, RoleIntelligenceConfig, TeacherIntelligence
-from .ledger import Ledger
 from .policy import Interval, Lecture, Policy, State
 from .reporting import ReportService
+from .repositories import StudioRepository
 from .spatial import SpatialContext
 from .tracking import AnonymousTrack, Detection, MIN_ROLE_CONFIDENCE, TrackManager, TrackingConfig
 
@@ -72,6 +71,76 @@ def _promote_trailing_unknown_to_absent(lecture: Lecture, streak_start: float) -
     return changed
 
 
+class _SessionPersistence:
+    """In-memory event sink for standalone inference and research sessions."""
+    def __init__(self):
+        self._events: list[dict] = []
+
+    def save_session(self, snapshot):
+        return None
+
+    def sync(self, *args, **kwargs):
+        return []
+
+    def event(self, *args, **kwargs):
+        session_id, key, kind, observed, confirmed, reference, provenance = args[:7]
+        event = {
+            "event_id": f"{session_id}:{key}",
+            "session_id": session_id,
+            "event_type": kind,
+            "source_timestamp": observed,
+            "confirmation_timestamp": confirmed,
+            "evidence": reference,
+            "provenance": provenance,
+            "review_status": "pending",
+        }
+        if not any(item["event_id"] == event["event_id"] and item == event for item in self._events):
+            self._events.append(event)
+        return 1
+
+    def events(self, session_id):
+        return [dict(item) for item in self._events if item["session_id"] == session_id]
+
+    def save_evidence(self, *args, **kwargs):
+        return None
+
+    def attach_evidence(self, *args, **kwargs):
+        return None
+
+
+class StudioSessionPersistence(_SessionPersistence):
+    """Persist active Studio session lifecycle snapshots in PostgreSQL."""
+    def __init__(self):
+        super().__init__()
+        self.repository = StudioRepository()
+
+    def save_session(self, snapshot):
+        self.repository.save_snapshot(snapshot)
+
+
+class _InMemoryDetectionStore:
+    def __init__(self):
+        self.rows: dict[str, dict[int, dict]] = {}
+
+    def append_batch(self, session_id, rows):
+        session = self.rows.setdefault(session_id, {})
+        for row in rows:
+            session[int(row.get("seq", row.get("source_frame_index", 0)))] = dict(row)
+
+    def count(self, session_id):
+        return len(self.rows.get(session_id, {}))
+
+    def query_window(self, session_id, *, start=0.0, end=None, limit=200, **kwargs):
+        rows = sorted(self.rows.get(session_id, {}).values(), key=lambda r: r.get("elapsed", 0))
+        rows = [r for r in rows if r.get("elapsed", 0) >= start and (end is None or r.get("elapsed", 0) <= end)]
+        return rows[:max(1, min(limit, 20000))]
+
+    def query_nearest(self, session_id, target_seconds, *, tolerance=.75, **kwargs):
+        rows = self.rows.get(session_id, {}).values()
+        closest = min(rows, key=lambda r: abs(r.get("source_video_seconds", 0) - target_seconds), default=None)
+        return closest if closest and abs(closest.get("source_video_seconds", 0) - target_seconds) <= tolerance else None
+
+
 class Session:
     def __init__(
         self,
@@ -105,6 +174,8 @@ class Session:
         evidence_allowed: bool = False,
         evidence_retention_days: int | None = None,
         evidence_valid_until: str | None = None,
+        persistence=None,
+        detection_store=None,
     ):
         self.policy = Policy(
             duration=duration,
@@ -197,17 +268,19 @@ class Session:
             mode="DEMO MODE — SCRIPTED OBSERVATIONS" if scripted else "REAL MODEL MODE — ACTUAL INFERENCE",
         )
         self.reports = ReportService(self.id, preliminary_minutes=10 if preliminary else None)
-        self.ledger = Ledger(runtime / "reports.sqlite3")
+        self.ledger = persistence or _SessionPersistence()
+        self.detection_store = detection_store or _InMemoryDetectionStore()
+        self._last_snapshot_saved = 0.0
         self.snapshot = {}
         self.error = None
         self.event_refs = {}
         self.phase = Phase.READY
 
     def _evidence_store(self) -> EvidenceStore:
-        return EvidenceStore(self.ledger.path.parent)
+        return EvidenceStore(self.runtime)
 
     def _detection_store(self) -> DetectionStore:
-        return DetectionStore(self.ledger.path.parent / "detections.sqlite3")
+        return self.detection_store
 
     def _report_context(self) -> dict:
         occ = self.metadata.get("occurrence") if isinstance(self.metadata.get("occurrence"), dict) else {}
@@ -253,15 +326,11 @@ class Session:
 
     def write(self, value):
         self.snapshot = dict(value, **self.metadata, lifecycle=self.phase.value)
-        with NamedTemporaryFile(mode="w", dir=self.runtime, delete=False) as tmp:
-            json.dump(self.snapshot, tmp, allow_nan=False)
-        Path(tmp.name).replace(self.runtime / "latest.json")
         if self.phase in (Phase.RUNNING, Phase.COMPLETED, Phase.FAILED, Phase.CANCELLED):
-            try:
+            now = monotonic()
+            if self.phase != Phase.RUNNING or now - self._last_snapshot_saved >= 1.0:
                 self.ledger.save_session(self.snapshot)
-            except OSError:
-                if self.phase not in (Phase.FAILED, Phase.CANCELLED):
-                    raise
+                self._last_snapshot_saved = now
         if self.on_publish is not None:
             self.on_publish(self.snapshot)
 

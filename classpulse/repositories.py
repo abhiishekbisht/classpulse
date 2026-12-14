@@ -1,0 +1,166 @@
+"""Bounded SQLAlchemy repositories for the active ClassPulse Studio workflow."""
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .database import get_engine
+from .models import AnalysisOutput, AnalysisSession, Observation, Recording
+
+
+def _sid(value: str | uuid.UUID) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(value)
+
+
+class StudioRepository:
+    def __init__(self):
+        self.engine = get_engine()
+
+    def create_recording(self, *, name: str, path: Path, checksum: str, size: int, source: str = "uploaded", local_test_permitted: bool = False, original_filename: str | None = None) -> tuple[Recording, bool]:
+        with Session(self.engine, expire_on_commit=False) as db, db.begin():
+            existing = db.scalar(select(Recording).where(Recording.storage_path == str(path)))
+            if existing is None and source == "uploaded":
+                existing = db.scalar(select(Recording).where(Recording.checksum_sha256 == checksum,
+                                                              Recording.ingestion_source == source))
+            if existing:
+                return existing, True
+            item = Recording(original_filename=original_filename or name, storage_path=str(path), checksum_sha256=checksum,
+                             file_size_bytes=size, ingestion_source=source,
+                             source_category=("application_generated_test" if source == "application_generated_test"
+                                              else "local_test_permitted" if local_test_permitted
+                                              else "institutional_pending"))
+            db.add(item)
+            db.flush()
+            db.refresh(item)
+            return item, False
+
+    def get_recording(self, ident: str) -> Recording | None:
+        with Session(self.engine) as db:
+            return db.scalar(select(Recording).where(Recording.id == _sid(ident)))
+
+    def list_recordings(self) -> list[Recording]:
+        with Session(self.engine) as db:
+            return list(db.scalars(select(Recording).order_by(Recording.created_at.desc())))
+
+    def save_validation(self, ident: str, result: dict) -> None:
+        from sqlalchemy.orm import Session
+        with Session(self.engine) as db, db.begin():
+            row = db.get(Recording, _sid(ident))
+            if row is None:
+                raise KeyError(ident)
+            row.validation_data = result
+            row.validation_status = "valid" if result.get("valid") else "invalid"
+            row.duration_seconds = result.get("duration")
+            row.width = result.get("width")
+            row.height = result.get("height")
+            row.source_fps = result.get("frame_rate")
+
+    def validation(self, ident: str) -> dict:
+        row = self.get_recording(ident)
+        return dict(row.validation_data or {}) if row else {}
+
+    def create_analysis(self, session_id: str, recording_id: str, model_profile: str = "hybrid_g") -> None:
+        with Session(self.engine) as db, db.begin():
+            db.add(AnalysisSession(id=_sid(session_id), recording_id=_sid(recording_id), source_type="upload",
+                                   lifecycle_status="CREATED", model_profile=model_profile))
+
+    def save_snapshot(self, snapshot: dict) -> None:
+        from sqlalchemy.orm import Session
+        with Session(self.engine) as db, db.begin():
+            row = db.get(AnalysisSession, _sid(snapshot["session_id"]))
+            if row is None:
+                row = AnalysisSession(id=_sid(snapshot["session_id"]), source_type="upload", model_profile="hybrid_g")
+                db.add(row)
+            status = snapshot.get("lifecycle", "CREATED")
+            row.lifecycle_status = status
+            duration = float(snapshot.get("duration", 0.0) or 0.0)
+            elapsed = float(snapshot.get("elapsed", 0.0) or 0.0)
+            row.analysis_progress = min(1.0, max(0.0, elapsed / duration)) if duration > 0 else 0.0
+            row.error_message = snapshot.get("error")
+            row.snapshot = snapshot
+            if status in {"RUNNING", "COMPLETED", "FAILED", "CANCELLED"} and row.started_at is None:
+                row.started_at = datetime.now(timezone.utc)
+            if status in {"COMPLETED", "FAILED", "CANCELLED"}:
+                row.completed_at = datetime.now(timezone.utc)
+
+    def append_observations(self, session_id: str, rows: list[dict]) -> None:
+        if not rows:
+            return
+        with self.engine.begin() as conn:
+            values = []
+            for item in rows:
+                detections = item.get("detections") or []
+                primary = detections[0] if detections else {}
+                box = primary.get("bbox") or primary.get("box_xyxy") or primary.get("xyxy") or [None] * 4
+                role = "teacher" if item.get("role_confirmed") else item.get("teacher_present")
+                evidence = {key: item.get(key) for key in ("candidate_count", "observation_state", "camera_health", "confidence_color")}
+                values.append(dict(
+                    analysis_session_id=_sid(session_id), source_frame_index=int(item["seq"]),
+                    source_timestamp_seconds=item.get("source_video_seconds"), elapsed_seconds=float(item.get("elapsed", 0)),
+                    track_id=primary.get("track_id"),
+                    width=item.get("frame_width"), height=item.get("frame_height"),
+                    detections=detections, teacher_present=item.get("teacher_present"),
+                    detector_confidence=item.get("confidence"), confidence_percent=item.get("confidence_percent"),
+                    confidence_color=item.get("confidence_color"), candidate_count=int(item.get("candidate_count", 0)),
+                    role_confirmed=bool(item.get("role_confirmed")), observation_state=item.get("observation_state"),
+                    camera_health=item.get("camera_health"), teaching_role_state=role,
+                    bbox_x1=box[0], bbox_y1=box[1], bbox_x2=box[2], bbox_y2=box[3],
+                    heuristic_evidence=evidence, observation_type="sampled_frame"))
+            from sqlalchemy.dialects.postgresql import insert
+            stmt = insert(Observation).values(values)
+            stmt = stmt.on_conflict_do_update(index_elements=["analysis_session_id", "source_frame_index"],
+                set_={key: getattr(stmt.excluded, key) for key in values[0] if key not in {"analysis_session_id", "source_frame_index"}})
+            conn.execute(stmt)
+
+    def observation_count(self, session_id: str) -> int:
+        from sqlalchemy import func
+        with self.engine.connect() as conn:
+            return int(conn.scalar(select(func.count()).select_from(Observation).where(Observation.analysis_session_id == _sid(session_id))) or 0)
+
+    def analysis_snapshot(self, session_id: str) -> dict | None:
+        with Session(self.engine) as db:
+            row = db.scalar(select(AnalysisSession).where(AnalysisSession.id == _sid(session_id)))
+            return dict(row.snapshot) if row and row.snapshot else None
+
+    def list_analyses(self, limit: int = 100) -> list[dict]:
+        with Session(self.engine) as db:
+            rows = db.scalars(select(AnalysisSession).order_by(AnalysisSession.created_at.desc()).limit(limit))
+            return [dict(id=row.id.hex, recording_id=row.recording_id.hex if row.recording_id else None,
+                         lifecycle_status=row.lifecycle_status, model_profile=row.model_profile,
+                         analysis_progress=row.analysis_progress, started_at=row.started_at.isoformat() if row.started_at else None,
+                         completed_at=row.completed_at.isoformat() if row.completed_at else None,
+                         error_message=row.error_message, created_at=row.created_at.isoformat()) for row in rows]
+
+    def observations(self, session_id: str, *, start: float = 0, end: float | None = None, limit: int = 200, target: float | None = None, tolerance: float = .75) -> list[dict]:
+        from sqlalchemy import and_, func
+        stmt = select(Observation).where(Observation.analysis_session_id == _sid(session_id))
+        if target is not None:
+            stmt = stmt.where(Observation.source_timestamp_seconds.is_not(None),
+                              func.abs(Observation.source_timestamp_seconds - target) <= tolerance)
+            stmt = stmt.order_by(func.abs(Observation.source_timestamp_seconds - target)).limit(1)
+        else:
+            stmt = stmt.where(Observation.elapsed_seconds >= start)
+            if end is not None:
+                stmt = stmt.where(Observation.elapsed_seconds <= end)
+            stmt = stmt.order_by(Observation.elapsed_seconds).limit(max(1, min(limit, 20000)))
+        with Session(self.engine) as db:
+            return [dict(seq=r.source_frame_index, elapsed=r.elapsed_seconds, source_video_seconds=r.source_timestamp_seconds,
+                         frame_width=r.width, frame_height=r.height, teacher_present=r.teacher_present,
+                         confidence=r.detector_confidence, confidence_percent=r.confidence_percent,
+                         confidence_color=r.confidence_color, candidate_count=r.candidate_count,
+                         role_confirmed=r.role_confirmed, observation_state=r.observation_state,
+                         camera_health=r.camera_health, detections=r.detections or []) for r in db.scalars(stmt)]
+
+    def add_output(self, session_id: str, output_type: str, path: Path) -> None:
+        checksum = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        from sqlalchemy.orm import Session
+        with Session(self.engine) as db, db.begin():
+            db.add(AnalysisOutput(analysis_session_id=_sid(session_id), output_type=output_type,
+                                  local_file_path=str(path), file_size_bytes=path.stat().st_size if path.is_file() else 0,
+                                  checksum_sha256=checksum))

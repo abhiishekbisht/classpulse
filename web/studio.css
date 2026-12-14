@@ -112,7 +112,7 @@ svg {
   font-size: 12px;
 }
 
-.legacy-link {
+.download-link {
   color: var(--cp-muted);
   text-decoration: none;
   padding: 7px 12px;
@@ -121,7 +121,7 @@ svg {
   transition: color var(--cp-transition), border-color var(--cp-transition);
 }
 
-.legacy-link:hover {
+.download-link:hover {
   color: var(--cp-text);
   border-color: #3d424a;
 }
@@ -592,7 +592,7 @@ dialog p {
     gap: 6px;
   }
 
-  .legacy-link,
+  .download-link,
   .studio-header button {
     padding: 6px 9px;
     font-size: 11px;

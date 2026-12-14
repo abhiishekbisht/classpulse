@@ -6,15 +6,13 @@ import hashlib
 import json
 import os
 import shutil
-import sqlite3
 import tempfile
 import threading
 import uuid
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 
-from .recording_authorization import GENERATED, open_private_file, recording_access
+from .recording_authorization import GENERATED, is_previously_restricted, open_private_file, recording_access
 from .recording_video import fingerprint, inspect_video, write_blank_mp4
 
 
@@ -91,8 +89,6 @@ class UploadCoordinator:
             return {"active": self._active, "reserved_bytes": sum(self._reservations.values())}
 
 
-RECORDS = """SELECT r.*, v.result FROM recordings r
-             LEFT JOIN recording_validations v ON r.id=v.recording_id"""
 EXTENSIONS = {'.mp4', '.mov', '.avi', '.mkv'}
 
 class RecordingCatalog:
@@ -102,15 +98,8 @@ class RecordingCatalog:
         self.roots = [self.root / x for x in ('recording', 'recordings', 'private-data/recording', 'private-data/recordings')]
         self.uploads = self.root / 'private-data' / 'recordings' / 'uploads'
         self.generated = self.root / 'private-data' / 'generated-recordings'
-        self.db = self.runtime / 'recordings.sqlite3'
-
-    def connect(self):
-        self.runtime.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(self.db)
-        db.row_factory = sqlite3.Row
-        db.execute('CREATE TABLE IF NOT EXISTS recordings (id TEXT PRIMARY KEY, path TEXT UNIQUE, name TEXT, size INTEGER, checksum TEXT, source TEXT, created TEXT)')
-        db.execute('CREATE TABLE IF NOT EXISTS recording_validations (recording_id TEXT PRIMARY KEY, result TEXT NOT NULL)')
-        return db
+        from .repositories import StudioRepository
+        self.repository = StudioRepository()
 
     def _open(self, row):
         path = Path(row["path"])
@@ -121,7 +110,7 @@ class RecordingCatalog:
 
     def public(self, row):
         access = recording_access(self.root, row)
-        result = json.loads(row["result"]) if row["result"] else {}
+        result = row.get("result") or {}
         status = "awaiting_validation" if access.purposes else "blocked"
         message = access.detail
         if "media_validation" in access.purposes:
@@ -147,38 +136,30 @@ class RecordingCatalog:
         width, height = result.get("width"), result.get("height")
         return dict(id=row["id"], filename=row["name"], display_name=row["name"], size=row["size"],
                     checksum=row["checksum"] or result.get("checksum"), source_category=access.category,
-                    ingestion_source=row["source"], discovered_at=row["created"],
+                    ingestion_source=row["source"], discovered_at=row["created"].isoformat() if hasattr(row["created"], "isoformat") else row["created"],
                     authorization_status=access.status, authorization_detail=access.detail,
                     can_validate="media_validation" in access.purposes,
                     can_analyze=access.allows_lecture and status == "validated",
                     can_play="local_playback" in access.purposes and status == "validated",
                     can_retain_evidence=access.allows_evidence_capture and status == "validated",
-                    can_diagnose_exam=access.allows_exam_diagnostics and status == "validated",
                     processing_status=status, recording_type="blank fixture" if row["source"] == GENERATED else access.recording_kind,
                     resolution=[width, height] if width and height else None, validation=message,
                     **{key: result.get(key) for key in fields})
 
-    def add(self, path, source, checksum=None):
-        if source not in {"uploaded", "discovered"}:
-            raise ValueError("Generated recordings must originate from the local fixture generator.")
-        return self._insert(Path(path), source, checksum)
+    def add(self, path, source, checksum=None, *, local_test_permitted=False, original_filename=None):
+        if source not in {"uploaded", "discovered", GENERATED}:
+            raise ValueError("Recording source is not supported.")
+        if is_previously_restricted(self.root, checksum):
+            raise RecordingError(403, "This recording was restricted before the application reset and cannot be unlocked by local test confirmation.")
+        return self._insert(Path(path), source, checksum, local_test_permitted=local_test_permitted,
+                            original_filename=original_filename)
 
-    def _insert(self, path, source, checksum):
-        duplicate = False
-        with self.connect() as db:
-            old = db.execute('SELECT id FROM recordings WHERE path=?', (str(path),)).fetchone()
-            if old is None and source == "uploaded":
-                old = db.execute('SELECT id FROM recordings WHERE checksum=? AND source=?',
-                                 (checksum, source)).fetchone()
-                duplicate = old is not None
-            if old:
-                ident = old["id"]
-            else:
-                ident = uuid.uuid4().hex
-                db.execute('INSERT INTO recordings VALUES (?,?,?,?,?,?,?)',
-                           (ident, str(path), path.name, path.stat().st_size, checksum, source,
-                            datetime.now(timezone.utc).isoformat()))
-        return self.get(ident), duplicate
+    def _insert(self, path, source, checksum, *, local_test_permitted=False, original_filename=None):
+        item, duplicate = self.repository.create_recording(name=path.name, path=path, checksum=checksum or "",
+                                                            size=path.stat().st_size, source=source,
+                                                            local_test_permitted=local_test_permitted,
+                                                            original_filename=original_filename)
+        return self.get(item.id.hex), duplicate
 
     def generate_blank(self):
         if self.generated.resolve() != self.generated:
@@ -216,13 +197,21 @@ class RecordingCatalog:
                         return count
         return count
 
+    @staticmethod
+    def _as_row(item):
+        return dict(id=item.id.hex, path=item.storage_path, name=item.original_filename, size=item.file_size_bytes,
+                    checksum=item.checksum_sha256, source=item.ingestion_source, created=item.created_at,
+                    result=item.validation_data or {}, source_category=item.source_category)
+
     def list(self):
-        with self.connect() as db:
-            return [self.public(row) for row in db.execute(RECORDS + ' ORDER BY r.created DESC')]
+        return [self.public(self._as_row(row)) for row in self.repository.list_recordings()]
 
     def _row(self, ident):
-        with self.connect() as db:
-            return db.execute(RECORDS + ' WHERE r.id=?', (ident,)).fetchone()
+        try:
+            item = self.repository.get_recording(ident)
+        except (ValueError, TypeError, AttributeError):
+            return None
+        return self._as_row(item) if item else None
 
     def get(self, ident):
         row = self._row(ident)
@@ -261,14 +250,13 @@ class RecordingCatalog:
             if fingerprint(stream) != before:
                 raise RecordingError(409, "Recording changed during validation. Retry with a stable file.")
             result.update(checksum=checksum, fingerprint=before)
-            with self.connect() as db:
-                db.execute('INSERT OR REPLACE INTO recording_validations VALUES (?,?)', (ident, json.dumps(result)))
+            self.repository.save_validation(ident, result)
         return self.get(ident)
 
     @contextmanager
     def analysis(self, ident):
         with self._authorized(ident, "lecture_analysis") as (row, stream, access):
-            result = json.loads(row["result"]) if row["result"] else {}
+            result = row.get("result") or {}
             if not result.get("valid") or result["checksum"] != access.checksum:
                 raise RecordingError(409, "Validate the approved recording before analysis.")
 
@@ -290,7 +278,7 @@ class RecordingCatalog:
         with self._authorized(ident, "exam_diagnostics") as (row, stream, access):
             if not access.allows_exam_diagnostics:
                 raise RecordingError(403, "Exam diagnostic inference requires exam_diagnostics authorization.")
-            result = json.loads(row["result"]) if row["result"] else {}
+            result = row.get("result") or {}
             if not result.get("valid") or result["checksum"] != access.checksum:
                 raise RecordingError(409, "Validate the approved recording before running exam diagnostics.")
 
@@ -318,7 +306,7 @@ class RecordingCatalog:
     @contextmanager
     def media(self, ident):
         with self._authorized(ident, "local_playback") as (row, stream, access):
-            result = json.loads(row["result"]) if row["result"] else {}
+            result = row.get("result") or {}
             if (not result.get("valid") or result["checksum"] != access.checksum
                     or result["fingerprint"] != fingerprint(stream)):
                 raise RecordingError(409, "Validate the current recording successfully before playback.")

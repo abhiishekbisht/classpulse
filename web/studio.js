@@ -67,7 +67,6 @@ function stopWebcamInference(keepPreview = true) {
   appState.lastWebcamDets = [];
   const c = $('studio-overlay');
   c.getContext('2d').clearRect(0, 0, c.width, c.height);
-  fetch('/api/webcam/stop', { method: 'POST' }).catch(() => {});
   if (!keepPreview && appState.mediaStream) {
     appState.mediaStream.getTracks().forEach(t => t.stop());
     appState.mediaStream = null;
@@ -132,8 +131,8 @@ function configureSource(kind) {
 
   const cfg = {
     upload: ['ic-film', 'ic-upload', 'Drop your classroom video here', 'Choose an MP4, MOV, AVI or MKV recording to upload and inspect.', 'Choose video'],
-    feed: ['ic-feed', 'ic-feed', 'Connect a live feed', 'Live RTSP stream analysis is not yet active in Phase 1. Enter an address to check format.', 'Check feed connection'],
-    cam: ['ic-cam', 'ic-cam', 'Use your webcam', 'Preview your device camera locally and run Hybrid G detection (5 FPS · MPS).', 'Enable webcam'],
+    feed: ['ic-feed', 'ic-feed', 'Live feed', 'Live feed analysis is not implemented yet. Use Upload video for analysis.', 'Not implemented'],
+    cam: ['ic-cam', 'ic-cam', 'Webcam preview', 'Browser camera preview is available locally; webcam analysis is not implemented yet.', 'Preview webcam'],
   }[kind];
 
   $('source-icon').setAttribute('href', `#${cfg[0]}`);
@@ -189,39 +188,23 @@ async function refreshHealth() {
   }
 }
 
-async function refreshRecordingsAndTimetable() {
+async function refreshRecordings() {
   try {
-    const [recRes, ttRes] = await Promise.all([fetch('/api/recordings'), fetch('/api/timetable')]);
-    const recJson = await recRes.json();
-    const ttJson = await ttRes.json();
-
-    const sel = $('existing-recording');
-    const prev = sel.value;
-    sel.innerHTML = '<option value="">Or select existing recording…</option>';
-    for (const r of (recJson.recordings || [])) {
-      const opt = document.createElement('option');
-      opt.value = r.id;
-      const scope = r.can_analyze ? 'authorized' : (r.authorization_status || 'pending');
-      opt.textContent = `${r.filename || r.id.slice(0, 8)} (${scope})`;
-      sel.append(opt);
+    const response = await fetch('/api/recordings');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Could not load recordings');
+    const select = $('existing-recording');
+    const previous = select.value;
+    select.innerHTML = '<option value="">Or select existing recording…</option>';
+    for (const row of (data.recordings || [])) {
+      const option = document.createElement('option');
+      option.value = row.id;
+      const scope = row.can_analyze ? 'validated' : (row.authorization_status || 'restricted');
+      option.textContent = `${row.filename || row.id.slice(0, 8)} (${scope})`;
+      select.append(option);
     }
-    if (prev) sel.value = prev;
-
-    const occSel = $('studio-occurrence');
-    const prevOcc = occSel.value;
-    occSel.innerHTML = '<option value="">Select scheduled lecture…</option>';
-    const rows = Array.isArray(ttJson) ? ttJson : (ttJson.entries || []);
-    for (const row of rows) {
-      if (row.monitoring_mode === 'recorded_neural' || row.source) {
-        const opt = document.createElement('option');
-        opt.value = row.lecture_id;
-        opt.textContent = `${row.date || ''} ${row.start || ''} · ${row.room || row.lecture_id}`.trim();
-        occSel.append(opt);
-      }
-    }
-    occSel.hidden = occSel.options.length <= 1;
-    if (prevOcc) occSel.value = prevOcc;
-    return recJson.recordings || [];
+    if (previous) select.value = previous;
+    return data.recordings || [];
   } catch (_) {
     return [];
   }
@@ -261,7 +244,7 @@ function applyRecordingRow(row) {
   if (!isValidated) {
     $('validate-btn').hidden = false;
     $('monitor-start').disabled = true;
-    setUIState('video_selected', 'Validate the authorized recording before running analysis.');
+    setUIState('video_selected', 'Automatic video validation is required before analysis.');
   } else {
     $('validate-btn').hidden = true;
     $('monitor-start').disabled = !row.can_analyze;
@@ -271,8 +254,12 @@ function applyRecordingRow(row) {
 
 function uploadFile(file) {
   if (!file) return;
-  if (!file.type.startsWith('video/') && !/\.(mp4|mov|avi|mkv|webm)$/i.test(file.name)) {
+  if (!file.type.startsWith('video/') && !/\.(mp4|mov|avi|mkv)$/i.test(file.name)) {
     setUIState('no_data', 'Choose a supported video file (MP4, MOV, AVI, MKV).');
+    return;
+  }
+  if (!window.confirm('Confirm that you have permission to use this video as local test footage. Previously restricted institutional footage remains unavailable.')) {
+    setUIState('no_source', 'Upload cancelled.');
     return;
   }
   clearMedia();
@@ -284,6 +271,7 @@ function uploadFile(file) {
 
   const form = new FormData();
   form.append('file', file);
+  form.append('permitted_local_test', 'true');
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/recordings/upload');
   xhr.upload.onprogress = e => {
@@ -302,9 +290,10 @@ function uploadFile(file) {
       return;
     }
     const payload = JSON.parse(xhr.responseText);
-    const list = await refreshRecordingsAndTimetable();
-    const match = list.find(r => r.id === payload.id) || payload;
+    const list = await refreshRecordings();
+    const match = list.find(r => r.id === (payload.recording || {}).id) || payload.recording;
     applyRecordingRow(match);
+    await validateCurrent();
   };
   xhr.onerror = () => {
     $('upload-progress-track').hidden = true;
@@ -321,7 +310,7 @@ async function validateCurrent() {
     const res = await fetch(`/api/recordings/${encodeURIComponent(appState.recordingId)}/validate`, { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || `Validation failed (${res.status})`);
-    await refreshRecordingsAndTimetable();
+    await refreshRecordings();
     applyRecordingRow(data);
   } catch (err) {
     setUIState('no_data', err.message);
@@ -403,10 +392,10 @@ function updateMetricsFromSession(s) {
   const perf = s.performance || {};
   const frame = s.frame || {};
   const roleStatus = (s.role_decision && s.role_decision.status) || '';
-  const cov = perf.observation_coverage != null ? `${Math.round(perf.observation_coverage * 100)}%` : '—';
-  $('metric-progress').textContent = s.lifecycle === 'COMPLETED'
-    ? `${perf.frames_processed ?? 0} frames (${cov})`
-    : `${perf.frames_processed ?? 0} frames`;
+  const duration = Number(s.duration_seconds ?? s.duration ?? 0);
+  const elapsed = Number(s.elapsed_seconds ?? s.elapsed ?? 0);
+  const progress = duration > 0 ? Math.min(100, Math.round((elapsed / duration) * 100)) : null;
+  $('metric-progress').textContent = `${perf.frames_processed ?? 0} frames${progress == null ? '' : ` (${progress}%)`}`;
   $('metric-people').textContent = String((frame.detections || []).length);
 
   if (frame.camera_health === 'no_data') {
@@ -440,93 +429,9 @@ function updateMetricsFromSession(s) {
   }
 }
 
-async function captureAndSendWebcamFrame() {
-  if (!appState.camTimer || appState.camInFlight || appState.sourceKind !== 'cam') return;
-  const v = $('studio-video');
-  if (!v.videoWidth || !v.videoHeight || v.paused || v.ended) return;
-
-  const scale = Math.min(1.0, 640 / Math.max(v.videoWidth, v.videoHeight));
-  const tw = Math.max(64, Math.round(v.videoWidth * scale));
-  const th = Math.max(64, Math.round(v.videoHeight * scale));
-  if (!appState.camOffscreen) appState.camOffscreen = document.createElement('canvas');
-  const off = appState.camOffscreen;
-  if (off.width !== tw || off.height !== th) {
-    off.width = tw;
-    off.height = th;
-  }
-  off.getContext('2d').drawImage(v, 0, 0, tw, th);
-
-  appState.camInFlight = true;
-  const ctrl = new AbortController();
-  appState.camAbort = ctrl;
-  try {
-    const blob = await new Promise(resolve => off.toBlob(resolve, 'image/jpeg', 0.82));
-    if (!blob || !appState.camTimer) return;
-    const seq = ++appState.camSeq;
-    const clientTs = (performance.now() - appState.camStartedAt) / 1000.0;
-    const fd = new FormData();
-    fd.append('file', blob, 'frame.jpg');
-    fd.append('client_ts', clientTs.toFixed(3));
-    fd.append('seq', String(seq));
-    const res = await fetch('/api/webcam/frame', { method: 'POST', body: fd, signal: ctrl.signal });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Webcam inference error (${res.status})`);
-    }
-    const data = await res.json();
-    if (!appState.camTimer || data.dropped) return;
-
-    const st = data.status || {};
-    appState.lastWebcamDets = data.detections || [];
-    $('studio-stage').style.aspectRatio = `${data.frame_width} / ${data.frame_height}`;
-    drawDetections(appState.lastWebcamDets, data.frame_width, data.frame_height, appState.camMirrored);
-    $('metric-people').textContent = String(data.person_count ?? 0);
-    $('metric-role').textContent = data.candidate_count > 0
-      ? `Candidate (${data.candidate_count})`
-      : (data.person_count > 0 ? 'Person only' : 'None');
-    $('metric-progress').textContent = `${st.frames_analyzed ?? 0} frames (${st.effective_fps ?? 0} FPS)`;
-    $('metric-time').textContent = `${clientTs.toFixed(1)}s`;
-    if (data.candidate_count > 0) {
-      setUIState('uncertain_teaching_role', `Hybrid G (${st.actual_device_teacher || 'mps'} · ${st.last_latency_ms} ms): candidate detected; unverified webcam.`);
-    } else {
-      setUIState('processing', `Hybrid G (${st.actual_device_teacher || 'mps'} · ${st.last_latency_ms} ms)`);
-    }
-  } catch (err) {
-    if (err && err.name === 'AbortError') return;
-    stopWebcamInference(true);
-    $('monitor-stop').hidden = true;
-    $('monitor-start').disabled = !appState.mediaStream;
-    setUIState('model_error', err.message || 'Webcam inference failed.');
-  } finally {
-    appState.camInFlight = false;
-  }
-}
-
 async function startWebcamAnalysis() {
-  if (!appState.mediaStream) return;
   $('monitor-start').disabled = true;
-  $('monitor-stop').hidden = false;
-  $('monitor-stop').disabled = false;
-  setUIState('processing', 'Starting Hybrid G webcam worker (640px · 5 FPS · MPS)…');
-  try {
-    const camSel = $('webcam-device');
-    const camLabel = camSel.options[camSel.selectedIndex]?.textContent || 'Default camera';
-    const res = await fetch('/api/webcam/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ device: 'mps', camera_label: camLabel }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || `Webcam start failed (${res.status})`);
-    appState.camSeq = 0;
-    appState.camStartedAt = performance.now();
-    appState.camTimer = setInterval(captureAndSendWebcamFrame, 200);
-    captureAndSendWebcamFrame();
-  } catch (err) {
-    $('monitor-stop').hidden = true;
-    $('monitor-start').disabled = false;
-    setUIState('model_error', err.message);
-  }
+  setUIState('no_data', 'Webcam analysis is not implemented yet. Use Upload video for Hybrid G analysis.');
 }
 
 async function startAnalysis() {
@@ -534,11 +439,6 @@ async function startAnalysis() {
     return startWebcamAnalysis();
   }
   if (!appState.recordingId) return;
-  let occId = $('studio-occurrence').value;
-  if (!occId) {
-    setUIState('authorization_required', 'Select a scheduled lecture occurrence (or create one in Advanced console).');
-    return;
-  }
   $('monitor-start').disabled = true;
   $('monitor-stop').hidden = false;
   $('monitor-stop').disabled = false;
@@ -550,7 +450,6 @@ async function startAnalysis() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         recording_id: appState.recordingId,
-        occurrence_id: occId,
         device: 'mps',
         profile: 'hybrid_g',
       }),
@@ -644,12 +543,7 @@ $('choose-btn').addEventListener('click', async () => {
     return;
   }
   if (appState.sourceKind === 'feed') {
-    const url = $('stream-url').value.trim();
-    if (!url || !/^(rtsp|rtsps|https?):\/\//i.test(url)) {
-      setUIState('connection_failed', 'Enter a valid RTSP or HTTP(S) camera URL.');
-      return;
-    }
-    setUIState('connection_failed', 'Live IP feed inference is not enabled in Phase 1; use Upload video for neural analysis.');
+    setUIState('no_data', 'Live feed analysis is not implemented yet. Use Upload video for Hybrid G analysis.');
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -691,7 +585,8 @@ $('choose-btn').addEventListener('click', async () => {
     $('file-label').textContent = $('webcam-device').options[$('webcam-device').selectedIndex]?.textContent || 'Device camera';
     await v.play();
     $('monitor-start').disabled = false;
-    setUIState('ready_for_analysis', 'Webcam preview active. Click Start analysis to run Hybrid G (5 FPS · MPS).');
+    $('monitor-start').disabled = true;
+    setUIState('no_data', 'Webcam preview is local only. Webcam analysis is not implemented yet.');
   } catch (err) {
     const denied = err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
     setUIState(denied ? 'camera_permission_denied' : 'camera_disconnected', `Camera error: ${err.message || err.name}`);
@@ -731,7 +626,7 @@ $('video-file').addEventListener('change', () => uploadFile($('video-file').file
 $('existing-recording').addEventListener('change', async () => {
   const id = $('existing-recording').value;
   if (!id) return;
-  const list = await refreshRecordingsAndTimetable();
+  const list = await refreshRecordings();
   const row = list.find(r => r.id === id);
   if (row) applyRecordingRow(row);
 });
@@ -765,4 +660,4 @@ window.addEventListener('pagehide', clearMedia);
 
 configureSource('upload');
 refreshHealth();
-refreshRecordingsAndTimetable();
+refreshRecordings();

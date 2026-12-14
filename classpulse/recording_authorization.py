@@ -18,6 +18,18 @@ PURPOSES = {
     "exam_diagnostics",
 }
 GENERATED = "application_generated_test"
+RESTRICTED_DIGESTS = "private-data/recording-authorizations/previously-restricted.sha256"
+
+
+def is_previously_restricted(root, checksum: str | None) -> bool:
+    if not checksum:
+        return False
+    path = Path(root) / RESTRICTED_DIGESTS
+    try:
+        return checksum.lower() in {line.strip().lower() for line in path.read_text().splitlines()
+                                    if line.strip() and not line.lstrip().startswith("#")}
+    except FileNotFoundError:
+        return False
 
 
 @contextmanager
@@ -74,9 +86,17 @@ class Access:
 
 
 def recording_access(root, row):
+    if is_previously_restricted(root, row["checksum"]):
+        return Access("institutional_pending", "pending",
+                      "This recording was restricted before the application reset; local test confirmation cannot unlock it.")
     if row["source"] == GENERATED:
         return Access(GENERATED, "generated", "Created by the local blank-video generator.",
                       row["checksum"], frozenset(PURPOSES), "generated_fixture", retention_days=7)
+
+    if row.get("source_category") == "local_test_permitted":
+        return Access("local_test_permitted", "local_test", "Permitted local test footage.",
+                      row["checksum"], frozenset({"media_validation", "local_playback", "lecture_analysis"}),
+                      "lecture")
 
     folder = root / "private-data" / "recording-authorizations"
     pending = "institutional_pending"
