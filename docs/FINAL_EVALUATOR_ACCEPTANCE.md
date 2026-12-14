@@ -42,3 +42,8 @@ Executed using actual `E02` + `yolo11n` + `UltralyticsByteTrackAdapter` + `Teach
    - **Timetable:** Schedule a dated or recurring lecture and click `Use in Studio`.
    - **Studio:** Analyze via `Upload video` (with optional `recording_offset_seconds`), `Live feed` (`rtsp://127.0.0.1:8554/classroom`), or `Webcam`, and monitor the `Lecture status` card.
    - **Reports:** Filter and review auto-generated `Exception Reports` (PDF/CSV/JSON) and inspect `Lecture History` + `Download Daily PDF / CSV`.
+
+## 5. Phase 4.2 Independent Accuracy Validation Status
+- **Blocker:** Independent human-labeled ground truth (`reviewed: true`, pixel `teacher_boxes`, `verified_absent`, and ground-truth arrival/departure timestamps) is unavailable in `private-data/external-testing/annotations/`.
+- **Prepared Unseen Annotation Workflow:** Added [prepare_unseen_annotation_template.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/prepare_unseen_annotation_template.py) and generated `private-data/external-testing/annotations/unseen_pending_review/MIT18_06SC_110526_B2_300k_annotation_template.json` (61 frames @ 1 FPS, `reviewed: false`) for human annotation, paired with [accuracy.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/accuracy.py).
+- **Rule Consistency Verified:** Temporary departures and subsequent returns (`early_departure:1` updated with `return_at`, `early_departure:2`, `below_75_presence`) are verified consistent with evaluator rules in `phase41_neural_lifecycle.json` and `tests/test_presence_departure_phase37.py`.
