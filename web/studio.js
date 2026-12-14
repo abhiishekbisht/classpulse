@@ -54,6 +54,9 @@ function setUIState(key, detail) {
   const dot = $('state-dot');
   box.className = `status-box ${meta.tone}`.trim();
   dot.className = `dot ${meta.tone}`.trim();
+  const stateDetail = $('state-detail');
+  stateDetail.hidden = key !== 'authorization_required';
+  stateDetail.textContent = key === 'authorization_required' ? (detail || '') : '';
   if (detail) $('status-message').textContent = detail;
 }
 
@@ -296,6 +299,7 @@ function uploadFile(file) {
     if (xhr.status < 200 || xhr.status >= 300) {
       let msg = `Upload failed (${xhr.status})`;
       try { msg = JSON.parse(xhr.responseText).detail || msg; } catch (_) {}
+      if (xhr.status === 403) msg += ' Choose a different permitted test video. This file needs separate permission review before it can be analyzed.';
       setUIState(xhr.status === 403 ? 'authorization_required' : 'connection_failed', msg);
       return;
     }

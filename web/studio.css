@@ -476,6 +476,13 @@ p {
 .status-box.warn { border-color: rgba(229, 188, 101, 0.4); background: var(--cp-warning-bg); }
 .status-box.err { border-color: rgba(239, 125, 125, 0.45); background: var(--cp-danger-bg); }
 
+.status-detail {
+  margin: -6px 0 14px;
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .metric {
   padding: 11px 0;
   display: flex;
