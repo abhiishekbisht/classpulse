@@ -22,3 +22,5 @@ Source of truth: `ClassPulse - Detailed Problem and Requirements.pdf` (Gulzar Gr
 Phase 3.3 webcam and Phase 3.4 live RTSP sessions save timestamped detections and PDF/CSV/JSON report metadata in PostgreSQL (with embedded stream credentials redacted). Streams are processed locally in memory and are not automatically recorded. A webcam or uncalibrated stream view alone cannot establish teacher identity, timetable status, or punctuality.
 
 Phase 4.0 Final Evaluator Acceptance ([FINAL_EVALUATOR_ACCEPTANCE.md](docs/FINAL_EVALUATOR_ACCEPTANCE.md)) verified the complete controlled pipeline (`33` focused tests passing, real-neural `mps` validation, and Chrome E2E on `http://127.0.0.1:8000/`); independent institutional field evaluation remains pending authorized human-annotated classroom ground truth.
+
+Phase 4.4 added URL-based SPA routing (`/studio*`, `/classrooms*`, `/timetable*`, `/reports*`, `/lectures/:id` with `/` -> `/studio`) and validated XLSX/CSV bulk imports with preview, explicit confirmation, and idempotent re-imports.

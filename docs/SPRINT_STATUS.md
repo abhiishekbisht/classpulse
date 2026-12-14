@@ -41,3 +41,7 @@ Engineering and controlled demo workflow **PASS** (`33 passed, 4 subtests passed
 ## Phase 4.1 Final Gap Closure — 14 December 2026
 
 90/70 confidence colour bands (`progressive.py`, `studio.js`, `annotator.py`), naturally ordered extracted frame-folder import (`frame_folder.py`), confirmed-departure uncertainty reclassification, full real-neural `mps` lifecycle (`late_start`, `departure:1`, `return:1`, `departure:2`, `early_end`, `below_75_presence`), exact production policy boundaries (`300s`/`900s`), and live scheduled RTSP monitoring (`rtsp://127.0.0.1:8554/classroom`) are verified (`6` tests passed in `6.35s`, Chrome E2E passed). Independent institutional evaluation remains pending human-annotated unseen classroom ground truth.
+
+## Phase 4.4 Routing & Bulk Imports — 14 December 2026
+
+URL-based SPA routing (`/` → `/studio`, `/studio/*`, `/classrooms*`, `/timetable*`, `/reports*`, `/lectures/:id`) and XLSX/CSV Classroom & Timetable bulk imports (preview, row-level errors, explicit confirmation, idempotent re-imports, and `ScheduledLectureMonitor` integration) are verified (`5` tests passed in `13.17s`, Chrome E2E passed with `0` page errors).

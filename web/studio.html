@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassPulse · Studio</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=41">
-  <link rel="stylesheet" href="/static/studio.css?v=41">
+  <link rel="stylesheet" href="/static/tokens.css?v=44">
+  <link rel="stylesheet" href="/static/studio.css?v=44">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
@@ -248,6 +248,22 @@
           </div>
         </form>
         <div id="cls-msg" class="msg-banner" hidden></div>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--cp-border)">
+          <h3>Bulk import classrooms (XLSX / CSV)</h3>
+          <div class="actions" style="margin:6px 0;font-size:12px">
+            <a href="/api/classrooms/import/template.csv" download style="color:#c0ef80">CSV template</a>
+            <a href="/api/classrooms/import/template.xlsx" download style="color:#c0ef80">XLSX template</a>
+          </div>
+          <input type="file" id="cls-import-file" accept=".csv,.xlsx" style="font-size:12px;margin:6px 0;width:100%">
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--cp-muted);margin:6px 0">
+            <input type="checkbox" id="cls-import-allow-updates"> Allow updating existing classrooms
+          </label>
+          <div class="actions">
+            <button type="button" id="cls-import-preview-btn">Preview import</button>
+            <button type="button" id="cls-import-confirm-btn" class="primary" disabled>Confirm import</button>
+          </div>
+          <div id="cls-import-preview" class="item-list"></div>
+        </div>
         <div id="classroom-list" class="item-list"></div>
       </div>
 
@@ -319,6 +335,20 @@
           <button type="submit" id="tt-save-btn" class="primary">Create schedule</button>
         </form>
         <div id="tt-msg" class="msg-banner" hidden></div>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--cp-border)">
+          <h3>Bulk import timetable (XLSX / CSV)</h3>
+          <div class="actions" style="margin:6px 0;font-size:12px">
+            <a href="/api/timetable/import/template.csv" download style="color:#c0ef80">CSV template</a>
+            <a href="/api/timetable/import/template.xlsx" download style="color:#c0ef80">XLSX template</a>
+          </div>
+          <input type="file" id="tt-import-file" accept=".csv,.xlsx" style="font-size:12px;margin:6px 0;width:100%">
+          <input type="text" id="tt-import-room" placeholder="Default room code (for weekly grid, optional)" style="background:#202226;color:#eee;border:1px solid #36383e;border-radius:8px;padding:7px;font-size:12px;width:100%;margin:4px 0 8px;box-sizing:border-box">
+          <div class="actions">
+            <button type="button" id="tt-import-preview-btn">Preview import</button>
+            <button type="button" id="tt-import-confirm-btn" class="primary" disabled>Confirm import</button>
+          </div>
+          <div id="tt-import-preview" class="item-list"></div>
+        </div>
       </div>
 
       <div class="panel" style="padding:18px">
@@ -436,6 +466,14 @@
     </div>
   </section>
 
-  <script src="/static/studio.js?v=41"></script>
+  <section class="wrap view-section" id="view-not-found" hidden aria-label="Page not found">
+    <div class="panel" style="padding:28px;text-align:center">
+      <h1>404 — Page not found</h1>
+      <p class="hint">The requested ClassPulse route does not exist.</p>
+      <button type="button" class="primary" id="not-found-home-btn">Return to Studio</button>
+    </div>
+  </section>
+
+  <script src="/static/studio.js?v=44"></script>
 </body>
 </html>

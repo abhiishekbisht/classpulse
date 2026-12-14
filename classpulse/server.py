@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -27,6 +27,18 @@ from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
 from .live_feed import LiveFeedManager
 from .classroom_timetable import ClassroomRepository, TimetableRepository
+from .bulk_import import (
+    CLASSROOM_TEMPLATE_HEADERS,
+    CLASSROOM_TEMPLATE_SAMPLE,
+    TIMETABLE_TEMPLATE_HEADERS,
+    TIMETABLE_TEMPLATE_SAMPLE,
+    build_csv_bytes,
+    build_xlsx_bytes,
+    commit_classroom_import,
+    commit_timetable_import,
+    preview_classroom_import,
+    preview_timetable_import,
+)
 from .exception_reports import ExceptionReportRepository
 from .lecture_history import LectureHistoryRepository
 from .punctuality import LecturePunctualityEngine, ScheduledLectureMonitor
@@ -126,6 +138,22 @@ async def upload_content_length_limit(request: Request, call_next):
 
 @app.get("/")
 def index():
+    return RedirectResponse("/studio", status_code=307)
+
+
+@app.get("/studio")
+@app.get("/studio/upload")
+@app.get("/studio/live-feed")
+@app.get("/studio/webcam")
+@app.get("/classrooms")
+@app.get("/classrooms/{item_id}")
+@app.get("/timetable")
+@app.get("/timetable/{item_id}")
+@app.get("/reports")
+@app.get("/reports/history")
+@app.get("/reports/{item_id}")
+@app.get("/lectures/{item_id}")
+def studio_spa(item_id: str | None = None):
     return FileResponse(ROOT / "web/studio.html")
 
 
@@ -782,6 +810,92 @@ def download_consolidated_history(
 @app.get("/api/notifications")
 def list_notifications():
     return {"notifications": LectureHistoryRepository().list_notifications()}
+
+
+@app.get("/api/classrooms/import/template.{extension}")
+def classroom_import_template(extension: str):
+    ext = extension.lower().strip()
+    if ext == "csv":
+        data = build_csv_bytes(CLASSROOM_TEMPLATE_HEADERS, CLASSROOM_TEMPLATE_SAMPLE)
+        return Response(content=data, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="classrooms_template.csv"'})
+    if ext == "xlsx":
+        data = build_xlsx_bytes(CLASSROOM_TEMPLATE_HEADERS, CLASSROOM_TEMPLATE_SAMPLE)
+        return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="classrooms_template.xlsx"'})
+    raise HTTPException(404, "Unsupported template format")
+
+
+@app.post("/api/classrooms/import/preview")
+async def preview_classrooms_upload(file: UploadFile = File(...), column_map: str = Form("")):
+    try:
+        cmap = json.loads(column_map) if column_map.strip() else None
+        return preview_classroom_import(file.filename or "upload.csv", await file.read(), column_map=cmap)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/classrooms/import/confirm")
+async def confirm_classrooms_upload(
+    file: UploadFile = File(...),
+    allow_updates: bool = Form(False),
+    column_map: str = Form(""),
+):
+    try:
+        cmap = json.loads(column_map) if column_map.strip() else None
+        return commit_classroom_import(file.filename or "upload.csv", await file.read(), allow_updates=allow_updates, column_map=cmap)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/timetable/import/template.{extension}")
+def timetable_import_template(extension: str):
+    ext = extension.lower().strip()
+    if ext == "csv":
+        data = build_csv_bytes(TIMETABLE_TEMPLATE_HEADERS, TIMETABLE_TEMPLATE_SAMPLE)
+        return Response(content=data, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="timetable_template.csv"'})
+    if ext == "xlsx":
+        data = build_xlsx_bytes(TIMETABLE_TEMPLATE_HEADERS, TIMETABLE_TEMPLATE_SAMPLE)
+        return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="timetable_template.xlsx"'})
+    raise HTTPException(404, "Unsupported template format")
+
+
+@app.post("/api/timetable/import/preview")
+async def preview_timetable_upload(
+    file: UploadFile = File(...),
+    default_room_code: str = Form(""),
+    default_timezone: str = Form("Asia/Kolkata"),
+    column_map: str = Form(""),
+):
+    try:
+        cmap = json.loads(column_map) if column_map.strip() else None
+        return preview_timetable_import(
+            file.filename or "upload.csv",
+            await file.read(),
+            column_map=cmap,
+            default_room_code=default_room_code.strip() or None,
+            default_timezone=default_timezone.strip() or "Asia/Kolkata",
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/timetable/import/confirm")
+async def confirm_timetable_upload(
+    file: UploadFile = File(...),
+    default_room_code: str = Form(""),
+    default_timezone: str = Form("Asia/Kolkata"),
+    column_map: str = Form(""),
+):
+    try:
+        cmap = json.loads(column_map) if column_map.strip() else None
+        return commit_timetable_import(
+            file.filename or "upload.csv",
+            await file.read(),
+            column_map=cmap,
+            default_room_code=default_room_code.strip() or None,
+            default_timezone=default_timezone.strip() or "Asia/Kolkata",
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/monitor/stop")

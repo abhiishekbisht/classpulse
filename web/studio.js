@@ -720,7 +720,11 @@ function toggleAnnotatedPlayback() {
 }
 
 document.querySelectorAll('.source').forEach(btn => {
-  btn.addEventListener('click', () => configureSource(btn.dataset.source));
+  btn.addEventListener('click', () => {
+    const map = { upload: '/studio/upload', feed: '/studio/live-feed', cam: '/studio/webcam' };
+    if (typeof navigateTo === 'function') navigateTo(map[btn.dataset.source] || '/studio');
+    else configureSource(btn.dataset.source);
+  });
 });
 
 $('choose-btn').addEventListener('click', async () => {
@@ -1081,13 +1085,19 @@ function showBanner(elId, msg, tone = '') {
   el.className = `msg-banner ${tone}`.trim();
 }
 
-function switchView(viewName) {
-  document.querySelectorAll('.nav-tab').forEach(btn => {
+function switchView(viewName, skipPush = false) {
+  document.querySelectorAll('.nav-tab[data-view]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.view === viewName);
   });
   document.querySelectorAll('.view-section').forEach(sec => {
     sec.hidden = sec.id !== `view-${viewName}`;
   });
+  if (!skipPush) {
+    const defaultPaths = { studio: '/studio', classrooms: '/classrooms', timetable: '/timetable', reports: '/reports' };
+    if (defaultPaths[viewName] && window.location.pathname !== defaultPaths[viewName]) {
+      history.pushState({}, '', defaultPaths[viewName]);
+    }
+  }
   if (viewName === 'classrooms') {
     refreshClassrooms();
     refreshCalibrationRecordings();
@@ -1099,7 +1109,7 @@ function switchView(viewName) {
     refreshExceptionReports();
     refreshLectureHistory();
     refreshNotifications();
-  } else {
+  } else if (viewName === 'studio') {
     refreshTimetable();
   }
 }
@@ -1580,17 +1590,18 @@ $('rep-confirm-btn')?.addEventListener('click', () => submitExceptionReview('con
 $('rep-dismiss-btn')?.addEventListener('click', () => submitExceptionReview('dismissed'));
 
 // --- Phase 3.9: Lecture History, Consolidated Downloads & Notifications ---
-function switchReportsSubTab(tab) {
+function switchReportsSubTab(tab, skipPush = true) {
   const isHist = tab === 'history';
   $('rep-tab-exceptions')?.classList.toggle('active', !isHist);
   $('rep-tab-history')?.classList.toggle('active', isHist);
   if ($('rep-pane-exceptions')) $('rep-pane-exceptions').hidden = isHist;
   if ($('rep-pane-history')) $('rep-pane-history').hidden = !isHist;
+  if (!skipPush) history.pushState({}, '', isHist ? '/reports/history' : '/reports');
   if (isHist) refreshLectureHistory();
 }
 
-$('rep-tab-exceptions')?.addEventListener('click', () => switchReportsSubTab('exceptions'));
-$('rep-tab-history')?.addEventListener('click', () => switchReportsSubTab('history'));
+$('rep-tab-exceptions')?.addEventListener('click', () => switchReportsSubTab('exceptions', false));
+$('rep-tab-history')?.addEventListener('click', () => switchReportsSubTab('history', false));
 
 async function refreshNotifications() {
   try {
@@ -1726,3 +1737,174 @@ $('import-folder-btn')?.addEventListener('click', async () => {
     setUIState('model_error', err.message);
   }
 });
+
+// --- Phase 4.4: URL-Based Routing & Bulk Import UI ---
+function navigateTo(path, replace = false) {
+  if (window.location.pathname + window.location.search !== path) {
+    if (replace) history.replaceState({}, '', path);
+    else history.pushState({}, '', path);
+  }
+  applyRouteFromLocation();
+}
+
+async function applyRouteFromLocation() {
+  const path = window.location.pathname.replace(/\/+$/, '') || '/studio';
+  const qs = new URLSearchParams(window.location.search);
+
+  if (path === '/' || path === '/studio') {
+    switchView('studio', true);
+    return;
+  }
+  if (path === '/studio/upload') {
+    switchView('studio', true);
+    if (appState.sourceKind !== 'upload') await configureSource('upload');
+    return;
+  }
+  if (path === '/studio/live-feed') {
+    switchView('studio', true);
+    if (appState.sourceKind !== 'feed') await configureSource('feed');
+    return;
+  }
+  if (path === '/studio/webcam') {
+    switchView('studio', true);
+    if (appState.sourceKind !== 'cam') await configureSource('cam');
+    return;
+  }
+  if (path === '/classrooms' || path.startsWith('/classrooms/')) {
+    switchView('classrooms', true);
+    const id = path.split('/')[2];
+    if (id) {
+      await refreshClassrooms();
+      const found = phase35State.classrooms.find(c => c.id === id || c.room_code === id);
+      if (found) selectClassroomForCalibration(found);
+    }
+    return;
+  }
+  if (path === '/timetable' || path.startsWith('/timetable/')) {
+    switchView('timetable', true);
+    const cid = path.split('/')[2];
+    if (cid && $('tt-classroom')) {
+      await refreshClassrooms();
+      $('tt-classroom').value = cid;
+    }
+    return;
+  }
+  if (path === '/reports') {
+    switchView('reports', true);
+    switchReportsSubTab('exceptions');
+    if (qs.get('violation_code') && $('rep-filter-type')) $('rep-filter-type').value = qs.get('violation_code');
+    if (qs.get('review_status') && $('rep-filter-review')) $('rep-filter-review').value = qs.get('review_status');
+    refreshExceptionReports();
+    return;
+  }
+  if (path === '/reports/history') {
+    switchView('reports', true);
+    switchReportsSubTab('history');
+    if (qs.get('date') && $('hist-filter-date')) $('hist-filter-date').value = qs.get('date');
+    if (qs.get('status') && $('hist-filter-status')) $('hist-filter-status').value = qs.get('status');
+    if (qs.get('faculty') && $('hist-filter-faculty')) $('hist-filter-faculty').value = qs.get('faculty');
+    refreshLectureHistory();
+    return;
+  }
+  if (path.startsWith('/reports/')) {
+    const repId = path.split('/')[2];
+    switchView('reports', true);
+    switchReportsSubTab('exceptions');
+    try {
+      const res = await fetch(`/api/exception-reports/${encodeURIComponent(repId)}`);
+      if (res.ok) selectExceptionReport(await res.json());
+    } catch (_) {}
+    return;
+  }
+  if (path.startsWith('/lectures/')) {
+    const occId = path.split('/')[2];
+    switchView('studio', true);
+    await refreshTimetable();
+    if ($('studio-occurrence') && occId) {
+      $('studio-occurrence').value = occId;
+      updateOffsetVisibility();
+      refreshLectureStatus();
+    }
+    return;
+  }
+  switchView('not-found', true);
+}
+
+window.addEventListener('popstate', () => applyRouteFromLocation());
+$('not-found-home-btn')?.addEventListener('click', () => navigateTo('/studio'));
+
+function renderImportPreview(containerId, prev) {
+  const el = $(containerId);
+  if (!el) return;
+  el.replaceChildren();
+  const sum = document.createElement('small');
+  sum.textContent = `Preview: ${JSON.stringify(prev.counts)} · Valid: ${prev.valid}`;
+  el.append(sum);
+  for (const r of (prev.rows || [])) {
+    const card = document.createElement('div');
+    card.className = 'item-card';
+    const info = document.createElement('div');
+    const t = document.createElement('strong');
+    t.textContent = `Row ${r.row_number}: ${r.room_code || ''} ${r.subject ? `· ${r.subject}` : ''} [${r.action}]`;
+    const sub = document.createElement('small');
+    sub.textContent = r.errors?.length ? `Errors: ${r.errors.join('; ')}` : (r.calibration_status ? `Cal: ${r.calibration_status} · Cred: ${r.credentials_status}` : `${r.schedule_kind} ${r.start_time}–${r.end_time}`);
+    info.append(t, sub);
+    card.append(info);
+    el.append(card);
+  }
+}
+
+$('cls-import-preview-btn')?.addEventListener('click', async () => {
+  const file = $('cls-import-file')?.files?.[0];
+  if (!file) { showBanner('cls-msg', 'Choose a .csv or .xlsx classroom file first.', 'err'); return; }
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/classrooms/import/preview', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) { showBanner('cls-msg', data.detail || 'Preview failed', 'err'); return; }
+  renderImportPreview('cls-import-preview', data);
+  $('cls-import-confirm-btn').disabled = !data.valid;
+});
+
+$('cls-import-confirm-btn')?.addEventListener('click', async () => {
+  const file = $('cls-import-file')?.files?.[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('allow_updates', String(Boolean($('cls-import-allow-updates')?.checked)));
+  const res = await fetch('/api/classrooms/import/confirm', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) { showBanner('cls-msg', data.detail || 'Import failed', 'err'); return; }
+  showBanner('cls-msg', `Imported classrooms: ${data.created} created, ${data.updated} updated, ${data.unchanged} unchanged.`, 'ok');
+  $('cls-import-confirm-btn').disabled = true;
+  refreshClassrooms();
+});
+
+$('tt-import-preview-btn')?.addEventListener('click', async () => {
+  const file = $('tt-import-file')?.files?.[0];
+  if (!file) { showBanner('tt-msg', 'Choose a .csv or .xlsx timetable file first.', 'err'); return; }
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('default_room_code', $('tt-import-room')?.value.trim() || '');
+  const res = await fetch('/api/timetable/import/preview', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) { showBanner('tt-msg', data.detail || 'Preview failed', 'err'); return; }
+  renderImportPreview('tt-import-preview', data);
+  $('tt-import-confirm-btn').disabled = !data.valid;
+});
+
+$('tt-import-confirm-btn')?.addEventListener('click', async () => {
+  const file = $('tt-import-file')?.files?.[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('default_room_code', $('tt-import-room')?.value.trim() || '');
+  const res = await fetch('/api/timetable/import/confirm', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) { showBanner('tt-msg', data.detail || 'Import failed', 'err'); return; }
+  showBanner('tt-msg', `Imported timetable: ${data.created_schedules} schedules, ${data.created_occurrences} occurrences, ${data.unchanged} unchanged.`, 'ok');
+  $('tt-import-confirm-btn').disabled = true;
+  refreshTimetable();
+});
+
+applyRouteFromLocation();
