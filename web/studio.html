@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassPulse · Studio</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=37">
-  <link rel="stylesheet" href="/static/studio.css?v=37">
+  <link rel="stylesheet" href="/static/tokens.css?v=38">
+  <link rel="stylesheet" href="/static/studio.css?v=38">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
@@ -32,6 +32,7 @@
       <button type="button" class="nav-tab active" data-view="studio">Studio</button>
       <button type="button" class="nav-tab" data-view="classrooms">Classrooms</button>
       <button type="button" class="nav-tab" data-view="timetable">Timetable</button>
+      <button type="button" class="nav-tab" data-view="reports">Reports</button>
     </nav>
     <div class="head-right">
       <span class="health-label"><i class="dot" id="engine-dot"></i> <span id="engine-status">Checking engine…</span></span>
@@ -331,6 +332,58 @@
 
   <dialog id="report-dialog" aria-labelledby="report-title"><div class="actions"><h2 id="report-title">Video Analysis Report</h2><button type="button" id="close-report-btn">Close</button></div><div id="report-content"></div><div class="report-downloads"><a id="report-pdf" download>Download PDF</a><a id="report-csv" download>Download CSV observations</a><a id="report-json" download>Download JSON results</a></div></dialog>
 
-  <script src="/static/studio.js?v=37"></script>
+  <section class="wrap view-section" id="view-reports" hidden aria-label="Exception reports">
+    <div class="intro">
+      <div>
+        <h1>Exception Reports</h1>
+        <p>Automatically generated lecture exceptions for human review. Camera failures and uncertain observations are excluded from violations.</p>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="panel" style="padding:18px">
+        <div class="form-row" style="margin-bottom:12px">
+          <label style="font-size:12px;color:var(--cp-muted)">Violation
+            <select id="rep-filter-type" style="background:#202226;color:#eee;border:1px solid #36383e;border-radius:8px;padding:8px;width:100%;margin-top:4px">
+              <option value="">All violations</option>
+              <option value="late_start">Late start</option>
+              <option value="unattended_lecture">Unattended lecture</option>
+              <option value="early_departure">Early departure</option>
+              <option value="below_75_presence">Presence below 75%</option>
+            </select>
+          </label>
+          <label style="font-size:12px;color:var(--cp-muted)">Review status
+            <select id="rep-filter-review" style="background:#202226;color:#eee;border:1px solid #36383e;border-radius:8px;padding:8px;width:100%;margin-top:4px">
+              <option value="">All statuses</option>
+              <option value="pending_review">Pending review</option>
+              <option value="confirmed">Confirmed</option>
+              <option value="dismissed">Dismissed</option>
+            </select>
+          </label>
+        </div>
+        <div id="exception-report-list" class="item-list"></div>
+      </div>
+
+      <div class="panel" style="padding:18px">
+        <h2>Report details</h2>
+        <div id="exception-report-detail" class="hint">Select an exception report to inspect evidence, review, or download.</div>
+        <div id="exception-report-actions" hidden style="margin-top:14px">
+          <div class="form-grid">
+            <label>Review note <input type="text" id="rep-review-note" placeholder="Optional reviewer note"></label>
+            <div class="actions">
+              <button type="button" id="rep-confirm-btn" class="primary">Confirm violation</button>
+              <button type="button" id="rep-dismiss-btn">Dismiss</button>
+            </div>
+          </div>
+          <div class="report-downloads">
+            <a id="rep-dl-pdf" download>Download PDF</a>
+            <a id="rep-dl-csv" download>Download CSV</a>
+            <a id="rep-dl-json" download>Download JSON</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script src="/static/studio.js?v=38"></script>
 </body>
 </html>

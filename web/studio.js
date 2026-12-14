@@ -1094,6 +1094,8 @@ function switchView(viewName) {
   } else if (viewName === 'timetable') {
     refreshClassrooms();
     refreshTimetable();
+  } else if (viewName === 'reports') {
+    refreshExceptionReports();
   } else {
     refreshTimetable();
   }
@@ -1485,3 +1487,91 @@ setInterval(() => {
     refreshLectureStatus();
   }
 }, 2500);
+
+// --- Phase 3.8: Exception Reports Tab ---
+let selectedExceptionReportId = null;
+
+async function refreshExceptionReports() {
+  const list = $('exception-report-list');
+  if (!list) return;
+  const vCode = $('rep-filter-type')?.value || '';
+  const rStat = $('rep-filter-review')?.value || '';
+  const qs = new URLSearchParams();
+  if (vCode) qs.set('violation_code', vCode);
+  if (rStat) qs.set('review_status', rStat);
+  try {
+    const res = await fetch(`/api/exception-reports${qs.toString() ? `?${qs}` : ''}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    list.replaceChildren();
+    const reports = data.reports || [];
+    if (!reports.length) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'No matching exception reports.';
+      list.append(empty);
+      return;
+    }
+    for (const rep of reports) {
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = `${rep.report_type} · ${rep.violation_code.replaceAll('_', ' ')}`;
+      const sub = document.createElement('small');
+      sub.textContent = `${rep.room_code} · ${rep.subject} (${rep.assigned_faculty}) · ${rep.review_status}`;
+      info.append(title, sub);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Inspect';
+      btn.addEventListener('click', () => selectExceptionReport(rep));
+      card.append(info, btn);
+      list.append(card);
+    }
+  } catch (_) {}
+}
+
+function selectExceptionReport(rep) {
+  selectedExceptionReportId = rep.id;
+  const detail = $('exception-report-detail');
+  detail.replaceChildren(renderReportValue({
+    report_type: rep.report_type,
+    violation_code: rep.violation_code,
+    classroom: rep.room_code,
+    subject: rep.subject,
+    assigned_faculty: `${rep.assigned_faculty} (timetable metadata only)`,
+    scheduled_start: rep.scheduled_start_at,
+    scheduled_end: rep.scheduled_end_at,
+    observed_at: rep.observed_at,
+    confirmed_at: rep.confirmed_at,
+    return_at: rep.return_at,
+    presence_ratio: rep.presence_ratio != null ? `${(rep.presence_ratio * 100).toFixed(1)}%–${((rep.presence_ratio_upper ?? rep.presence_ratio) * 100).toFixed(1)}%` : null,
+    review_status: rep.review_status,
+    review_note: rep.review_note,
+    evidence: rep.evidence,
+  }));
+  $('rep-review-note').value = rep.review_note || '';
+  $('rep-dl-pdf').href = `/api/exception-reports/${encodeURIComponent(rep.id)}/download.pdf`;
+  $('rep-dl-csv').href = `/api/exception-reports/${encodeURIComponent(rep.id)}/download.csv`;
+  $('rep-dl-json').href = `/api/exception-reports/${encodeURIComponent(rep.id)}/download.json`;
+  $('exception-report-actions').hidden = false;
+}
+
+async function submitExceptionReview(reviewStatus) {
+  if (!selectedExceptionReportId) return;
+  const res = await fetch(`/api/exception-reports/${encodeURIComponent(selectedExceptionReportId)}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ review_status: reviewStatus, review_note: $('rep-review-note').value.trim() }),
+  });
+  if (res.ok) {
+    const updated = await res.json();
+    selectExceptionReport(updated);
+    refreshExceptionReports();
+  }
+}
+
+$('rep-filter-type')?.addEventListener('change', refreshExceptionReports);
+$('rep-filter-review')?.addEventListener('change', refreshExceptionReports);
+$('rep-confirm-btn')?.addEventListener('click', () => submitExceptionReview('confirmed'));
+$('rep-dismiss-btn')?.addEventListener('click', () => submitExceptionReview('dismissed'));

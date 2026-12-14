@@ -25,3 +25,7 @@ Automatic scheduled classroom monitoring (`ScheduledLectureMonitor`), lecture li
 ## Phase 3.7 status — 14 December 2026
 
 Doorway-supported teacher departure/return tracking (`departure:N`, `return:N` via `event_key`), `early_end` (`>300s` before scheduled end), cumulative presence/absence/uncertain/`no_data` intervals, 75% presence ratio bounds, automatic end-of-lecture finalization, and local `camera_credential_ref` resolution for scheduled feeds are implemented and persisted in PostgreSQL (`alembic` `0004`). Verified via `18` focused tests (`0.67s`) and Chrome on `http://127.0.0.1:8000/`.
+
+## Phase 3.8 status — 14 December 2026
+
+Automatic exception report generation (`late_start`, `unattended_lecture`, `early_departure`, `below_75_presence`) persisted in PostgreSQL (`alembic` `0005` with `uq_exception_reports_occ_key`), live outcome updates on subsequent return/arrival, unobserved upper-bound fix (`0.0%–100.0% PENDING / UNCERTAIN` for zero-observation lectures), and Studio's `Reports` tab (filtering, human review, PDF/CSV/JSON export) are implemented. Verified via `8` focused tests (`1.07s`) and Chrome on `http://127.0.0.1:8000/`.

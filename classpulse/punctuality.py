@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from .calibration import CameraCalibration
 from .database import get_engine
+from .exception_reports import ExceptionReportRepository
 from .models import Classroom, LectureEvent, LectureOccurrence
 from .policy import Policy
 
@@ -173,13 +174,91 @@ class LecturePunctualityEngine:
 
     def _update_ratios(self, occ: LectureOccurrence, now_ts: datetime) -> None:
         dur = max(1.0, (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds())
-        elapsed = max(0.0, min(dur, (now_ts - occ.scheduled_start_at).total_seconds()))
-        rem = max(0.0, dur - elapsed)
-        ratio = min(1.0, float(occ.present_seconds) / dur)
-        upper = min(1.0, (float(occ.present_seconds) + float(occ.uncertain_seconds) + float(occ.no_data_seconds) + rem) / dur)
+        present = float(occ.present_seconds or 0.0)
+        absent = float(occ.absent_seconds or 0.0)
+        uncertain = float(occ.uncertain_seconds or 0.0)
+        no_data = float(occ.no_data_seconds or 0.0)
+        observed_total = min(dur, present + absent + uncertain + no_data)
+        unobserved = max(0.0, dur - observed_total)
+        ratio = min(1.0, present / dur)
+        upper = min(1.0, (present + uncertain + no_data + unobserved) / dur)
         occ.presence_ratio = round(ratio, 4)
         occ.presence_ratio_upper = round(upper, 4)
         occ.criterion_75_status = "YES" if ratio >= self.policy.minimum_ratio else ("NO" if upper < self.policy.minimum_ratio else "PENDING / UNCERTAIN")
+
+    def _sync_exception_reports(
+        self,
+        db: Session,
+        occ: LectureOccurrence,
+        room: Classroom | None,
+        summary: dict[str, Any],
+    ) -> None:
+        room_code = room.room_code if room else "Unknown"
+        common = dict(
+            occurrence_id=occ.id,
+            classroom_id=occ.classroom_id,
+            room_code=room_code,
+            subject=occ.subject,
+            assigned_faculty=occ.assigned_faculty,
+            scheduled_start_at=occ.scheduled_start_at,
+            scheduled_end_at=occ.scheduled_end_at,
+            presence_ratio=occ.presence_ratio,
+            presence_ratio_upper=occ.presence_ratio_upper,
+        )
+        if occ.lecture_status == "late_start":
+            ExceptionReportRepository.upsert_with_session(
+                db,
+                **common,
+                report_key="late_start",
+                report_type="Class Start Report",
+                violation_code="late_start",
+                observed_at=occ.first_observed_at,
+                confirmed_at=occ.role_confirmed_at,
+                evidence_json={"delay_seconds": occ.delay_seconds, "healthy_frames": summary.get("healthy_frames", 0)},
+                payload_json={"status": "Late start", "delay_seconds": occ.delay_seconds},
+            )
+        if occ.lecture_status in {"unattended_cutoff", "late_arrival_after_cutoff"}:
+            ExceptionReportRepository.upsert_with_session(
+                db,
+                **common,
+                report_key="unattended_lecture",
+                report_type="Class Start Report",
+                violation_code="unattended_lecture",
+                observed_at=occ.scheduled_start_at + timedelta(seconds=self.policy.attendance_deadline),
+                confirmed_at=occ.role_confirmed_at,
+                return_at=occ.subsequent_arrival_at,
+                evidence_json={"healthy_frames": summary.get("healthy_frames", 0), "subsequent_arrival_at": occ.subsequent_arrival_at.isoformat() if occ.subsequent_arrival_at else None},
+                payload_json={"status": "Not attended within 15m" if occ.subsequent_arrival_at is None else "Not attended within 15m (subsequent arrival recorded)", "subsequent_arrival_at": occ.subsequent_arrival_at.isoformat() if occ.subsequent_arrival_at else None},
+            )
+        for dep in summary.get("departures", []):
+            dep_at = datetime.fromisoformat(dep["at"])
+            if (occ.scheduled_end_at - dep_at).total_seconds() > self.policy.end_grace:
+                ret_at = datetime.fromisoformat(dep["return_at"]) if dep.get("return_at") else None
+                idx = dep.get("index", 1)
+                ExceptionReportRepository.upsert_with_session(
+                    db,
+                    **common,
+                    report_key=f"early_departure:{idx}",
+                    report_type="Early End Report",
+                    violation_code="early_departure",
+                    observed_at=dep_at,
+                    confirmed_at=dep_at,
+                    return_at=ret_at,
+                    evidence_json={"departure_index": idx, "doorway_seen_at": summary.get("doorway_seen_at"), "return_at": dep.get("return_at")},
+                    payload_json={"status": "Ended early" if ret_at is None else "Early departure (returned)", "minutes_early": round((occ.scheduled_end_at - dep_at).total_seconds() / 60.0, 2)},
+                )
+        if occ.criterion_75_status == "NO" and summary.get("healthy_frames", 0) > 0:
+            ExceptionReportRepository.upsert_with_session(
+                db,
+                **common,
+                report_key="below_75_presence",
+                report_type="Presence Summary Report",
+                violation_code="below_75_presence",
+                observed_at=occ.scheduled_end_at,
+                confirmed_at=datetime.now(timezone.utc),
+                evidence_json={"present_seconds": occ.present_seconds, "absent_seconds": occ.absent_seconds, "uncertain_seconds": occ.uncertain_seconds, "no_data_seconds": occ.no_data_seconds},
+                payload_json={"status": "Presence below 75%", "presence_ratio": occ.presence_ratio, "presence_ratio_upper": occ.presence_ratio_upper},
+            )
 
     def record_observation(
         self,
@@ -403,6 +482,7 @@ class LecturePunctualityEngine:
 
             self._update_ratios(occ, obs_ts)
             occ.status_summary = summary
+            self._sync_exception_reports(db, occ, room, summary)
             events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at.asc())))
             return _occurrence_status_dict(occ, room.room_code if room else None, events)
 
@@ -436,6 +516,7 @@ class LecturePunctualityEngine:
                 confirmed_at=fin_ts,
                 detail=f"Scheduled period ended. 75% criterion: {occ.criterion_75_status}.",
             )
+            self._sync_exception_reports(db, occ, room, dict(occ.status_summary or {}))
             events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at.asc())))
             return _occurrence_status_dict(occ, room.room_code if room else None, events)
 

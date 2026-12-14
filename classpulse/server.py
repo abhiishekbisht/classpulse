@@ -26,6 +26,7 @@ from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
 from .live_feed import LiveFeedManager
 from .classroom_timetable import ClassroomRepository, TimetableRepository
+from .exception_reports import ExceptionReportRepository
 from .punctuality import LecturePunctualityEngine, ScheduledLectureMonitor
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -660,6 +661,54 @@ def finalize_occurrence(occurrence_id: str):
         return punctuality_engine.finalize_occurrence(occurrence_id)
     except KeyError as exc:
         raise HTTPException(404, "Lecture occurrence not found") from exc
+
+
+class ExceptionReviewRequest(BaseModel):
+    review_status: str = Field(pattern="^(pending_review|confirmed|dismissed)$")
+    review_note: str = ""
+
+
+@app.get("/api/exception-reports")
+def list_exception_reports(violation_code: str | None = None, review_status: str | None = None):
+    return {
+        "reports": ExceptionReportRepository().list_reports(
+            violation_code=violation_code or None,
+            review_status=review_status or None,
+        )
+    }
+
+
+@app.get("/api/exception-reports/{report_id}")
+def get_exception_report(report_id: str):
+    rep = ExceptionReportRepository().get_report(report_id)
+    if not rep:
+        raise HTTPException(404, "Exception report not found")
+    return rep
+
+
+@app.post("/api/exception-reports/{report_id}/review")
+def review_exception_report(report_id: str, request: ExceptionReviewRequest):
+    try:
+        return ExceptionReportRepository().review_report(report_id, request.review_status, request.review_note)
+    except KeyError as exc:
+        raise HTTPException(404, "Exception report not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/exception-reports/{report_id}/download.{extension}")
+def download_exception_report(report_id: str, extension: str):
+    try:
+        payload, media_type, filename = ExceptionReportRepository().export_report(report_id, extension)
+    except KeyError as exc:
+        raise HTTPException(404, "Exception report not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(
+        content=payload,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/api/monitor/stop")
