@@ -730,3 +730,13 @@ dialog p {
 .msg-banner { font-size:12px; padding:8px 10px; border-radius:6px; background:#1b1e23; border:1px solid var(--cp-border,#292c31); color:#d1d5db; margin-top:8px; }
 .msg-banner.err { border-color:#c96b65; color:#f4a29d; }
 .msg-banner.ok { border-color:#69d7a1; color:#a7f3d0; }
+
+/* Phase 3.6: Compact Lecture Status Panel */
+.lecture-card { margin-top:14px; padding:12px; background:#141619; border:1px solid var(--cp-border,#292c31); border-radius:8px; display:grid; gap:6px; }
+.lecture-card[hidden] { display:none !important; }
+.lecture-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
+.lec-badge { font-size:11px; font-weight:600; padding:3px 8px; border-radius:999px; background:#23272e; color:#e5bc65; text-transform:uppercase; }
+.lec-badge.on_time { background:rgba(105,215,161,.16); color:#69d7a1; }
+.lec-badge.unattended_cutoff, .lec-badge.no_data { background:rgba(201,107,101,.18); color:#f4a29d; }
+.lec-timeline { display:grid; gap:4px; margin-top:6px; border-top:1px solid #262930; padding-top:8px; font-size:11px; color:var(--cp-muted,#9299a3); }
+.lec-event { display:flex; justify-content:space-between; gap:8px; }

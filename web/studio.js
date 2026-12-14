@@ -1435,3 +1435,48 @@ $('schedule-form')?.addEventListener('submit', async ev => {
 
 if ($('tt-date') && !$('tt-date').value) $('tt-date').value = new Date().toISOString().slice(0, 10);
 refreshTimetable();
+
+// --- Phase 3.6: Lecture Status Panel ---
+async function refreshLectureStatus() {
+  const occId = $('studio-occurrence')?.value;
+  const panel = $('lecture-status-panel');
+  if (!panel) return;
+  if (!occId) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  try {
+    const res = await fetch(`/api/timetable/occurrences/${encodeURIComponent(occId)}/status`);
+    if (!res.ok) return;
+    const st = await res.json();
+    const badge = $('lec-status-badge');
+    badge.textContent = (st.lecture_status || 'scheduled').replaceAll('_', ' ');
+    badge.className = `lec-badge ${st.lecture_status || 'scheduled'}`;
+    const fmt = iso => iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+    $('lec-scheduled').textContent = `${fmt(st.scheduled_start_at)} – ${fmt(st.scheduled_end_at)}`;
+    $('lec-arrival').textContent = st.first_observed_at
+      ? `${fmt(st.first_observed_at)}${st.role_confirmed_at ? ` (conf ${fmt(st.role_confirmed_at)})` : ' (unconfirmed)'}`
+      : 'Awaiting';
+    $('lec-delay').textContent = st.delay_seconds != null ? `${Math.round(st.delay_seconds)}s (${(st.delay_seconds / 60).toFixed(1)}m)` : '—';
+    const tl = $('lec-timeline');
+    tl.replaceChildren();
+    for (const ev of (st.events || [])) {
+      const row = document.createElement('div');
+      row.className = 'lec-event';
+      const name = document.createElement('span');
+      name.textContent = ev.event_type.replaceAll('_', ' ');
+      const at = document.createElement('span');
+      at.textContent = fmt(ev.event_at);
+      row.append(name, at);
+      tl.append(row);
+    }
+  } catch (_) {}
+}
+
+$('studio-occurrence')?.addEventListener('change', refreshLectureStatus);
+setInterval(() => {
+  if ($('studio-occurrence')?.value && !$('view-studio')?.hidden) {
+    refreshLectureStatus();
+  }
+}, 2500);

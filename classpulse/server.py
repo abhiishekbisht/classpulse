@@ -26,6 +26,7 @@ from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
 from .live_feed import LiveFeedManager
 from .classroom_timetable import ClassroomRepository, TimetableRepository
+from .punctuality import LecturePunctualityEngine, ScheduledLectureMonitor
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_RECORDING_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MAX_BYTES", str(2 * 1024**3)))
@@ -36,6 +37,8 @@ monitor = Monitor(ROOT)
 webcam = WebcamInferenceManager(ROOT)
 webcam_manager = webcam
 live_feed = LiveFeedManager(ROOT, webcam)
+punctuality_engine = LecturePunctualityEngine()
+scheduled_monitor = ScheduledLectureMonitor(live_feed=live_feed, webcam=webcam, monitor=monitor)
 webcam_session_id: str | None = None
 webcam_snapshot: dict | None = None
 webcam_lock = threading.Lock()
@@ -75,8 +78,10 @@ async def lifespan(app):
                     conn.exec_driver_sql("SELECT 1")
             except Exception as exc:
                 raise RuntimeError(db_error(exc)) from exc
+            scheduled_monitor.start()
             yield
         finally:
+            scheduled_monitor.stop()
             if live_feed.active or live_feed.connected:
                 live_feed.disconnect()
             if webcam.active:
@@ -460,7 +465,7 @@ def start_live_feed(request: LiveFeedStartRequest):
             raise HTTPException(409, "Another inference session is running.")
         identifier = uuid.uuid4().hex
         try:
-            st = live_feed.start(identifier, stream_url=request.stream_url, mode=request.mode)
+            st = live_feed.start(identifier, stream_url=request.stream_url, mode=request.mode, lecture_occurrence_id=request.lecture_occurrence_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except ConnectionError as exc:
@@ -635,6 +640,14 @@ def delete_occurrence(occurrence_id: str):
         return {"deleted": True}
     except KeyError as exc:
         raise HTTPException(404, "Lecture occurrence not found") from exc
+
+
+@app.get("/api/timetable/occurrences/{occurrence_id}/status")
+def occurrence_status(occurrence_id: str):
+    st = punctuality_engine.get_occurrence_status(occurrence_id)
+    if not st:
+        raise HTTPException(404, "Lecture occurrence not found")
+    return st
 
 
 @app.post("/api/monitor/stop")

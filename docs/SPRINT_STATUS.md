@@ -17,3 +17,7 @@ Live RTSP stream ingestion (`classpulse/live_feed.py`), `/api/live-feed/*` endpo
 ## Phase 3.5 status — 14 December 2026
 
 Classroom CRUD, normalized teaching/entrance zone calibration (`calibration.py`), Timetable CRUD (dated & recurring with overlap prevention), timezone-aware lecture occurrences, and Studio lecture/offset association are implemented and persisted in PostgreSQL via Alembic `0002`. Verified via focused tests (`8 passed` in `3.55s`) and Chrome E2E on `http://127.0.0.1:8000/` (`CS-34C3` → calibration → `Linear Algebra` → associated live RTSP run → reload persistence). Punctuality calculations remain unimplemented per Phase 3.5 scope.
+
+## Phase 3.6 status — 14 December 2026
+
+Automatic scheduled classroom monitoring (`ScheduledLectureMonitor`), lecture lifecycle & punctuality state machine (`LecturePunctualityEngine` with 5-minute grace, 15-minute unattended cutoff, subsequent-arrival preservation, and `no_data`/`uncertain_role` separation), idempotent PostgreSQL `lecture_events` (`alembic` `0003`), and Studio's compact Lecture Status panel are implemented. Verified via `17` focused rule-boundary and policy tests (`1.15s`) and Chrome E2E on `http://127.0.0.1:8000/`. Departure/early-end reporting and presence-ratio evaluation remain outside Phase 3.6.

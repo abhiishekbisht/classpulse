@@ -121,7 +121,33 @@ class Monitor:
                 persistence=StudioSessionPersistence(), detection_store=DetectionStore())
             from .progressive import PreviewChannel
             channel = PreviewChannel(session.id, mode)
-            session.on_frame = channel.publish
+            if lecture_context:
+                from datetime import datetime, timedelta
+                from .punctuality import LecturePunctualityEngine
+                p_engine = LecturePunctualityEngine()
+                sched_start = datetime.fromisoformat(lecture_context["scheduled_start_at"])
+                occ_id = lecture_context["occurrence_id"]
+                def _on_frame(packet, observation, duration):
+                    channel.publish(packet, observation, duration)
+                    try:
+                        obs_ts = sched_start + timedelta(seconds=float(observation.get("source_video_seconds") or 0.0))
+                        p_engine.record_observation(
+                            occ_id,
+                            observed_at=obs_ts,
+                            camera_health=observation.get("camera_health") or "healthy",
+                            observation_state=observation.get("observation_state") or "none",
+                            role_confirmed=bool(observation.get("role_confirmed")),
+                            candidate_count=int(observation.get("candidate_count") or 0),
+                            detections=observation.get("detections") or [],
+                            frame_width=observation.get("frame_width"),
+                            frame_height=observation.get("frame_height"),
+                            session_id=session.id,
+                        )
+                    except Exception:
+                        pass
+                session.on_frame = _on_frame
+            else:
+                session.on_frame = channel.publish
             session.preview_channel = channel
             session.root = self.root
             self.channels = {session.id: channel}

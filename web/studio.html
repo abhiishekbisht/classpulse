@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassPulse · Studio</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=35">
-  <link rel="stylesheet" href="/static/studio.css?v=35">
+  <link rel="stylesheet" href="/static/tokens.css?v=36">
+  <link rel="stylesheet" href="/static/studio.css?v=36">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
@@ -193,6 +193,16 @@
         <label class="session-picker" id="recording-offset-wrap" hidden>Recording start offset (seconds)
           <input type="number" id="recording-offset" step="1" value="0" aria-label="Recording start offset seconds" style="background:#202226;color:#eee;border:1px solid #36383e;border-radius:8px;padding:9px;">
         </label>
+        <div id="lecture-status-panel" class="lecture-card" hidden aria-label="Lecture status">
+          <div class="lecture-head">
+            <strong>Lecture status</strong>
+            <span class="lec-badge" id="lec-status-badge">scheduled</span>
+          </div>
+          <div class="metric"><span>Scheduled</span><strong id="lec-scheduled">—</strong></div>
+          <div class="metric"><span>Observed arrival</span><strong id="lec-arrival">—</strong></div>
+          <div class="metric"><span>Delay</span><strong id="lec-delay">—</strong></div>
+          <div class="lec-timeline" id="lec-timeline"></div>
+        </div>
         <label class="session-picker">Previous analyses<select id="previous-session" aria-label="Previous analyses"><option value="">Select analysis…</option></select></label>
         <p class="hint" id="rate-hint">Neural sampling: 5 FPS · Preview and processing speed measured during analysis.</p>
         <p class="hint" id="context-hint">Hybrid G (640px · 5 FPS · MPS). Upload and analyze permitted local test footage.</p>
@@ -318,6 +328,6 @@
 
   <dialog id="report-dialog" aria-labelledby="report-title"><div class="actions"><h2 id="report-title">Video Analysis Report</h2><button type="button" id="close-report-btn">Close</button></div><div id="report-content"></div><div class="report-downloads"><a id="report-pdf" download>Download PDF</a><a id="report-csv" download>Download CSV observations</a><a id="report-json" download>Download JSON results</a></div></dialog>
 
-  <script src="/static/studio.js?v=35"></script>
+  <script src="/static/studio.js?v=36"></script>
 </body>
 </html>

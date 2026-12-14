@@ -163,7 +163,7 @@ class LiveFeedManager:
             self._state.last_error = None
             return self.status()
 
-    def start(self, identifier: str, *, stream_url: str | None = None, mode: str = "live") -> dict[str, Any]:
+    def start(self, identifier: str, *, stream_url: str | None = None, mode: str = "live", lecture_occurrence_id: str | None = None) -> dict[str, Any]:
         if stream_url:
             validated = validate_stream_url(stream_url)
             if not self.connected or self._stream_url != validated:
@@ -185,12 +185,39 @@ class LiveFeedManager:
             self._state.last_error = None
 
             repo = StudioRepository()
-            repo.create_analysis(identifier, None, model_profile="hybrid_g", source_type="live_feed")
+            classroom_id = None
+            lecture_context = None
+            if lecture_occurrence_id:
+                from .classroom_timetable import TimetableRepository
+                found = TimetableRepository().get_occurrence_with_classroom(lecture_occurrence_id)
+                if not found:
+                    raise ValueError("Selected lecture occurrence was not found.")
+                occ_d, cls_d = found
+                classroom_id = occ_d["classroom_id"]
+                lecture_context = {
+                    "occurrence_id": occ_d["id"],
+                    "classroom_id": classroom_id,
+                    "room_code": cls_d.get("room_code"),
+                    "subject": occ_d["subject"],
+                    "assigned_faculty": occ_d["assigned_faculty"],
+                    "faculty_role_note": "Timetable metadata only; not a model-verified identity.",
+                    "scheduled_start_at": occ_d["scheduled_start_at"],
+                    "scheduled_end_at": occ_d["scheduled_end_at"],
+                }
+            repo.create_analysis(
+                identifier,
+                None,
+                model_profile="hybrid_g",
+                source_type="live_feed",
+                classroom_id=classroom_id,
+                lecture_occurrence_id=lecture_occurrence_id,
+            )
             snapshot = {
                 "session_id": identifier,
                 "source_id": None,
                 "source_mode": "live_feed",
                 "sanitized_url": sanitized,
+                "lecture_context": lecture_context,
                 "connection_state": "connected",
                 "reconnect_attempts": 0,
                 "lifecycle": "RUNNING",
@@ -234,6 +261,19 @@ class LiveFeedManager:
             "camera_health": "no_data",
         }
         repo.append_observations(identifier, [row])
+        if self._snapshot and self._snapshot.get("lecture_context"):
+            from datetime import datetime, timezone
+            from .punctuality import LecturePunctualityEngine
+            try:
+                LecturePunctualityEngine().record_observation(
+                    self._snapshot["lecture_context"]["occurrence_id"],
+                    observed_at=datetime.now(timezone.utc),
+                    camera_health="no_data",
+                    observation_state="no_data",
+                    session_id=identifier,
+                )
+            except Exception:
+                pass
         with self._lock:
             self._state.connection_state = "reconnecting"
             self._state.last_error = reason
@@ -322,6 +362,24 @@ class LiveFeedManager:
                     }
                     repo.append_observations(identifier, [row])
                     channel.publish(Frame(identifier=seq, timestamp=elapsed, image=frame, source_pts_seconds=elapsed), row, elapsed)
+                    if self._snapshot and self._snapshot.get("lecture_context"):
+                        from datetime import datetime, timezone
+                        from .punctuality import LecturePunctualityEngine
+                        try:
+                            LecturePunctualityEngine().record_observation(
+                                self._snapshot["lecture_context"]["occurrence_id"],
+                                observed_at=datetime.now(timezone.utc),
+                                camera_health="healthy",
+                                observation_state=row["observation_state"],
+                                role_confirmed=bool(row["role_confirmed"]),
+                                candidate_count=int(row["candidate_count"]),
+                                detections=dets,
+                                frame_width=result["frame_width"],
+                                frame_height=result["frame_height"],
+                                session_id=identifier,
+                            )
+                        except Exception:
+                            pass
                     with self._lock:
                         self._state.connection_state = "connected"
                         self._state.width = result["frame_width"]
