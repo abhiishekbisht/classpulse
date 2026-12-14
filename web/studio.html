@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassPulse · Studio</title>
-  <link rel="stylesheet" href="/static/tokens.css">
-  <link rel="stylesheet" href="/static/studio.css">
+  <link rel="stylesheet" href="/static/tokens.css?v=34">
+  <link rel="stylesheet" href="/static/studio.css?v=34">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
@@ -54,7 +54,7 @@
       </button>
       <button type="button" class="source" data-source="feed" role="radio" aria-checked="false">
         <span class="ic"><svg><use href="#ic-feed"/></svg></span>
-        <span><strong>Live feed</strong><small>Not implemented yet</small></span>
+        <span><strong>Live feed</strong><small>Connect an RTSP stream</small></span>
         <span class="radio"></span>
       </button>
       <button type="button" class="source" data-source="cam" role="radio" aria-checked="false">
@@ -90,7 +90,10 @@
               <h2 id="prompt-title">Drop your classroom video here</h2>
               <p id="prompt-desc">Choose an MP4, MOV, AVI or MKV recording to upload and inspect.</p>
 
-              <div id="feed-controls" hidden><p class="hint">Live feed support is not implemented yet.</p></div>
+              <div id="feed-controls" hidden>
+                <label class="hidden" for="stream-url">RTSP stream URL</label>
+                <input type="url" id="stream-url" class="streamfield" value="rtsp://127.0.0.1:8554/classroom" placeholder="rtsp://camera-address:8554/classroom" aria-label="RTSP stream URL">
+              </div>
 
               <div id="cam-controls" hidden>
                 <label class="hidden" for="webcam-device">Camera device</label>
@@ -191,13 +194,13 @@
 
   <dialog id="about-dialog" aria-labelledby="about-title">
     <h2 id="about-title">About ClassPulse Studio</h2>
-    <p>ClassPulse Studio analyzes permitted local video with Hybrid G (E02 teacher detection, YOLO11n person detection, ByteTrack, and spatial and temporal role intelligence).</p>
-    <p>Live feed and webcam analysis are not implemented yet. Webcam preview uses your browser camera and stays on this device.</p>
+    <p>ClassPulse Studio analyzes permitted local video, live RTSP streams, and local webcam feeds with Hybrid G (E02 teacher detection, YOLO11n person detection, ByteTrack, and spatial and temporal role intelligence).</p>
+    <p>Webcam and live stream processing stay on this device with no facial recognition or automatic recording.</p>
     <button type="button" id="close-about-btn" class="primary">Close</button>
   </dialog>
 
   <dialog id="report-dialog" aria-labelledby="report-title"><div class="actions"><h2 id="report-title">Video Analysis Report</h2><button type="button" id="close-report-btn">Close</button></div><div id="report-content"></div><div class="report-downloads"><a id="report-pdf" download>Download PDF</a><a id="report-csv" download>Download CSV observations</a><a id="report-json" download>Download JSON results</a></div></dialog>
 
-  <script src="/static/studio.js"></script>
+  <script src="/static/studio.js?v=34"></script>
 </body>
 </html>

@@ -9,3 +9,7 @@ No webcam/CCTV AI, timetable, attendance, punctuality, training or downloads add
 ## Phase 3.3 status — 14 December 2026
 
 Live webcam capture, neural processing, PostgreSQL observations and PDF/CSV/JSON report generation are implemented. Two real Chrome FaceTime camera sessions ran and stopped; synchronized bounding boxes, track IDs, camera release and uploaded-video preview were verified. One virtual-background false candidate was visible, so teacher-role accuracy remains unverified. The guide's scheduled CCTV, punctuality and Class Start/Early End reports remain outside Phase 3.3.
+
+## Phase 3.4 status — 14 December 2026
+
+Live RTSP stream ingestion (`classpulse/live_feed.py`), `/api/live-feed/*` endpoints, visible `#stream-url` input, credential redaction, automatic reconnection with `no_data` interruption recording, PostgreSQL observation persistence, and PDF/CSV/JSON report generation are implemented and active on `http://127.0.0.1:8000/`. Verified via focused tests (`tests/test_live_feed_phase34.py`, `tests/test_progressive32.py`, `tests/test_studio32_contract.py`) and a live Chrome session against `rtsp://127.0.0.1:8554/classroom` (`T0001 0.90 candidate` live preview, `21` persisted observations, PDF/CSV/JSON report links, and clean disconnect).

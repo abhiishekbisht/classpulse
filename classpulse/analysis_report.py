@@ -25,11 +25,22 @@ def generate_report(root, identifier, channel=None):
     gaps = [max(0, min(duration, float(rows[i+1].get("source_video_seconds") or 0) if i+1<len(rows) else duration)-float(r.get("source_video_seconds") or 0)) for i,r in enumerate(rows)]
     observed_seconds = sum(g for g,r in zip(gaps,rows) if r["role_confirmed"])
     uncertain_seconds = sum(g for g,r in zip(gaps,rows) if not r["role_confirmed"])
+    recording_meta = (
+        dict(filename=recording.original_filename, duration=recording.duration_seconds,
+             width=recording.width, height=recording.height, source_fps=recording.source_fps)
+        if recording else
+        dict(
+            filename=(snapshot.get('sanitized_url') or 'Live RTSP stream (not recorded)')
+            if snapshot.get('source_mode') == 'live_feed'
+            else 'Live webcam (not recorded)',
+            duration=duration,
+            width=snapshot.get('frame_width'),
+            height=snapshot.get('frame_height'),
+            source_fps=None,
+        )
+    )
     report = dict(session_id=identifier,generated_at=datetime.now(timezone.utc).isoformat(),
-        recording=(dict(filename=recording.original_filename,duration=recording.duration_seconds,
-                       width=recording.width,height=recording.height,source_fps=recording.source_fps) if recording else
-                   dict(filename='Live webcam (not recorded)',duration=duration,
-                        width=snapshot.get('frame_width'),height=snapshot.get('frame_height'),source_fps=None)),
+        recording=recording_meta,
         detection_summary=dict(analyzed_frames=total,valid_observations=sum(r.get('camera_health')!='no_data' for r in rows),
             person_counts=[len(r['detections']) for r in rows],supported_role_observations=supported,
             uncertain_observations=uncertain,observed_role_seconds=min(duration,observed_seconds),

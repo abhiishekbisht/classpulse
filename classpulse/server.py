@@ -24,6 +24,7 @@ from .recordings import EXTENSIONS, RecordingCatalog, RecordingError, UploadCoor
 from .registry import selected_teacher
 from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
+from .live_feed import LiveFeedManager
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_RECORDING_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MAX_BYTES", str(2 * 1024**3)))
@@ -33,6 +34,7 @@ UPLOAD_COORDINATOR = UploadCoordinator()
 monitor = Monitor(ROOT)
 webcam = WebcamInferenceManager(ROOT)
 webcam_manager = webcam
+live_feed = LiveFeedManager(ROOT, webcam)
 webcam_session_id: str | None = None
 webcam_snapshot: dict | None = None
 webcam_lock = threading.Lock()
@@ -74,6 +76,8 @@ async def lifespan(app):
                 raise RuntimeError(db_error(exc)) from exc
             yield
         finally:
+            if live_feed.active or live_feed.connected:
+                live_feed.disconnect()
             if webcam.active:
                 webcam.stop()
             with monitor.lock:
@@ -290,8 +294,8 @@ class StartRequest(BaseModel):
 def start_monitor(request: StartRequest):
     try:
         with webcam_lock:
-            if webcam.active:
-                raise RuntimeError("Stop webcam detection before analyzing an uploaded video.")
+            if webcam.active or live_feed.active:
+                raise RuntimeError("Stop webcam or live feed detection before analyzing an uploaded video.")
             session_id = monitor.start(source=request.recording_id, device=request.device,
                                        profile_id="hybrid_g", room="Standalone video", mode=request.mode)
         return {"session_id": session_id, "model_profile": "hybrid_g"}
@@ -309,7 +313,7 @@ class WebcamStartRequest(BaseModel):
 def start_webcam(request: WebcamStartRequest):
     global webcam_session_id, webcam_snapshot
     with webcam_lock:
-        if webcam.active or (monitor.worker and monitor.worker.is_alive()):
+        if webcam.active or live_feed.active or (monitor.worker and monitor.worker.is_alive()):
             raise HTTPException(409, "Another inference session is running.")
         identifier = uuid.uuid4().hex
         try:
@@ -386,6 +390,65 @@ def stop_webcam(identifier: str):
         webcam_session_id = None
         webcam_snapshot = None
         return snapshot
+
+
+class LiveFeedConnectRequest(BaseModel):
+    stream_url: str
+
+
+class LiveFeedStartRequest(BaseModel):
+    stream_url: str | None = None
+    mode: str = Field(default="live", pattern="^(live|fast)$")
+
+
+@app.post("/api/live-feed/connect")
+def connect_live_feed(request: LiveFeedConnectRequest):
+    if live_feed.active or webcam.active or (monitor.worker and monitor.worker.is_alive()):
+        raise HTTPException(409, "Stop active inference before connecting a live stream.")
+    try:
+        return live_feed.connect(request.stream_url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ConnectionError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@app.post("/api/live-feed/start", status_code=202)
+def start_live_feed(request: LiveFeedStartRequest):
+    with webcam_lock:
+        if live_feed.active or webcam.active or (monitor.worker and monitor.worker.is_alive()):
+            raise HTTPException(409, "Another inference session is running.")
+        identifier = uuid.uuid4().hex
+        try:
+            st = live_feed.start(identifier, stream_url=request.stream_url, mode=request.mode)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ConnectionError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(503, f"Live feed model could not start: {exc}") from exc
+        return {"session_id": identifier, **st}
+
+
+@app.post("/api/live-feed/{identifier}/stop")
+def stop_live_feed(identifier: str):
+    try:
+        snapshot = live_feed.stop(identifier)
+    except KeyError as exc:
+        raise HTTPException(404, "Live feed session is not active") from exc
+    return snapshot or {"session_id": identifier, "lifecycle": "COMPLETED"}
+
+
+@app.post("/api/live-feed/disconnect")
+def disconnect_live_feed():
+    return live_feed.disconnect()
+
+
+@app.get("/api/live-feed/status")
+def live_feed_status():
+    return live_feed.status()
 
 
 @app.post("/api/monitor/stop")
@@ -493,6 +556,9 @@ def persisted_status(identifier: str):
         raise HTTPException(404, "Analysis session not found")
     if monitor.active and monitor.active.id == identifier:
         return monitor.status()
+    live_snap = live_feed.snapshot_for(identifier)
+    if live_snap:
+        return live_snap
     snapshot = StudioRepository().analysis_snapshot(identifier)
     if not snapshot:
         raise HTTPException(404, "Analysis session not found")
@@ -502,7 +568,7 @@ def persisted_status(identifier: str):
 @app.get("/api/monitor/{identifier}/stream")
 async def progressive_stream(identifier: str, request: Request):
     import asyncio
-    channel = monitor.channels.get(identifier)
+    channel = monitor.channels.get(identifier) or live_feed.channels.get(identifier)
     if channel is None:
         raise HTTPException(404, "No active preview for this session; use saved playback")
     async def events():

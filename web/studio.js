@@ -45,6 +45,9 @@ const appState = {
   camSessionId: null,
   camStopping: null,
   lastWebcamDets: [],
+  feedConnected: false,
+  feedUrl: '',
+  feedSanitizedUrl: '',
 };
 
 function setUIState(key, detail) {
@@ -87,6 +90,14 @@ function stopWebcamInference(keepPreview = true) {
   }
 }
 
+function stopLiveFeedBackend() {
+  if (!appState.feedConnected && !(appState.sourceKind === 'feed' && appState.sessionId)) return;
+  appState.feedConnected = false;
+  appState.feedUrl = '';
+  appState.feedSanitizedUrl = '';
+  fetch('/api/live-feed/disconnect', { method: 'POST' }).catch(() => {});
+}
+
 function clearMedia() {
   if (appState.stream) appState.stream.close();
   appState.stream = null;
@@ -95,6 +106,7 @@ function clearMedia() {
   $('progressive-preview').hidden = true;
   $('view-report-btn').disabled = true;
   stopWebcamInference(false);
+  stopLiveFeedBackend();
   if (appState.pollTimer) {
     clearInterval(appState.pollTimer);
     appState.pollTimer = null;
@@ -154,9 +166,10 @@ async function configureSource(kind) {
 
   const cfg = {
     upload: ['ic-film', 'ic-upload', 'Drop your classroom video here', 'Choose an MP4, MOV, AVI or MKV recording to upload and inspect.', 'Choose video'],
-    feed: ['ic-feed', 'ic-feed', 'Live feed', 'Live feed analysis is not implemented yet. Use Upload video for analysis.', 'Not implemented'],
+    feed: ['ic-feed', 'ic-feed', 'Connect live feed', 'Enter an RTSP stream address to connect local Hybrid G detection.', 'Connect stream'],
     cam: ['ic-cam', 'ic-cam', 'Webcam preview', 'Preview your camera, then start local Hybrid G detection.', 'Preview webcam'],
   }[kind];
+  $('clear-btn').textContent = kind === 'feed' ? 'Disconnect' : 'Clear';
 
   $('source-icon').setAttribute('href', `#${cfg[0]}`);
   $('choose-icon').setAttribute('href', `#${cfg[1]}`);
@@ -501,9 +514,68 @@ async function captureWebcamFrame() {
   } finally { appState.camInFlight = false; appState.camAbort = null; }
 }
 
+async function startLiveFeedAnalysis() {
+  const url = appState.feedUrl || $('stream-url').value.trim();
+  if (!url) { setUIState('connection_failed', 'Enter an RTSP stream address first.'); return; }
+  $('monitor-start').disabled = true;
+  $('analysis-mode').disabled = true;
+  $('monitor-stop').hidden = false;
+  $('monitor-stop').disabled = false;
+  setUIState('processing', 'Starting Hybrid G live stream detection · 640px · 5 FPS…');
+  try {
+    const res = await fetch('/api/live-feed/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stream_url: url, mode: $('analysis-mode').value }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Live feed start failed (${res.status})`);
+    appState.feedConnected = true;
+    appState.feedSanitizedUrl = data.sanitized_url || appState.feedSanitizedUrl;
+    appState.sessionId = data.session_id;
+    appState.previewShown = false;
+    $('file-label').textContent = appState.feedSanitizedUrl || 'Live RTSP stream';
+    $('view-report-btn').disabled = true;
+    $('clear-btn').disabled = false;
+    openProgressiveStream(data.session_id);
+    appState.pollTimer = setInterval(async () => {
+      try {
+        const [stRes, monRes] = await Promise.all([
+          fetch('/api/live-feed/status'),
+          fetch(`/api/monitor/${encodeURIComponent(appState.sessionId)}`),
+        ]);
+        if (stRes.ok) {
+          const st = await stRes.json();
+          if (st.connection_state === 'reconnecting' || st.connection_state === 'no_data') {
+            setUIState('no_data', `Stream interrupted (${st.reconnect_attempts} reconnects); no data.`);
+          } else if (st.active && st.connection_state === 'connected') {
+            setUIState('processing', `Live Hybrid G stream (${appState.feedSanitizedUrl}) · connected`);
+          }
+        }
+        if (monRes.ok) {
+          const snap = await monRes.json();
+          appState.sessionData = snap;
+          if (snap.lifecycle !== 'RUNNING') {
+            clearInterval(appState.pollTimer);
+            appState.pollTimer = null;
+          }
+        }
+      } catch (_) {}
+    }, 700);
+  } catch (err) {
+    $('monitor-stop').hidden = true;
+    $('monitor-start').disabled = false;
+    $('analysis-mode').disabled = false;
+    setUIState('connection_failed', err.message);
+  }
+}
+
 async function startAnalysis() {
   if (appState.sourceKind === 'cam') {
     return startWebcamAnalysis();
+  }
+  if (appState.sourceKind === 'feed') {
+    return startLiveFeedAnalysis();
   }
   if (!appState.recordingId) return;
   $('monitor-start').disabled = true;
@@ -561,6 +633,21 @@ async function stopAnalysis() {
     $('view-report-btn').disabled = !appState.sessionId;
     refreshSessions();
     setUIState('ready_for_analysis', 'Webcam detection stopped. Camera preview remains active.');
+    return;
+  }
+  if (appState.sourceKind === 'feed' && appState.sessionId) {
+    try {
+      await fetch(`/api/live-feed/${encodeURIComponent(appState.sessionId)}/stop`, { method: 'POST' });
+    } catch (_) {}
+    if (appState.stream) { appState.stream.close(); appState.stream = null; }
+    if (appState.pollTimer) { clearInterval(appState.pollTimer); appState.pollTimer = null; }
+    $('analysis-mode').disabled = false;
+    $('monitor-stop').hidden = true;
+    $('monitor-stop').disabled = true;
+    $('monitor-start').disabled = !appState.feedConnected;
+    $('view-report-btn').disabled = !appState.sessionId;
+    refreshSessions();
+    setUIState('analysis_completed', 'Live feed analysis stopped. Report ready.');
     return;
   }
   try {
@@ -633,7 +720,36 @@ $('choose-btn').addEventListener('click', async () => {
     return;
   }
   if (appState.sourceKind === 'feed') {
-    setUIState('no_data', 'Live feed analysis is not implemented yet. Use Upload video for Hybrid G analysis.');
+    const rawUrl = $('stream-url').value.trim();
+    if (!rawUrl) {
+      setUIState('connection_failed', 'Enter an RTSP stream address.');
+      return;
+    }
+    setUIState('validating', 'Connecting to live stream…');
+    $('choose-btn').disabled = true;
+    try {
+      const res = await fetch('/api/live-feed/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stream_url: rawUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `Connection failed (${res.status})`);
+      appState.feedConnected = true;
+      appState.feedUrl = rawUrl;
+      appState.feedSanitizedUrl = data.sanitized_url;
+      $('file-label').textContent = data.sanitized_url;
+      $('prompt-title').textContent = 'Stream connected';
+      $('prompt-desc').textContent = `${data.sanitized_url} (${data.width || '?'}×${data.height || '?'})`;
+      $('clear-btn').disabled = false;
+      $('monitor-start').disabled = false;
+      setUIState('ready_for_analysis', `Connected to ${data.sanitized_url}. Ready for Hybrid G analysis.`);
+    } catch (err) {
+      appState.feedConnected = false;
+      setUIState('connection_failed', err.message);
+    } finally {
+      $('choose-btn').disabled = false;
+    }
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
