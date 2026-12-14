@@ -459,7 +459,7 @@ async function startWebcamAnalysis() {
   if (!appState.mediaStream || !$('studio-video').videoWidth) return;
   try {
     const response = await fetch('/api/webcam/start', {method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({camera_label:$('file-label').textContent})});
+      body:JSON.stringify({camera_label:$('file-label').textContent, lecture_occurrence_id:$('studio-occurrence')?.value || null})});
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || 'Webcam detection could not start');
     appState.camSessionId = data.session_id;
@@ -526,7 +526,11 @@ async function startLiveFeedAnalysis() {
     const res = await fetch('/api/live-feed/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ stream_url: url, mode: $('analysis-mode').value }),
+      body: JSON.stringify({
+        stream_url: url,
+        mode: $('analysis-mode').value,
+        lecture_occurrence_id: $('studio-occurrence')?.value || null,
+      }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || `Live feed start failed (${res.status})`);
@@ -585,6 +589,8 @@ async function startAnalysis() {
   setUIState('processing', 'Starting Hybrid G (640px · 5 FPS · MPS)…');
 
   try {
+    const occId = $('studio-occurrence')?.value || null;
+    const offsetVal = occId ? Number($('recording-offset')?.value || 0) : null;
     const res = await fetch('/api/monitor', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -593,6 +599,8 @@ async function startAnalysis() {
         device: 'mps',
         profile: 'hybrid_g',
         mode: $('analysis-mode').value,
+        lecture_occurrence_id: occId,
+        recording_offset_seconds: Number.isFinite(offsetVal) ? offsetVal : null,
       }),
     });
     const data = await res.json();
@@ -1053,3 +1061,377 @@ $('previous-session').addEventListener('change', async ()=> {
   if (snapshot.lifecycle === 'RUNNING') openProgressiveStream(id);
 });
 refreshSessions();
+
+// --- Phase 3.5: Top Nav, Classrooms, Calibration & Timetable ---
+const phase35State = {
+  classrooms: [],
+  schedules: [],
+  occurrences: [],
+  calClassroomId: null,
+  activeZone: 'teaching_zone',
+  polygons: { teaching_zone: [], entry_exit_doorway: [] },
+};
+
+function showBanner(elId, msg, tone = '') {
+  const el = $(elId);
+  if (!el) return;
+  el.hidden = !msg;
+  el.textContent = msg || '';
+  el.className = `msg-banner ${tone}`.trim();
+}
+
+function switchView(viewName) {
+  document.querySelectorAll('.nav-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === viewName);
+  });
+  document.querySelectorAll('.view-section').forEach(sec => {
+    sec.hidden = sec.id !== `view-${viewName}`;
+  });
+  if (viewName === 'classrooms') {
+    refreshClassrooms();
+    refreshCalibrationRecordings();
+    drawCalibrationCanvas();
+  } else if (viewName === 'timetable') {
+    refreshClassrooms();
+    refreshTimetable();
+  } else {
+    refreshTimetable();
+  }
+}
+
+document.querySelectorAll('.nav-tab').forEach(btn => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+function updateOffsetVisibility() {
+  const occSelected = Boolean($('studio-occurrence')?.value);
+  $('recording-offset-wrap').hidden = !(appState.sourceKind === 'upload' && occSelected);
+}
+$('studio-occurrence')?.addEventListener('change', updateOffsetVisibility);
+
+async function refreshCalibrationRecordings() {
+  try {
+    const res = await fetch('/api/recordings');
+    if (!res.ok) return;
+    const data = await res.json();
+    const sel = $('cal-recording-select');
+    const prev = sel.value;
+    sel.replaceChildren(new Option('Grid canvas (no video frame)', ''));
+    for (const r of (data.recordings || [])) {
+      sel.add(new Option(r.original_filename || r.id.slice(0, 8), r.id));
+    }
+    if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  } catch (_) {}
+}
+
+$('cal-recording-select')?.addEventListener('change', () => {
+  const recId = $('cal-recording-select').value;
+  const v = $('cal-video');
+  if (!recId) {
+    v.pause();
+    v.removeAttribute('src');
+    v.hidden = true;
+    drawCalibrationCanvas();
+    return;
+  }
+  v.src = `/api/recordings/${encodeURIComponent(recId)}/media`;
+  v.hidden = false;
+  v.onloadeddata = () => { try { v.currentTime = Math.min(1, v.duration || 0); } catch (_) {} drawCalibrationCanvas(); };
+  v.onseeked = () => drawCalibrationCanvas();
+});
+
+function drawCalibrationCanvas() {
+  const c = $('cal-canvas');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  if ($('cal-video').hidden) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= c.width; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, c.height); ctx.stroke(); }
+    for (let y = 0; y <= c.height; y += 36) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(c.width, y); ctx.stroke(); }
+  }
+  const styles = {
+    teaching_zone: { stroke: '#69d7a1', fill: 'rgba(105, 215, 161, 0.18)', label: 'Teaching Zone' },
+    entry_exit_doorway: { stroke: '#e5bc65', fill: 'rgba(229, 188, 101, 0.18)', label: 'Entrance Zone' },
+  };
+  for (const [zone, pts] of Object.entries(phase35State.polygons)) {
+    if (!pts || !pts.length) continue;
+    const st = styles[zone];
+    ctx.strokeStyle = st.stroke;
+    ctx.fillStyle = st.fill;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    pts.forEach(([nx, ny], idx) => {
+      const px = nx * c.width, py = ny * c.height;
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    if (pts.length >= 3) { ctx.closePath(); ctx.fill(); }
+    ctx.stroke();
+    pts.forEach(([nx, ny]) => {
+      ctx.fillStyle = st.stroke;
+      ctx.beginPath(); ctx.arc(nx * c.width, ny * c.height, 4, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.fillStyle = st.stroke;
+    ctx.font = '600 12px -apple-system, sans-serif';
+    ctx.fillText(st.label, pts[0][0] * c.width + 6, Math.max(16, pts[0][1] * c.height - 6));
+  }
+}
+
+document.querySelectorAll('.zone-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    phase35State.activeZone = btn.dataset.zone;
+    document.querySelectorAll('.zone-btn').forEach(b => b.classList.toggle('active', b === btn));
+  });
+});
+
+$('cal-canvas')?.addEventListener('click', ev => {
+  if (!phase35State.calClassroomId) {
+    showBanner('cal-msg', 'Select or create a classroom first, then click Calibrate.', 'err');
+    return;
+  }
+  const rect = $('cal-canvas').getBoundingClientRect();
+  const nx = Number(Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)).toFixed(4));
+  const ny = Number(Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height)).toFixed(4));
+  phase35State.polygons[phase35State.activeZone].push([nx, ny]);
+  drawCalibrationCanvas();
+});
+
+$('cal-undo-btn')?.addEventListener('click', () => {
+  phase35State.polygons[phase35State.activeZone].pop();
+  drawCalibrationCanvas();
+});
+
+$('cal-clear-btn')?.addEventListener('click', () => {
+  phase35State.polygons[phase35State.activeZone] = [];
+  drawCalibrationCanvas();
+});
+
+$('cal-save-btn')?.addEventListener('click', async () => {
+  if (!phase35State.calClassroomId) return;
+  const payload = { schema_version: 2, camera_id: phase35State.calClassroomId, calibration_id: `cal-${phase35State.calClassroomId.slice(0, 8)}`, overlaps: [] };
+  if (phase35State.polygons.teaching_zone.length) payload.teaching_zone = phase35State.polygons.teaching_zone;
+  if (phase35State.polygons.entry_exit_doorway.length) payload.entry_exit_doorway = phase35State.polygons.entry_exit_doorway;
+  try {
+    const res = await fetch(`/api/classrooms/${encodeURIComponent(phase35State.calClassroomId)}/calibration`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Calibration validation failed');
+    showBanner('cal-msg', `Saved normalized zone calibration for ${data.room_code}.`, 'ok');
+    refreshClassrooms();
+  } catch (err) {
+    showBanner('cal-msg', err.message, 'err');
+  }
+});
+
+function selectClassroomForCalibration(cls) {
+  phase35State.calClassroomId = cls.id;
+  $('cal-target-label').textContent = `Calibrating ${cls.room_code} (${cls.department})`;
+  $('cal-save-btn').disabled = false;
+  phase35State.polygons = {
+    teaching_zone: (cls.calibration?.teaching_zone || []).map(p => [p[0], p[1]]),
+    entry_exit_doorway: (cls.calibration?.entry_exit_doorway || []).map(p => [p[0], p[1]]),
+  };
+  showBanner('cal-msg', '');
+  drawCalibrationCanvas();
+}
+
+async function refreshClassrooms() {
+  try {
+    const res = await fetch('/api/classrooms');
+    if (!res.ok) return;
+    const data = await res.json();
+    phase35State.classrooms = data.classrooms || [];
+    const list = $('classroom-list');
+    const ttSel = $('tt-classroom');
+    const prevTt = ttSel.value;
+    list.replaceChildren();
+    ttSel.replaceChildren(new Option('Select classroom…', ''));
+    for (const cls of phase35State.classrooms) {
+      ttSel.add(new Option(`${cls.room_code} · ${cls.department}`, cls.id));
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = `${cls.room_code} · ${cls.department}`;
+      const sub = document.createElement('small');
+      const zones = [cls.calibration?.teaching_zone ? 'Teaching zone' : null, cls.calibration?.entry_exit_doorway ? 'Entrance zone' : null].filter(Boolean).join(', ') || 'No zones calibrated';
+      sub.textContent = `${cls.camera_label || 'Camera'} ${cls.camera_stream_url ? `(${cls.camera_stream_url})` : ''} · ${zones}`;
+      info.append(title, sub);
+      const btns = document.createElement('div');
+      btns.className = 'actions';
+      const calBtn = document.createElement('button');
+      calBtn.type = 'button'; calBtn.textContent = 'Calibrate';
+      calBtn.addEventListener('click', () => selectClassroomForCalibration(cls));
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button'; delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', async () => {
+        await fetch(`/api/classrooms/${encodeURIComponent(cls.id)}`, { method: 'DELETE' });
+        refreshClassrooms();
+        refreshTimetable();
+      });
+      btns.append(calBtn, delBtn);
+      card.append(info, btns);
+      list.append(card);
+    }
+    if (prevTt && [...ttSel.options].some(o => o.value === prevTt)) ttSel.value = prevTt;
+  } catch (_) {}
+}
+
+$('classroom-form')?.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const editId = $('cls-edit-id').value;
+  const payload = {
+    room_code: $('cls-room-code').value.trim(),
+    department: $('cls-department').value.trim(),
+    camera_label: $('cls-camera-label').value.trim() || null,
+    camera_stream_url: $('cls-camera-url').value.trim() || null,
+  };
+  try {
+    const res = await fetch(editId ? `/api/classrooms/${encodeURIComponent(editId)}` : '/api/classrooms', {
+      method: editId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Could not save classroom');
+    $('classroom-form').reset();
+    $('cls-edit-id').value = '';
+    showBanner('cls-msg', `Saved classroom ${data.room_code}.`, 'ok');
+    await refreshClassrooms();
+    selectClassroomForCalibration(data);
+  } catch (err) {
+    showBanner('cls-msg', err.message, 'err');
+  }
+});
+
+$('cls-reset-btn')?.addEventListener('click', () => { $('classroom-form').reset(); $('cls-edit-id').value = ''; showBanner('cls-msg', ''); });
+
+$('tt-kind')?.addEventListener('change', () => {
+  const isRec = $('tt-kind').value === 'recurring';
+  $('tt-date-wrap').hidden = isRec;
+  $('tt-dow-wrap').hidden = !isRec;
+});
+
+async function refreshTimetable() {
+  try {
+    const [sRes, oRes] = await Promise.all([fetch('/api/timetable/schedules'), fetch('/api/timetable/occurrences')]);
+    if (sRes.ok) {
+      const sData = await sRes.json();
+      phase35State.schedules = sData.schedules || [];
+      const sList = $('schedule-list');
+      sList.replaceChildren();
+      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      for (const s of phase35State.schedules) {
+        const card = document.createElement('div');
+        card.className = 'item-card';
+        const info = document.createElement('div');
+        const t = document.createElement('strong');
+        t.textContent = `${s.subject} · ${s.room_code || 'Room'}`;
+        const sub = document.createElement('small');
+        const when = s.schedule_kind === 'recurring' ? `Every ${days[s.day_of_week]}` : s.schedule_date;
+        sub.textContent = `${s.assigned_faculty} (metadata) · ${when} ${s.start_time}–${s.end_time} (${s.timezone})`;
+        info.append(t, sub);
+        const btns = document.createElement('div');
+        btns.className = 'actions';
+        if (s.schedule_kind === 'recurring') {
+          const genBtn = document.createElement('button');
+          genBtn.type = 'button'; genBtn.textContent = 'Create occurrence';
+          genBtn.addEventListener('click', async () => {
+            const targetDate = prompt('Enter occurrence date (YYYY-MM-DD):', new Date().toISOString().slice(0, 10));
+            if (!targetDate) return;
+            const r = await fetch('/api/timetable/occurrences', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ schedule_id: s.id, occurrence_date: targetDate }),
+            });
+            const d = await r.json();
+            if (!r.ok) showBanner('tt-msg', d.detail || 'Could not create occurrence', 'err');
+            else { showBanner('tt-msg', `Created occurrence for ${d.occurrence_date}.`, 'ok'); refreshTimetable(); }
+          });
+          btns.append(genBtn);
+        }
+        const del = document.createElement('button');
+        del.type = 'button'; del.textContent = 'Delete';
+        del.addEventListener('click', async () => {
+          await fetch(`/api/timetable/schedules/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+          refreshTimetable();
+        });
+        btns.append(del);
+        card.append(info, btns);
+        sList.append(card);
+      }
+    }
+    if (oRes.ok) {
+      const oData = await oRes.json();
+      phase35State.occurrences = oData.occurrences || [];
+      const oList = $('occurrence-list');
+      const studioSel = $('studio-occurrence');
+      const prevOcc = studioSel?.value || '';
+      oList.replaceChildren();
+      studioSel?.replaceChildren(new Option('Standalone video (no timetable)', ''));
+      for (const o of phase35State.occurrences) {
+        studioSel?.add(new Option(`${o.subject} · ${o.room_code || ''} · ${o.occurrence_date} (${o.assigned_faculty})`, o.id));
+        const card = document.createElement('div');
+        card.className = 'item-card';
+        const info = document.createElement('div');
+        const t = document.createElement('strong');
+        t.textContent = `${o.subject} · ${o.room_code || ''} · ${o.occurrence_date}`;
+        const sub = document.createElement('small');
+        sub.textContent = `${o.assigned_faculty} (metadata) · ${o.scheduled_start_at} → ${o.scheduled_end_at}`;
+        info.append(t, sub);
+        const btns = document.createElement('div');
+        btns.className = 'actions';
+        const useBtn = document.createElement('button');
+        useBtn.type = 'button'; useBtn.className = 'primary'; useBtn.textContent = 'Use in Studio';
+        useBtn.addEventListener('click', () => {
+          studioSel.value = o.id;
+          updateOffsetVisibility();
+          switchView('studio');
+        });
+        const del = document.createElement('button');
+        del.type = 'button'; del.textContent = 'Delete';
+        del.addEventListener('click', async () => {
+          await fetch(`/api/timetable/occurrences/${encodeURIComponent(o.id)}`, { method: 'DELETE' });
+          refreshTimetable();
+        });
+        btns.append(useBtn, del);
+        card.append(info, btns);
+        oList.append(card);
+      }
+      if (studioSel && prevOcc && [...studioSel.options].some(opt => opt.value === prevOcc)) {
+        studioSel.value = prevOcc;
+      }
+      updateOffsetVisibility();
+    }
+  } catch (_) {}
+}
+
+$('schedule-form')?.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const kind = $('tt-kind').value;
+  const payload = {
+    classroom_id: $('tt-classroom').value,
+    subject: $('tt-subject').value.trim(),
+    assigned_faculty: $('tt-faculty').value.trim(),
+    schedule_kind: kind,
+    schedule_date: kind === 'dated' ? $('tt-date').value : null,
+    day_of_week: kind === 'recurring' ? Number($('tt-dow').value) : null,
+    start_time: $('tt-start').value,
+    end_time: $('tt-end').value,
+    timezone: $('tt-tz').value.trim(),
+  };
+  try {
+    const res = await fetch('/api/timetable/schedules', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Could not create schedule');
+    showBanner('tt-msg', `Created ${data.subject} schedule.`, 'ok');
+    refreshTimetable();
+  } catch (err) {
+    showBanner('tt-msg', err.message, 'err');
+  }
+});
+
+if ($('tt-date') && !$('tt-date').value) $('tt-date').value = new Date().toISOString().slice(0, 10);
+refreshTimetable();

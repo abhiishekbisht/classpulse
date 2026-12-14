@@ -65,10 +65,29 @@ class StudioRepository:
         row = self.get_recording(ident)
         return dict(row.validation_data or {}) if row else {}
 
-    def create_analysis(self, session_id: str, recording_id: str | None, model_profile: str = "hybrid_g", source_type: str = "upload") -> None:
+    def create_analysis(
+        self,
+        session_id: str,
+        recording_id: str | None,
+        model_profile: str = "hybrid_g",
+        source_type: str = "upload",
+        classroom_id: str | None = None,
+        lecture_occurrence_id: str | None = None,
+        recording_offset_seconds: float | None = None,
+    ) -> None:
         with Session(self.engine) as db, db.begin():
-            db.add(AnalysisSession(id=_sid(session_id), recording_id=_sid(recording_id) if recording_id else None, source_type=source_type,
-                                   lifecycle_status="CREATED", model_profile=model_profile))
+            db.add(
+                AnalysisSession(
+                    id=_sid(session_id),
+                    recording_id=_sid(recording_id) if recording_id else None,
+                    classroom_id=_sid(classroom_id) if classroom_id else None,
+                    lecture_occurrence_id=_sid(lecture_occurrence_id) if lecture_occurrence_id else None,
+                    recording_offset_seconds=recording_offset_seconds,
+                    source_type=source_type,
+                    lifecycle_status="CREATED",
+                    model_profile=model_profile,
+                )
+            )
 
     def save_snapshot(self, snapshot: dict) -> None:
         from sqlalchemy.orm import Session

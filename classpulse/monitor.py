@@ -49,7 +49,7 @@ class Monitor:
         role = RoleIntelligenceConfig(**role_data['profiles'][role_id])
         return inference, tracking_id, tracking, role_id, role, preferred_device
 
-    def start(self, source, model="", approved=False, duration=None, room="Standalone video", assignment=None, device=None, profile_id=None, mode="live"):
+    def start(self, source, model="", approved=False, duration=None, room="Standalone video", assignment=None, device=None, profile_id=None, mode="live", lecture_occurrence_id=None, recording_offset_seconds=None):
         if not re.fullmatch("[0-9a-f]{32}", source):
             raise ValueError("Select an uploaded recording from the Studio library.")
         with self.lock:
@@ -63,8 +63,36 @@ class Monitor:
             requested_device = device or preferred_device
             if requested_device not in {"cpu", "mps"}:
                 raise ValueError("Choose MPS or CPU explicitly for local inference")
-            path = self.root / "configs/calibration.json"
-            geometry = CameraCalibration.from_dict(json.loads(path.read_text())) if path.exists() else None
+            lecture_context = None
+            classroom_id = None
+            geometry = None
+            if lecture_occurrence_id:
+                from .classroom_timetable import TimetableRepository
+                found = TimetableRepository().get_occurrence_with_classroom(lecture_occurrence_id)
+                if not found:
+                    raise ValueError("Selected lecture occurrence was not found.")
+                occ, cls_row = found
+                classroom_id = occ["classroom_id"]
+                room = cls_row.get("room_code") or room
+                if cls_row.get("calibration"):
+                    geometry = CameraCalibration.from_dict(cls_row["calibration"])
+                lecture_context = {
+                    "occurrence_id": occ["id"],
+                    "classroom_id": classroom_id,
+                    "room_code": cls_row.get("room_code"),
+                    "department": cls_row.get("department"),
+                    "subject": occ["subject"],
+                    "assigned_faculty": occ["assigned_faculty"],
+                    "faculty_role_note": "Timetable metadata only; not a model-verified identity.",
+                    "occurrence_date": occ["occurrence_date"],
+                    "timezone": occ["timezone"],
+                    "scheduled_start_at": occ["scheduled_start_at"],
+                    "scheduled_end_at": occ["scheduled_end_at"],
+                    "recording_offset_seconds": float(recording_offset_seconds or 0.0),
+                }
+            if geometry is None:
+                path = self.root / "configs/calibration.json"
+                geometry = CameraCalibration.from_dict(json.loads(path.read_text())) if path.exists() else None
             person_data = json.loads((self.root / "configs/person_detector.json").read_text())
             person_spec = ModelSpec.from_config(person_data, self.root)
             person_detector = LocalDetector(person_spec, .25, requested_device, candidate_threshold=.25, resolution=profile.image_size, nms_iou=.7)
@@ -100,10 +128,19 @@ class Monitor:
             from .tracking import UltralyticsByteTrackAdapter
             session.backend_tracker = UltralyticsByteTrackAdapter(track_high_thresh=.35, track_low_thresh=.10, new_track_thresh=.25)
             session.metadata.update(tracker="Ultralytics ByteTrack + anonymous temporal tracker", person_model=person_spec.identifier, analysis_mode=mode, source_id=source, source_mode="recorded_neural",
-                                    monitoring_mode="recorded_neural", standalone=True)
-            frames = self.recording(catalog, source, session, 0.0)
+                                    monitoring_mode="recorded_neural", standalone=not bool(lecture_context),
+                                    lecture_context=lecture_context)
+            offset_sec = float(recording_offset_seconds or 0.0)
+            frames = self.recording(catalog, source, session, offset_sec)
             from .repositories import StudioRepository
-            StudioRepository().create_analysis(session.id, source, model_profile=profile.identifier)
+            StudioRepository().create_analysis(
+                session.id,
+                source,
+                model_profile=profile.identifier,
+                classroom_id=classroom_id,
+                lecture_occurrence_id=lecture_occurrence_id,
+                recording_offset_seconds=recording_offset_seconds,
+            )
             self.active = session
             self.worker = threading.Thread(target=self.execute, args=(session, frames), daemon=True)
             self.worker.start()

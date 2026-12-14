@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassPulse · Studio</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=34">
-  <link rel="stylesheet" href="/static/studio.css?v=34">
+  <link rel="stylesheet" href="/static/tokens.css?v=35">
+  <link rel="stylesheet" href="/static/studio.css?v=35">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
@@ -28,6 +28,11 @@
       <span>ClassPulse</span>
       <span class="logo-sub">/ Studio</span>
     </div>
+    <nav class="top-nav" aria-label="Primary navigation">
+      <button type="button" class="nav-tab active" data-view="studio">Studio</button>
+      <button type="button" class="nav-tab" data-view="classrooms">Classrooms</button>
+      <button type="button" class="nav-tab" data-view="timetable">Timetable</button>
+    </nav>
     <div class="head-right">
       <span class="health-label"><i class="dot" id="engine-dot"></i> <span id="engine-status">Checking engine…</span></span>
       <button type="button" id="about-btn" aria-label="About ClassPulse Studio">
@@ -37,7 +42,7 @@
     </div>
   </header>
 
-  <main class="wrap">
+  <main class="wrap view-section" id="view-studio">
     <div class="intro">
       <div>
         <h1>Video analysis</h1>
@@ -180,6 +185,14 @@
           <a id="download-annotated-link" class="download-link" style="text-align:center" hidden download>Download annotated MP4</a>
         </div>
 
+        <label class="session-picker">Scheduled lecture (optional)
+          <select id="studio-occurrence" aria-label="Scheduled lecture">
+            <option value="">Standalone video (no timetable)</option>
+          </select>
+        </label>
+        <label class="session-picker" id="recording-offset-wrap" hidden>Recording start offset (seconds)
+          <input type="number" id="recording-offset" step="1" value="0" aria-label="Recording start offset seconds" style="background:#202226;color:#eee;border:1px solid #36383e;border-radius:8px;padding:9px;">
+        </label>
         <label class="session-picker">Previous analyses<select id="previous-session" aria-label="Previous analyses"><option value="">Select analysis…</option></select></label>
         <p class="hint" id="rate-hint">Neural sampling: 5 FPS · Preview and processing speed measured during analysis.</p>
         <p class="hint" id="context-hint">Hybrid G (640px · 5 FPS · MPS). Upload and analyze permitted local test footage.</p>
@@ -192,6 +205,110 @@
     </div>
   </main>
 
+  <section class="wrap view-section" id="view-classrooms" hidden aria-label="Classrooms and calibration">
+    <div class="intro">
+      <div>
+        <h1>Classrooms &amp; Zone Calibration</h1>
+        <p>Manage classrooms, camera bindings, and normalized teaching/entrance zones.</p>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="panel" style="padding:18px">
+        <h2>Classroom configuration</h2>
+        <form id="classroom-form" class="form-grid">
+          <input type="hidden" id="cls-edit-id">
+          <label>Room ID <input type="text" id="cls-room-code" placeholder="e.g. CS-101" required></label>
+          <label>Department <input type="text" id="cls-department" placeholder="e.g. Computer Science" required></label>
+          <label>Camera label <input type="text" id="cls-camera-label" placeholder="e.g. Front Ceiling Cam"></label>
+          <label>Associated stream URL (optional) <input type="url" id="cls-camera-url" placeholder="rtsp://127.0.0.1:8554/classroom"></label>
+          <div class="actions">
+            <button type="submit" id="cls-save-btn" class="primary">Save classroom</button>
+            <button type="button" id="cls-reset-btn">Reset</button>
+          </div>
+        </form>
+        <div id="cls-msg" class="msg-banner" hidden></div>
+        <div id="classroom-list" class="item-list"></div>
+      </div>
+
+      <div class="panel" style="padding:18px">
+        <div class="bar" style="padding:0 0 10px 0;border:0">
+          <div>
+            <h2>Visual zone calibration</h2>
+            <p class="sub" id="cal-target-label" style="margin:2px 0 0">Select a classroom to calibrate teaching &amp; entrance zones.</p>
+          </div>
+          <select id="cal-recording-select" aria-label="Calibration reference recording" style="background:#202226;color:#eee;border:1px solid #36383e;border-radius:8px;padding:7px">
+            <option value="">Grid canvas (no video frame)</option>
+          </select>
+        </div>
+        <div class="actions" style="margin-bottom:8px">
+          <button type="button" class="zone-btn active" data-zone="teaching_zone">Draw Teaching Zone</button>
+          <button type="button" class="zone-btn" data-zone="entry_exit_doorway">Draw Entrance Zone</button>
+          <button type="button" id="cal-undo-btn">Undo point</button>
+          <button type="button" id="cal-clear-btn">Clear active zone</button>
+          <button type="button" id="cal-save-btn" class="primary" disabled>Save calibration</button>
+        </div>
+        <div class="cal-stage" id="cal-stage">
+          <video id="cal-video" muted playsinline hidden></video>
+          <canvas id="cal-canvas" width="640" height="360"></canvas>
+        </div>
+        <p class="hint" id="cal-coords-hint">Click on the frame to place normalized [0..1] polygon vertices (minimum 3 points per zone).</p>
+        <div id="cal-msg" class="msg-banner" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap view-section" id="view-timetable" hidden aria-label="Timetable">
+    <div class="intro">
+      <div>
+        <h1>Timetable &amp; Lecture Occurrences</h1>
+        <p>Schedule lectures and generate dated occurrences. Assigned faculty is timetable metadata only, not model-verified identity.</p>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="panel" style="padding:18px">
+        <h2>Add lecture schedule</h2>
+        <form id="schedule-form" class="form-grid">
+          <label>Classroom
+            <select id="tt-classroom" required><option value="">Select classroom…</option></select>
+          </label>
+          <label>Subject <input type="text" id="tt-subject" placeholder="e.g. Linear Algebra" required></label>
+          <label>Assigned faculty (metadata only) <input type="text" id="tt-faculty" placeholder="e.g. Dr. A. Sharma" required></label>
+          <div class="form-row">
+            <label>Schedule type
+              <select id="tt-kind">
+                <option value="dated">Dated lecture</option>
+                <option value="recurring">Recurring weekly</option>
+              </select>
+            </label>
+            <label id="tt-date-wrap">Date <input type="date" id="tt-date"></label>
+            <label id="tt-dow-wrap" hidden>Day of week
+              <select id="tt-dow">
+                <option value="0">Monday</option><option value="1">Tuesday</option>
+                <option value="2">Wednesday</option><option value="3">Thursday</option>
+                <option value="4">Friday</option><option value="5">Saturday</option>
+                <option value="6">Sunday</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row">
+            <label>Start time <input type="time" id="tt-start" value="09:00" required></label>
+            <label>End time <input type="time" id="tt-end" value="10:00" required></label>
+          </div>
+          <label>Timezone <input type="text" id="tt-tz" value="Asia/Kolkata" required></label>
+          <button type="submit" id="tt-save-btn" class="primary">Create schedule</button>
+        </form>
+        <div id="tt-msg" class="msg-banner" hidden></div>
+      </div>
+
+      <div class="panel" style="padding:18px">
+        <h2>Schedules</h2>
+        <div id="schedule-list" class="item-list"></div>
+        <h2 style="margin-top:22px">Dated lecture occurrences</h2>
+        <div id="occurrence-list" class="item-list"></div>
+      </div>
+    </div>
+  </section>
+
   <dialog id="about-dialog" aria-labelledby="about-title">
     <h2 id="about-title">About ClassPulse Studio</h2>
     <p>ClassPulse Studio analyzes permitted local video, live RTSP streams, and local webcam feeds with Hybrid G (E02 teacher detection, YOLO11n person detection, ByteTrack, and spatial and temporal role intelligence).</p>
@@ -201,6 +318,6 @@
 
   <dialog id="report-dialog" aria-labelledby="report-title"><div class="actions"><h2 id="report-title">Video Analysis Report</h2><button type="button" id="close-report-btn">Close</button></div><div id="report-content"></div><div class="report-downloads"><a id="report-pdf" download>Download PDF</a><a id="report-csv" download>Download CSV observations</a><a id="report-json" download>Download JSON results</a></div></dialog>
 
-  <script src="/static/studio.js?v=34"></script>
+  <script src="/static/studio.js?v=35"></script>
 </body>
 </html>

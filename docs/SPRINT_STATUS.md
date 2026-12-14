@@ -13,3 +13,7 @@ Live webcam capture, neural processing, PostgreSQL observations and PDF/CSV/JSON
 ## Phase 3.4 status — 14 December 2026
 
 Live RTSP stream ingestion (`classpulse/live_feed.py`), `/api/live-feed/*` endpoints, visible `#stream-url` input, credential redaction, automatic reconnection with `no_data` interruption recording, PostgreSQL observation persistence, and PDF/CSV/JSON report generation are implemented and active on `http://127.0.0.1:8000/`. Verified via focused tests (`tests/test_live_feed_phase34.py`, `tests/test_progressive32.py`, `tests/test_studio32_contract.py`) and a live Chrome session against `rtsp://127.0.0.1:8554/classroom` (`T0001 0.90 candidate` live preview, `21` persisted observations, PDF/CSV/JSON report links, and clean disconnect).
+
+## Phase 3.5 status — 14 December 2026
+
+Classroom CRUD, normalized teaching/entrance zone calibration (`calibration.py`), Timetable CRUD (dated & recurring with overlap prevention), timezone-aware lecture occurrences, and Studio lecture/offset association are implemented and persisted in PostgreSQL via Alembic `0002`. Verified via focused tests (`8 passed` in `3.55s`) and Chrome E2E on `http://127.0.0.1:8000/` (`CS-34C3` → calibration → `Linear Algebra` → associated live RTSP run → reload persistence). Punctuality calculations remain unimplemented per Phase 3.5 scope.

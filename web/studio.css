@@ -706,3 +706,27 @@ dialog p {
 .evidence-grid figure { margin:0; padding:10px; border:1px solid var(--cp-border); border-radius:8px; overflow:auto; }
 .evidence-grid img { width:100%; height:auto; }
 .evidence-grid figcaption { color:var(--cp-muted,#a5a8ad); margin:8px 0; }
+
+/* Phase 3.5: Minimal Top Nav, Classrooms & Timetable */
+.top-nav { display:flex; align-items:center; gap:6px; }
+.nav-tab { background:transparent; color:var(--cp-muted,#9299a3); border:1px solid transparent; border-radius:8px; padding:6px 12px; font-size:13px; font-weight:500; cursor:pointer; }
+.nav-tab:hover { color:#fff; background:rgba(255,255,255,.05); }
+.nav-tab.active { color:#101113; background:var(--cp-accent,#c0ef80); font-weight:600; }
+.view-section[hidden] { display:none !important; }
+.two-col { display:grid; grid-template-columns:minmax(300px,400px) minmax(0,1fr); gap:20px; align-items:start; }
+@media(max-width:960px) { .two-col { grid-template-columns:1fr; } }
+.form-grid { display:grid; gap:12px; }
+.form-grid label { display:grid; gap:5px; font-size:12px; color:var(--cp-muted,#9299a3); }
+.form-grid input, .form-grid select { background:#202226; color:#eee; border:1px solid #36383e; border-radius:8px; padding:9px 10px; font-size:13px; width:100%; box-sizing:border-box; }
+.form-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.item-list { display:grid; gap:10px; margin-top:14px; }
+.item-card { background:#141619; border:1px solid var(--cp-border,#292c31); border-radius:8px; padding:12px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+.item-card strong { display:block; font-size:14px; color:#f3f4f6; }
+.item-card small { display:block; font-size:12px; color:var(--cp-muted,#9299a3); margin-top:2px; }
+.cal-stage { position:relative; width:100%; aspect-ratio:16/9; background:#0b0c0e; border:1px solid var(--cp-border,#292c31); border-radius:8px; overflow:hidden; margin:12px 0; }
+.cal-stage video, .cal-stage canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.cal-stage canvas { cursor:crosshair; z-index:2; }
+.zone-btn.active { border-color:var(--cp-accent,#c0ef80); color:var(--cp-accent,#c0ef80); }
+.msg-banner { font-size:12px; padding:8px 10px; border-radius:6px; background:#1b1e23; border:1px solid var(--cp-border,#292c31); color:#d1d5db; margin-top:8px; }
+.msg-banner.err { border-color:#c96b65; color:#f4a29d; }
+.msg-banner.ok { border-color:#69d7a1; color:#a7f3d0; }

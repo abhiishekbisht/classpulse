@@ -41,6 +41,7 @@ def generate_report(root, identifier, channel=None):
     )
     report = dict(session_id=identifier,generated_at=datetime.now(timezone.utc).isoformat(),
         recording=recording_meta,
+        lecture_context=snapshot.get('lecture_context'),
         detection_summary=dict(analyzed_frames=total,valid_observations=sum(r.get('camera_health')!='no_data' for r in rows),
             person_counts=[len(r['detections']) for r in rows],supported_role_observations=supported,
             uncertain_observations=uncertain,observed_role_seconds=min(duration,observed_seconds),

@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import (BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey,
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey,
                         Index, Integer, String, Text, UniqueConstraint, func)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -37,6 +37,9 @@ class AnalysisSession(Base):
     __tablename__ = "analysis_sessions"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     recording_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("recordings.id", ondelete="SET NULL"), index=True)
+    classroom_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("classrooms.id", ondelete="SET NULL"), index=True)
+    lecture_occurrence_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("lecture_occurrences.id", ondelete="SET NULL"), index=True)
+    recording_offset_seconds: Mapped[float | None] = mapped_column(Float)
     source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="upload")
     lifecycle_status: Mapped[str] = mapped_column(String(24), nullable=False, default="CREATED", index=True)
     model_profile: Mapped[str] = mapped_column(String(80), nullable=False, default="hybrid_g")
@@ -93,4 +96,49 @@ class AnalysisOutput(Base):
     checksum_sha256: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     session: Mapped[AnalysisSession] = relationship(back_populates="outputs")
+
+
+class Classroom(Base):
+    __tablename__ = "classrooms"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    room_code: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    department: Mapped[str] = mapped_column(String(120), nullable=False)
+    camera_label: Mapped[str | None] = mapped_column(String(120))
+    camera_stream_url: Mapped[str | None] = mapped_column(Text)
+    calibration_json: Mapped[dict | None] = mapped_column(JSONB)
+    calibration_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    schedules: Mapped[list["TimetableSchedule"]] = relationship(back_populates="classroom", cascade="all, delete-orphan")
+    occurrences: Mapped[list["LectureOccurrence"]] = relationship(back_populates="classroom", cascade="all, delete-orphan")
+
+
+class TimetableSchedule(Base):
+    __tablename__ = "timetable_schedules"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    classroom_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("classrooms.id", ondelete="CASCADE"), nullable=False, index=True)
+    subject: Mapped[str] = mapped_column(String(160), nullable=False)
+    assigned_faculty: Mapped[str] = mapped_column(String(160), nullable=False)
+    schedule_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="dated")
+    schedule_date: Mapped[date | None] = mapped_column(Date)
+    day_of_week: Mapped[int | None] = mapped_column(Integer)
+    start_time: Mapped[str] = mapped_column(String(8), nullable=False)
+    end_time: Mapped[str] = mapped_column(String(8), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="Asia/Kolkata")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    classroom: Mapped[Classroom] = relationship(back_populates="schedules")
+
+
+class LectureOccurrence(Base):
+    __tablename__ = "lecture_occurrences"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    schedule_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("timetable_schedules.id", ondelete="SET NULL"), index=True)
+    classroom_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("classrooms.id", ondelete="CASCADE"), nullable=False, index=True)
+    subject: Mapped[str] = mapped_column(String(160), nullable=False)
+    assigned_faculty: Mapped[str] = mapped_column(String(160), nullable=False)
+    occurrence_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    scheduled_start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    scheduled_end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    classroom: Mapped[Classroom] = relationship(back_populates="occurrences")
     __table_args__ = (CheckConstraint("file_size_bytes >= 0", name="ck_outputs_file_size_nonnegative"),)

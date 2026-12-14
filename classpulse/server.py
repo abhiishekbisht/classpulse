@@ -25,6 +25,7 @@ from .registry import selected_teacher
 from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
 from .live_feed import LiveFeedManager
+from .classroom_timetable import ClassroomRepository, TimetableRepository
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_RECORDING_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MAX_BYTES", str(2 * 1024**3)))
@@ -288,6 +289,8 @@ class StartRequest(BaseModel):
     recording_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     device: str | None = Field(default=None, pattern=r"^(mps|cpu)$")
     mode: str = Field(default="live", pattern=r"^(live|fast)$")
+    lecture_occurrence_id: str | None = None
+    recording_offset_seconds: float | None = Field(default=None, ge=-86400, le=86400)
 
 
 @app.post("/api/monitor", status_code=202)
@@ -296,8 +299,15 @@ def start_monitor(request: StartRequest):
         with webcam_lock:
             if webcam.active or live_feed.active:
                 raise RuntimeError("Stop webcam or live feed detection before analyzing an uploaded video.")
-            session_id = monitor.start(source=request.recording_id, device=request.device,
-                                       profile_id="hybrid_g", room="Standalone video", mode=request.mode)
+            session_id = monitor.start(
+                source=request.recording_id,
+                device=request.device,
+                profile_id="hybrid_g",
+                room="Standalone video",
+                mode=request.mode,
+                lecture_occurrence_id=request.lecture_occurrence_id,
+                recording_offset_seconds=request.recording_offset_seconds,
+            )
         return {"session_id": session_id, "model_profile": "hybrid_g"}
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -307,6 +317,7 @@ def start_monitor(request: StartRequest):
 
 class WebcamStartRequest(BaseModel):
     camera_label: str | None = None
+    lecture_occurrence_id: str | None = None
 
 
 @app.post("/api/webcam/start", status_code=202)
@@ -316,15 +327,43 @@ def start_webcam(request: WebcamStartRequest):
         if webcam.active or live_feed.active or (monitor.worker and monitor.worker.is_alive()):
             raise HTTPException(409, "Another inference session is running.")
         identifier = uuid.uuid4().hex
+        lecture_context = None
+        classroom_id = None
+        if request.lecture_occurrence_id:
+            found = TimetableRepository().get_occurrence_with_classroom(request.lecture_occurrence_id)
+            if not found:
+                raise HTTPException(422, "Selected lecture occurrence was not found.")
+            occ, cls_row = found
+            classroom_id = occ["classroom_id"]
+            lecture_context = {
+                "occurrence_id": occ["id"],
+                "classroom_id": classroom_id,
+                "room_code": cls_row.get("room_code"),
+                "department": cls_row.get("department"),
+                "subject": occ["subject"],
+                "assigned_faculty": occ["assigned_faculty"],
+                "faculty_role_note": "Timetable metadata only; not a model-verified identity.",
+                "occurrence_date": occ["occurrence_date"],
+                "timezone": occ["timezone"],
+                "scheduled_start_at": occ["scheduled_start_at"],
+                "scheduled_end_at": occ["scheduled_end_at"],
+            }
         try:
             webcam.start(device="mps", camera_label=request.camera_label)
-            StudioRepository().create_analysis(identifier, None, source_type="webcam")
+            StudioRepository().create_analysis(
+                identifier,
+                None,
+                source_type="webcam",
+                classroom_id=classroom_id,
+                lecture_occurrence_id=request.lecture_occurrence_id,
+            )
         except Exception as exc:
             if webcam.active:
                 webcam.stop()
             raise HTTPException(503, f"Webcam model could not start: {exc}") from exc
         webcam_session_id = identifier
         webcam_snapshot = dict(session_id=identifier, source_id=None, source_mode="webcam_neural",
+            lecture_context=lecture_context,
             lifecycle="RUNNING", duration=0.0, elapsed=0.0, frame_width=None, frame_height=None,
             model_version="E02 + YOLO11n", tracker="ByteTrack + anonymous temporal tracker",
             performance=dict(configuration=dict(profile="hybrid_g", image_size=640, sampling_fps=5),
@@ -399,6 +438,7 @@ class LiveFeedConnectRequest(BaseModel):
 class LiveFeedStartRequest(BaseModel):
     stream_url: str | None = None
     mode: str = Field(default="live", pattern="^(live|fast)$")
+    lecture_occurrence_id: str | None = None
 
 
 @app.post("/api/live-feed/connect")
@@ -449,6 +489,152 @@ def disconnect_live_feed():
 @app.get("/api/live-feed/status")
 def live_feed_status():
     return live_feed.status()
+
+
+class ClassroomCreateRequest(BaseModel):
+    room_code: str
+    department: str
+    camera_label: str | None = None
+    camera_stream_url: str | None = None
+
+
+class ClassroomUpdateRequest(BaseModel):
+    room_code: str | None = None
+    department: str | None = None
+    camera_label: str | None = None
+    camera_stream_url: str | None = None
+
+
+@app.get("/api/classrooms")
+def list_classrooms():
+    return {"classrooms": ClassroomRepository().list_classrooms()}
+
+
+@app.post("/api/classrooms", status_code=201)
+def create_classroom(request: ClassroomCreateRequest):
+    try:
+        return ClassroomRepository().create_classroom(
+            room_code=request.room_code,
+            department=request.department,
+            camera_label=request.camera_label,
+            camera_stream_url=request.camera_stream_url,
+        )
+    except ValueError as exc:
+        code = 409 if "already exists" in str(exc).lower() else 422
+        raise HTTPException(code, str(exc)) from exc
+
+
+@app.put("/api/classrooms/{classroom_id}")
+def update_classroom(classroom_id: str, request: ClassroomUpdateRequest):
+    try:
+        return ClassroomRepository().update_classroom(
+            classroom_id,
+            room_code=request.room_code,
+            department=request.department,
+            camera_label=request.camera_label,
+            camera_stream_url=request.camera_stream_url,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, "Classroom not found") from exc
+    except ValueError as exc:
+        code = 409 if "already exists" in str(exc).lower() else 422
+        raise HTTPException(code, str(exc)) from exc
+
+
+@app.delete("/api/classrooms/{classroom_id}")
+def delete_classroom(classroom_id: str):
+    try:
+        ClassroomRepository().delete_classroom(classroom_id)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(404, "Classroom not found") from exc
+
+
+@app.put("/api/classrooms/{classroom_id}/calibration")
+def save_classroom_calibration(classroom_id: str, calibration: dict):
+    try:
+        return ClassroomRepository().save_calibration(classroom_id, calibration)
+    except KeyError as exc:
+        raise HTTPException(404, "Classroom not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class ScheduleCreateRequest(BaseModel):
+    classroom_id: str
+    subject: str
+    assigned_faculty: str
+    schedule_kind: str = Field(default="dated", pattern="^(dated|recurring)$")
+    schedule_date: str | None = None
+    day_of_week: int | None = Field(default=None, ge=0, le=6)
+    start_time: str
+    end_time: str
+    timezone: str = "Asia/Kolkata"
+
+
+class OccurrenceCreateRequest(BaseModel):
+    schedule_id: str
+    occurrence_date: str
+
+
+@app.get("/api/timetable/schedules")
+def list_schedules():
+    return {"schedules": TimetableRepository().list_schedules()}
+
+
+@app.post("/api/timetable/schedules", status_code=201)
+def create_schedule(request: ScheduleCreateRequest):
+    try:
+        return TimetableRepository().create_schedule(
+            classroom_id=request.classroom_id,
+            subject=request.subject,
+            assigned_faculty=request.assigned_faculty,
+            schedule_kind=request.schedule_kind,
+            schedule_date=request.schedule_date,
+            day_of_week=request.day_of_week,
+            start_time=request.start_time,
+            end_time=request.end_time,
+            timezone_name=request.timezone,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, "Classroom not found") from exc
+    except ValueError as exc:
+        code = 409 if "overlapping" in str(exc).lower() else 422
+        raise HTTPException(code, str(exc)) from exc
+
+
+@app.delete("/api/timetable/schedules/{schedule_id}")
+def delete_schedule(schedule_id: str):
+    try:
+        TimetableRepository().delete_schedule(schedule_id)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(404, "Schedule not found") from exc
+
+
+@app.get("/api/timetable/occurrences")
+def list_occurrences():
+    return {"occurrences": TimetableRepository().list_occurrences()}
+
+
+@app.post("/api/timetable/occurrences", status_code=201)
+def create_occurrence(request: OccurrenceCreateRequest):
+    try:
+        return TimetableRepository().create_occurrence_from_schedule(request.schedule_id, request.occurrence_date)
+    except KeyError as exc:
+        raise HTTPException(404, "Schedule or classroom not found") from exc
+    except ValueError as exc:
+        code = 409 if "overlapping" in str(exc).lower() else 422
+        raise HTTPException(code, str(exc)) from exc
+
+
+@app.delete("/api/timetable/occurrences/{occurrence_id}")
+def delete_occurrence(occurrence_id: str):
+    try:
+        TimetableRepository().delete_occurrence(occurrence_id)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(404, "Lecture occurrence not found") from exc
 
 
 @app.post("/api/monitor/stop")
