@@ -671,6 +671,7 @@ class StartRequest(BaseModel):
     source: str | None = None
     model: str = ""
     device: Literal["mps","cpu"] | None = None
+    profile: str | None = None
     timetable_slot: int | None = Field(default=None, ge=0)
     approved: bool = False
     duration: float = Field(default=3300, gt=0, le=86400)
@@ -695,7 +696,7 @@ def start_monitor(request: StartRequest):
         source = request.recording_id or request.source
         if not source or (source not in SCENARIOS and not re.fullmatch("[0-9a-f]{32}", source)):
             raise HTTPException(422, "Choose a catalog recording ID or a scripted scenario.")
-        options = request.model_dump(exclude={"recording_id", "occurrence_id", "timetable_slot"})
+        options = request.model_dump(exclude={"recording_id", "occurrence_id", "timetable_slot", "profile"})
         options["source"] = source
         assignment = None
         if request.occurrence_id:
@@ -719,6 +720,8 @@ def start_monitor(request: StartRequest):
             options["duration"] = scheduled_duration(assignment)
         if exam_runner.worker and exam_runner.worker.is_alive():
             raise RuntimeError("Exam diagnostic worker is running; wait or stop it before starting lecture analysis.")
+        if request.profile:
+            options["profile_id"] = request.profile
         session_id = monitor.start(**options, assignment=assignment)
         return dict(session_id=session_id)
     except RuntimeError as exc:

@@ -134,9 +134,9 @@ class UltralyticsByteTrackAdapter:
         *,
         track_high_thresh: float = 0.449,
         track_low_thresh: float = 0.10,
-        new_track_thresh: float = 0.10,
-        track_buffer: int = 16,
-        match_thresh: float = 0.80,
+        new_track_thresh: float = 0.25,
+        track_buffer: int = 30,
+        match_thresh: float = 0.85,
         fuse_score: bool = True,
     ) -> None:
         from types import SimpleNamespace
@@ -197,6 +197,17 @@ class UltralyticsByteTrackAdapter:
             if idx not in matched_indices:
                 assigned.append(d)
         return assigned
+
+
+def deduplicate_detections(detections: Iterable[Detection], iou_threshold: float = 0.45) -> list[Detection]:
+    """Suppress overlapping same-frame candidate boxes, keeping the highest confidence."""
+    ordered = sorted(detections, key=lambda d: d.confidence, reverse=True)
+    kept: list[Detection] = []
+    for det in ordered:
+        if any(intersection_over_union(det.box, k.box) >= iou_threshold for k in kept):
+            continue
+        kept.append(det)
+    return kept
 
 
 def intersection_over_union(a: Box, b: Box) -> float:

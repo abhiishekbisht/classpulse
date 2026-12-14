@@ -14,3 +14,4 @@
 - Prevented `new_track_thresh=0.10` from spawning spurious noise tracks in `ml/hybrid_experiments.py`.
 - Scoped `spatial_support_term` in `explain_candidate()` to `temporal_spatial` mode so diagnostic hints never alter baseline/temporal role decisions.
 - Fixed HUD font scaling and normalized/pixel box coordinate handling in `classpulse/annotator.py`.
+- Fixed `StartRequest.profile` handling in `classpulse/server.py`, `#download-annotated-link` visibility in `web/index.html`, same-frame candidate deduplication in `classpulse/tracking.py`, and wired `hybrid_e` (`640px @ 5 FPS`) into `classpulse/monitor.py`.

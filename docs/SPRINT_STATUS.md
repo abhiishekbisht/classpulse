@@ -302,4 +302,4 @@ R1 closes the validation and playback items in the preceding M5.1B-R entry. Uplo
 | Automated verification | **PASS** | `tests/test_hybrid_intelligence.py` (6/6 passed) and full isolated regression suite verified after final edit. |
 | Field validation on real college lectures | **INSTITUTIONAL PERMISSION & HELD-OUT LABELS PENDING** | Experiments A–F harness is ready; real college lecture evaluation awaits authorized held-out ground-truth recordings. |
 | External video testing & M2 benchmarks | **PASS (OPEN DATASETS)** | `10` dev + `9` held-out clips tested on `mps/mps` (`99.15%` held-out selective accuracy, `FTC` `99 -> 2`, `18.1–32.8` FPS, `556 MB` peak RSS, `244/244` tests passing). |
-| Live Chrome browser QA | **BLOCKED (CHROME DEVTOOLS)** | Missing `/Users/datalynx/Library/Application Support/Google/Chrome/DevToolsActivePort`; backend API & `node --check web/app.js` verified. |
+| Live Chrome browser QA | **PASS (PLAYWRIGHT + CHROME)** | Executed via isolated Google Chrome binary on port `8012` (`0` console errors, `0` HTTP 5xx, `0` overflow at `1440×900`, `1280×800`, `390×844`; `7` screenshots saved; `244/244` tests passing). |

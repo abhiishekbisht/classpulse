@@ -88,22 +88,30 @@ class Monitor:
                 files(self.root/'configs'/'models','*.json'))
 
     @staticmethod
-    def recorded_baseline(root: Path):
-        """Load the same production baseline profiles used by the recording CLI."""
+    def recorded_baseline(root: Path, profile_id: str | None = None):
+        """Load the configured production or opt-in hybrid profile."""
+        from dataclasses import replace
+
         inference_path = root/'configs'/'inference_profiles.json'
         profile_data = json.loads(inference_path.read_text())
         baseline_id, profiles = load_profiles(inference_path)
-        inference = profiles[baseline_id]
+        if profile_id == "hybrid_e":
+            base_prof = profiles.get("fps_5") or profiles[baseline_id]
+            inference = replace(base_prof, identifier="hybrid_e", role_confirmation_confidence=0.35, sampling_fps=5)
+            chosen_id = "hybrid_e"
+        else:
+            chosen_id = profile_id if (profile_id and profile_id in profiles) else baseline_id
+            inference = profiles[chosen_id]
         preferred_device = profile_data.get('defaults',{}).get('preferred_device','cpu')
         tracking_data = json.loads((root/'configs'/'tracking_profiles.json').read_text())
         tracking_id = tracking_data['defaults']['baseline']
         tracking = TrackingConfig(**tracking_data['profiles'][tracking_id])
         role_data = json.loads((root/'configs'/'role_intelligence_profiles.json').read_text())
-        role_id = role_data['defaults']['baseline']
+        role_id = chosen_id if chosen_id in role_data['profiles'] else role_data['defaults']['baseline']
         role = RoleIntelligenceConfig(**role_data['profiles'][role_id])
         return inference, tracking_id, tracking, role_id, role, preferred_device
 
-    def start(self, source, model, approved, duration, room, assignment=None, device=None):
+    def start(self, source, model, approved, duration, room, assignment=None, device=None, profile_id=None):
         if source not in SCENARIOS and not re.fullmatch("[0-9a-f]{32}", source):
             raise ValueError("Select a catalog recording ID; the legacy approval flag is insufficient.")
         with self.lock:
@@ -130,7 +138,7 @@ class Monitor:
                 spec = selected_teacher(self.root)
                 if model not in ("", spec.version, spec.version + ".json"):
                     raise ValueError("Choose the currently selected registered model.")
-                profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root)
+                profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root, profile_id=profile_id)
                 requested_device = device or preferred_device
                 if requested_device not in {"cpu","mps"}:
                     raise ValueError("Choose MPS or CPU explicitly for local inference")

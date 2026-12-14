@@ -1,26 +1,19 @@
-# Hybrid Experiment Results (Experiments A–F on Real MPS Inference)
+# Hybrid Experiment Results & Production FPS Comparison
 
-Raw predictions were generated once on Apple Silicon **MPS** (`teacher_yolo11n_E02.pt` + `yolo11n.pt`, `imgsz=640`, `nms_iou=0.70`, `2.0 FPS`) and cached by `(video_sha256, model_sha256, resolution, fps)` in `private-data/external-testing/reports/prediction_cache/`.
+## Leak-Free Evaluation (`private-data/external-testing/reports/leak_free_evaluation.json`)
+- **Dev (11 clips, `mit_a1`, `mit_l1`, `ouc_high_*`):**
+  - **Exp A (`0.449`):** `SelAcc = 0.5953`, `Cov = 1.0000`, `FTC = 172`, `Precision = 0.3835`, `F1 = 0.5544`
+  - **Exp E (Selected):** `SelAcc = 0.9442`, `Cov = 0.9694`, `AllAcc = 0.9153`, `FTC = 0`, `Precision = 1.0000`, `Recall = 0.8879`, `F1 = 0.9406`, `Unresolved = 13`
+- **Held-Out (9 clips, `mit_a2`, `mit_edu`, `ev_8M_theta_flat`, `ouc_low_*`):**
+  - **Exp A (`0.449`):** `SelAcc = 0.9009`, `Cov = 1.0000`, `FTC = 34`, `Precision = 0.8635`, `F1 = 0.9267`
+  - **Exp E (Selected):** `SelAcc = 0.8731`, `Cov = 0.9417`, `AllAcc = 0.8222`, `FTC = 3`, `Precision = 0.9827`, `Recall = 0.7907`, `F1 = 0.8763`, `Unresolved = 20`
 
-## Development Split Comparison (`10` clips, `384` frames)
-Saved in `private-data/external-testing/reports/dev_experiments_a_f.json` and plotted in `private-data/external-testing/reports/experiment_comparison.png`:
+## Phase 7: Production FPS Comparison (`mit_a1.mp4`, 640px, Exp E, MPS)
+Saved in `private-data/external-testing/reports/phase7_fps_comparison.json`:
+| Setting | Selective Acc | Coverage | Unique Tracks | ID Switches | E2E Throughput (FPS) | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|
+| `640px @ 2 FPS` | 0.8842 | 0.8796 | 13 | 8 | 18.117 fps | 556.3 MB |
+| **`640px @ 5 FPS` (`hybrid_e`)** | **0.9292** | **0.8856** | 12 | 8 | **32.778 fps** | 556.3 MB |
+| `640px @ 10 FPS` | 0.9499 | 0.8854 | 11 | 7 | 30.699 fps | 556.3 MB |
 
-| Experiment | Configuration | Selective Accuracy | Decision Coverage | Accuracy (All Frames) | False Teacher Confirmations | Unresolved |
-|---|---|---:|---:|---:|---:|---:|
-| **A** | `E02` teacher detector only (`0.449`) | 0.737 | 1.000 | 0.737 | **101** | 0 |
-| **B** | `E02` + `yolo11n` person corroboration | 0.737 | 1.000 | 0.737 | **101** | 0 |
-| **C** | Models + real `BYTETracker` | 0.802 | 0.578 | 0.464 | **44** | 162 |
-| **D** | Models + tracking + spatial zones | 0.846 | 0.742 | 0.628 | **44** | 99 |
-| **E** | Models + tracking + spatial & temporal | **0.937** | 0.703 | 0.659 | **17** | 114 |
-| **F** | Experiment E + geometry posture cues | **0.937** | 0.703 | 0.659 | **17** | 114 |
-
-## Untouched Held-Out Split (`9` clips, `374` frames)
-Evaluated with frozen Experiment E configuration (`threshold=0.35`, `temporal_window=5.0s`, `role_threshold=0.65`, `minimum_dwell_seconds=0.0`) from `private-data/external-testing/reports/held_out_evaluation.json`:
-
-| Configuration | Selective Accuracy | Decision Coverage | Accuracy (All Frames) | False Teacher Confirmations | Unresolved |
-|---|---:|---:|---:|---:|---:|
-| **A (`E02` Baseline `0.449`)** | 0.7353 | 1.0000 | 0.7353 | **99** | 0 |
-| **Selected E (Frozen)** | **0.9915** | 0.6257 | 0.6203 | **2** | 140 |
-| **F (+Posture, Frozen)** | **0.9915** | 0.6257 | 0.6203 | **2** | 140 |
-
-**Key takeaway:** On unseen held-out classroom clips, the hybrid spatial + temporal pipeline reduced false teacher confirmations by **98.0%** (from **99** down to **2**) while achieving **99.15% selective accuracy** without retraining `E02`.
+Selected practical MacBook M2 production profile: **`hybrid_e` (`640px @ 5.0 FPS`, `MPS`, single worker, `556.3 MB` RSS)**.

@@ -1,11 +1,18 @@
 # Web QA Report
 
-## Implemented Web & Backend Integration
-- Added `POST /api/monitor/{identifier}/export-annotated-mp4` and `GET /api/monitor/{identifier}/annotated-mp4` in [classpulse/server.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/server.py) to export and stream continuous VisionTrack-style H.264 MP4s via `RecordingCatalog.analysis(...)`.
-- Added `#toggle-annotated-btn` (Original vs. Annotated MP4 toggle), `#export-annotated-btn`, `#download-annotated-link`, and live `#live-role-factors` (`factor_breakdown` display) in [web/index.html](file:///Users/datalynx/Downloads/classpulse_starter/web/index.html) and [web/app.js](file:///Users/datalynx/Downloads/classpulse_starter/web/app.js).
-- Fixed HUD text scaling (`hud_f1`, `hud_f2`) and normalized/pixel coordinate handling in [classpulse/annotator.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/annotator.py) after inspecting `preview_selectedE_mit_a1.png`.
+## Automated Browser QA (Playwright + Google Chrome Binary, Port `8012`)
+Executed against `http://127.0.0.1:8012` using `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` with an isolated Playwright context (primary Chrome profile untouched).
 
-## Automated & Browser QA Status
-- **JavaScript syntax check:** `node --check web/app.js` passed (`exit 0`).
-- **Backend & API regression suite:** `244/244` unit and FastAPI `TestClient` tests passed (`9.638s`).
-- **Live Chrome Browser QA (`http://127.0.0.1:8012`):** **BLOCKED** — `browser` subagent reported missing Chrome remote debugging socket (`/Users/datalynx/Library/Application Support/Google/Chrome/DevToolsActivePort` not found; `playwright` is also not installed in `.venv`). No browser screenshots were fabricated; temporary QA server on port `8012` was stopped cleanly after the check.
+- **Console errors:** `0` (`[]`)
+- **HTTP 5xx errors:** `0` (`[]`)
+- **UI bug caught & fixed during QA:**
+  1. `StartRequest` in [classpulse/server.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/server.py) referenced undefined `payload` on `POST /api/monitor` (HTTP 500) -> fixed to `request.profile` + `Monitor.recorded_baseline(..., profile_id=...)` supporting `hybrid_e`, `baseline`, `fps_5`, `fps_10`.
+  2. `#download-annotated-link` in [web/index.html](file:///Users/datalynx/Downloads/classpulse_starter/web/index.html) was visible before export due to `.btn { display: inline-flex }` overriding `[hidden]` -> fixed with `style="display:none"` until export completes.
+- **Verified Interactive Flows:**
+  - All 10 views navigated cleanly (`overview`, `recordings`, `live`, `exam`, `timetable`, `reports`, `history`, `calibration`, `evaluation`, `settings`).
+  - Uploaded `mit_a1.mp4` via file input and generated controlled blank fixture on Recordings.
+  - Selected `Experiment E · 640px 5 FPS (Selected)` (`hybrid_e`) on Live Monitor, started monitoring, verified `#export-annotated-btn`, `#toggle-annotated-btn`, `#live-role-factors`, and reload persistence (`banner_after_reload` intact).
+  - Verified responsive layouts with `overflow_1280 = false` and `overflow_390 = false`.
+- **Captured Screenshots (`private-data/external-testing/reports/screenshots/`):**
+  - `qa_1440_overview.png`, `qa_1440_recordings.png`, `qa_1440_monitor.png`, `qa_1440_calibration.png`, `qa_1440_reports.png`, `qa_1280_monitor.png`, `qa_390_mobile.png`.
+- **JS & Backend Checks:** `node --check web/app.js` (`exit 0`), `244/244` unit/API tests passing (`11.032s`). Temporary QA server on port `8012` stopped cleanly.

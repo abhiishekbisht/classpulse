@@ -193,7 +193,8 @@ class ClassroomVideoAnnotator:
                 role_tag = "[ROLE]" if is_role else "[CAND]"
                 label = f"{tid} {role_tag} {pct_str}" + (f" · {posture}" if posture and posture != "unknown" else "")
                 (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
-                ly = max(th + 8, y1)
+                hud_h = 44 if w < 640 else 52
+                ly = max(hud_h + th + 10, y1)
                 cv2.rectangle(canvas, (x1, ly - th - 8), (x1 + tw + 10, ly), color, -1)
                 cv2.putText(canvas, label, (x1 + 5, ly - 5), cv2.FONT_HERSHEY_SIMPLEX, box_font, (255, 255, 255), 1, cv2.LINE_AA)
 

@@ -40,6 +40,19 @@
       "freshness_seconds": 2.0,
       "release_score": 0.35,
       "history_capacity": 256
+    },
+    "hybrid_e": {
+      "mode": "temporal_spatial",
+      "window_seconds": 5.0,
+      "minimum_confidence": 0.53,
+      "ambiguity_margin": 0.10,
+      "continuity_bonus": 0.06,
+      "confirmation_observations": 2,
+      "evidence_bin_seconds": 0.5,
+      "release_contradiction_bins": 2,
+      "freshness_seconds": 2.0,
+      "release_score": 0.35,
+      "history_capacity": 256
     }
   },
   "note": "baseline preserves legacy scoring. temporal_conservative and temporal_spatial are experimental and opt-in; neither is a validated improvement. Spatial context is bounded supporting evidence only. Scores are heuristic, not calibrated probabilities."

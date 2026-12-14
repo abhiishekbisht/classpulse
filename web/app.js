@@ -303,7 +303,7 @@ if ($('export-annotated-btn')) {
       const dl = $('download-annotated-link');
       if (dl) {
         dl.href = r.url;
-        dl.hidden = false;
+        dl.style.display = 'inline-flex';
       }
       if ($('toggle-annotated-btn')) $('toggle-annotated-btn').disabled = false;
       put('live-stage-note', `Exported VisionTrack H.264 MP4 (${r.frames_written} frames)`);
@@ -900,9 +900,10 @@ $('slot-choice').onchange = () => { $('monitor-error').hidden = true; put('monit
 $('monitor-start').onclick = async () => {
   const src = $('source-choice').value;
   const occ = $('slot-choice').value || null;
+  const prof = $('monitor-profile') ? $('monitor-profile').value : 'hybrid_e';
   const body = /^[0-9a-f]{32}$/.test(src)
-    ? { recording_id: src, model: $('model-choice').value, device: $('device-choice').value, occurrence_id: occ }
-    : { source: src, model: $('model-choice').value, device: $('device-choice').value, occurrence_id: occ };
+    ? { recording_id: src, model: $('model-choice').value, device: $('device-choice').value, profile: prof, occurrence_id: occ }
+    : { source: src, model: $('model-choice').value, device: $('device-choice').value, profile: prof, occurrence_id: occ };
   try {
     const res = await fetch('/api/monitor', {
       method: 'POST',

@@ -21,7 +21,7 @@ from classpulse.evaluation import evaluate
 from classpulse.fusion import Fusion
 from classpulse.intelligence import CandidateEvidence, RoleIntelligenceConfig, TeacherIntelligence
 from classpulse.posture import PostureEstimator
-from classpulse.tracking import Detection, TrackManager, TrackingConfig, UltralyticsByteTrackAdapter, intersection_over_union
+from classpulse.tracking import Detection, TrackManager, TrackingConfig, UltralyticsByteTrackAdapter, deduplicate_detections, intersection_over_union
 
 
 def _iou_track_id_switches(prev_map: list[tuple[tuple[float, float, float, float], str]],
@@ -72,6 +72,7 @@ def run_experiment(
         mode="temporal_spatial" if (use_temporal and use_spatial) else "temporal" if use_temporal else "baseline",
         window_seconds=temporal_window,
         minimum_confidence=max(0.10, role_threshold - 0.12),
+        confirmation_observations=2 if use_temporal else 3,
     )
     intel = TeacherIntelligence(config=role_cfg)
     posture = PostureEstimator() if use_posture else None
@@ -116,6 +117,7 @@ def run_experiment(
             dets.append(Detection(ts, box, conf, role="teacher_candidate", role_eligible=role_eligible))
 
         if bt_adapter is not None:
+            dets = deduplicate_detections(dets, iou_threshold=0.45)
             dets = bt_adapter.update(dets)
 
         if exp == "A" or exp == "B":
@@ -134,6 +136,17 @@ def run_experiment(
             unique_tracks.update(tr.track_id for tr in tracked)
 
             ev_list: list[CandidateEvidence] = []
+            tz_scores = sorted(
+                [
+                    tr.observations[-1].confidence
+                    for tr in tracked
+                    if use_spatial and geometry and geometry.in_teaching_zone(
+                        ((tr.observations[-1].box[0] + tr.observations[-1].box[2]) / (2.0 * max(1, w)), tr.observations[-1].box[3] / max(1, h))
+                    )
+                ],
+                reverse=True,
+            )
+            tz_ambiguous = len(tz_scores) > 1 and (tz_scores[0] - tz_scores[1]) < 0.10
             for tr in tracked:
                 obs = tr.observations[-1]
                 x1, y1, x2, y2 = obs.box
@@ -162,7 +175,7 @@ def run_experiment(
                         posture_label=p_label,
                         dwell_seconds=zone_dwell.get(tr.track_id, 0.0),
                         contradictory=bool(use_spatial and in_sz and not in_tz),
-                        competing=len(tracked) > 1,
+                        competing=tz_ambiguous if use_spatial else (len(tracked) > 1),
                     )
                 )
             role_res = intel.update(ts, ev_list)
@@ -173,8 +186,8 @@ def run_experiment(
                     first_confirmed_ts = ts
             elif role_res.status == "unknown_no_candidate" and not dets:
                 decision = False
-            elif use_spatial and ev_list and all(ev.contradictory for ev in ev_list):
-                # All visible candidates are strictly inside seating_zone and outside teaching_zone
+            elif use_spatial and ev_list and not any(ev.teaching_zone for ev in ev_list):
+                # Reliably teacher-absent: zero candidates inside calibrated teaching_zone
                 decision = False
             else:
                 decision = None

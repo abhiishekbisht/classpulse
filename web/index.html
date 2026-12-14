@@ -230,6 +230,15 @@
                 </select>
               </div>
               <div class="field">
+                <label for="monitor-profile">Experiment / profile</label>
+                <select id="monitor-profile">
+                  <option value="hybrid_e" selected>Experiment E · 640px 5 FPS (Selected)</option>
+                  <option value="baseline">Baseline · 640px 2 FPS</option>
+                  <option value="fps_5">640px · 5 FPS</option>
+                  <option value="fps_10">640px · 10 FPS</option>
+                </select>
+              </div>
+              <div class="field">
                 <label for="slot-choice">Dated timetable occurrence</label>
                 <select id="slot-choice"><option value="">Unassigned</option></select>
               </div>
@@ -251,7 +260,7 @@
                 <div class="btn-row" style="margin:0">
                   <button type="button" id="toggle-annotated-btn" class="btn btn-sm" disabled>Show annotated MP4</button>
                   <button type="button" id="export-annotated-btn" class="btn btn-sm" disabled>Export annotated MP4</button>
-                  <a id="download-annotated-link" class="btn btn-sm" hidden download>Download MP4</a>
+                  <a id="download-annotated-link" class="btn btn-sm" style="display:none" download>Download MP4</a>
                 </div>
               </div>
               <p class="small" id="live-stage-note">Select a local session or start monitoring to view playback and current detections.</p>
