@@ -4,7 +4,7 @@ const STATE_META = {
   no_source: { label: 'No source selected', tone: '' },
   video_selected: { label: 'Video selected', tone: '' },
   uploading: { label: 'Uploading…', tone: '' },
-  authorization_required: { label: 'Authorization required', tone: 'warn' },
+  authorization_required: { label: 'Restricted recording', tone: 'warn' },
   validating: { label: 'Validating…', tone: '' },
   ready_for_analysis: { label: 'Ready for analysis', tone: 'ok' },
   processing: { label: 'Processing…', tone: 'ok' },
@@ -19,6 +19,9 @@ const STATE_META = {
 
 const appState = {
   sourceKind: 'upload',
+  stream: null,
+  previewShown: false,
+  lastPreviewIndex: -1,
   uiState: 'no_source',
   recordingId: null,
   recordingRow: null,
@@ -74,6 +77,12 @@ function stopWebcamInference(keepPreview = true) {
 }
 
 function clearMedia() {
+  if (appState.stream) appState.stream.close();
+  appState.stream = null;
+  appState.previewShown = false;
+  appState.lastPreviewIndex = -1;
+  $('progressive-preview').hidden = true;
+  $('view-report-btn').disabled = true;
   stopWebcamInference(false);
   if (appState.pollTimer) {
     clearInterval(appState.pollTimer);
@@ -101,6 +110,7 @@ function clearMedia() {
   $('monitor-stop').disabled = true;
   $('monitor-start').disabled = true;
   $('validate-btn').hidden = true;
+  $('analysis-mode').disabled = false;
   appState.annotatedUrl = null;
   appState.annotatedActive = false;
   appState.camMirrored = false;
@@ -221,10 +231,10 @@ function applyRecordingRow(row) {
     return;
   }
 
-  if (row.authorization_status === 'institutional_pending' || (!row.can_validate && !row.can_analyze)) {
+  if (['institutional_pending', 'pending'].includes(row.authorization_status) || (!row.can_validate && !row.can_analyze)) {
     $('validate-btn').hidden = true;
     $('monitor-start').disabled = true;
-    setUIState('authorization_required', row.access_message || 'Institutional permission review is pending.');
+    setUIState('authorization_required', row.authorization_detail || 'This recording is restricted. Choose permitted local test footage.');
     return;
   }
 
@@ -286,7 +296,7 @@ function uploadFile(file) {
     if (xhr.status < 200 || xhr.status >= 300) {
       let msg = `Upload failed (${xhr.status})`;
       try { msg = JSON.parse(xhr.responseText).detail || msg; } catch (_) {}
-      setUIState('connection_failed', msg);
+      setUIState(xhr.status === 403 ? 'authorization_required' : 'connection_failed', msg);
       return;
     }
     const payload = JSON.parse(xhr.responseText);
@@ -356,35 +366,12 @@ function drawDetections(dets, fw, fh, mirrored = false) {
 }
 
 async function syncOverlayToVideoTime() {
-  const v = $('studio-video');
-  if (!appState.sessionId || v.hidden || appState.annotatedActive) return;
-  const t = Number.isFinite(v.currentTime) ? v.currentTime : 0;
-  $('metric-time').textContent = `${t.toFixed(2)}s`;
-  const fw = v.videoWidth || appState.sessionData?.frame?.frame_width || 640;
-  const fh = v.videoHeight || appState.sessionData?.frame?.frame_height || 360;
-  $('studio-stage').style.aspectRatio = `${fw} / ${fh}`;
-
-  try {
-    const res = await fetch(`/api/monitor/${encodeURIComponent(appState.sessionId)}/detections?t=${t.toFixed(3)}&tolerance=0.75`);
-    if (!res.ok) return;
-    const payload = await res.json();
-    const f = payload.frame;
-    const rw = v.videoWidth || f?.frame_width || fw;
-    const rh = v.videoHeight || f?.frame_height || fh;
-    $('studio-stage').style.aspectRatio = `${rw} / ${rh}`;
-    if (!f || f.camera_health === 'no_data') {
-      drawDetections([], rw, rh);
-      $('metric-role').textContent = 'No data';
-      return;
-    }
-    const dets = Array.isArray(f.detections) ? f.detections : [];
-    drawDetections(dets, rw, rh);
-    $('metric-people').textContent = String(dets.length);
-    const confirmed = dets.find(d => d.role_confirmed);
-    $('metric-role').textContent = confirmed
-      ? `${confirmed.track_id || 'Role'} (Confirmed)`
-      : (dets.length ? 'Candidate' : 'None');
-  } catch (_) {}
+  // The original player never receives nearest-time boxes. Progressive JPEGs and
+  // the completed MP4 contain annotations rendered against their own frame.
+  drawDetections([], 640, 360);
+  if (!$('studio-video').hidden && Number.isFinite($('studio-video').currentTime)) {
+    $('metric-time').textContent = `${$('studio-video').currentTime.toFixed(2)}s`;
+  }
 }
 
 function updateMetricsFromSession(s) {
@@ -411,10 +398,13 @@ function updateMetricsFromSession(s) {
   if (s.lifecycle === 'RUNNING') {
     setUIState('processing', `Analyzing with Hybrid G (${perf.actual_device || 'mps'})…`);
   } else if (s.lifecycle === 'COMPLETED') {
+    $('analysis-mode').disabled = false;
     $('monitor-stop').hidden = true;
     $('monitor-stop').disabled = true;
     $('monitor-start').disabled = false;
     $('export-annotated-btn').disabled = false;
+    $('view-report-btn').disabled = false;
+    refreshSessions();
     if (/uncertain|competing/i.test(roleStatus)) {
       setUIState('uncertain_teaching_role', 'Completed with uncertain teaching-role intervals.');
     } else if (frame.camera_health === 'no_data' && (perf.frames_processed || 0) === 0) {
@@ -422,7 +412,13 @@ function updateMetricsFromSession(s) {
     } else {
       setUIState('analysis_completed', `Completed ${perf.frames_processed || 0} frames on ${perf.actual_device || 'mps'}.`);
     }
+  } else if (s.lifecycle === 'CANCELLED') {
+    $('analysis-mode').disabled = false;
+    $('monitor-stop').hidden = true;
+    $('monitor-start').disabled = false;
+    setUIState('no_data', 'Analysis stopped. Partial results are retained.');
   } else if (s.lifecycle === 'FAILED') {
+    $('analysis-mode').disabled = false;
     $('monitor-stop').hidden = true;
     $('monitor-start').disabled = false;
     setUIState('model_error', s.error || 'Analysis failed.');
@@ -440,6 +436,7 @@ async function startAnalysis() {
   }
   if (!appState.recordingId) return;
   $('monitor-start').disabled = true;
+  $('analysis-mode').disabled = true;
   $('monitor-stop').hidden = false;
   $('monitor-stop').disabled = false;
   setUIState('processing', 'Starting Hybrid G (640px · 5 FPS · MPS)…');
@@ -452,14 +449,21 @@ async function startAnalysis() {
         recording_id: appState.recordingId,
         device: 'mps',
         profile: 'hybrid_g',
+        mode: $('analysis-mode').value,
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || `Start failed (${res.status})`);
     appState.sessionId = data.session_id;
+    appState.previewShown = false;
+    appState.annotatedUrl = null;
+    appState.annotatedActive = false;
+    $('download-annotated-link').hidden = true;
+    $('view-report-btn').disabled = true;
+    openProgressiveStream(data.session_id);
     appState.pollTimer = setInterval(async () => {
       try {
-        const sRes = await fetch('/api/monitor');
+        const sRes = await fetch(`/api/monitor/${encodeURIComponent(appState.sessionId)}`);
         const s = await sRes.json();
         updateMetricsFromSession(s);
         if (s.lifecycle !== 'RUNNING') {
@@ -485,7 +489,7 @@ async function stopAnalysis() {
     return;
   }
   try {
-    await fetch('/api/monitor/stop', { method: 'POST' });
+    await fetch(`/api/monitor/${encodeURIComponent(appState.sessionId)}/stop`, { method: 'POST' });
     if (appState.pollTimer) {
       clearInterval(appState.pollTimer);
       appState.pollTimer = null;
@@ -505,6 +509,8 @@ async function exportAnnotatedMp4() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || `Export failed (${res.status})`);
     appState.annotatedUrl = data.url;
+    $('progressive-preview').hidden = true;
+    $('studio-video').hidden = false;
     const dl = $('download-annotated-link');
     dl.href = data.url;
     dl.hidden = false;
@@ -518,7 +524,16 @@ async function exportAnnotatedMp4() {
 }
 
 function toggleAnnotatedPlayback() {
+  if (appState.previewShown && !appState.annotatedUrl) {
+    const image = $('progressive-preview');
+    image.hidden = !image.hidden;
+    $('studio-video').hidden = !image.hidden;
+    $('toggle-annotated-btn').textContent = image.hidden ? 'Show live annotated preview' : 'Show original video';
+    return;
+  }
   if (!appState.annotatedUrl || !appState.recordingId) return;
+  $('progressive-preview').hidden = true;
+  $('studio-video').hidden = false;
   const v = $('studio-video');
   const t = Number.isFinite(v.currentTime) ? v.currentTime : 0;
   appState.annotatedActive = !appState.annotatedActive;
@@ -661,3 +676,174 @@ window.addEventListener('pagehide', clearMedia);
 configureSource('upload');
 refreshHealth();
 refreshRecordings();
+
+
+function openProgressiveStream(sessionId) {
+  if (appState.stream) appState.stream.close();
+  appState.lastPreviewIndex = -1;
+  const stream = new EventSource(`/api/monitor/${encodeURIComponent(sessionId)}/stream`);
+  appState.stream = stream;
+  let received = 0, started = performance.now();
+  stream.addEventListener('frame', event => {
+    if (appState.sessionId !== sessionId) return;
+    const frame = JSON.parse(event.data);
+    if (frame.frame_index <= appState.lastPreviewIndex) return;
+    appState.lastPreviewIndex = frame.frame_index;
+    const image = $('progressive-preview');
+    image.src = frame.jpeg.startsWith('data:') ? frame.jpeg : `data:image/jpeg;base64,${frame.jpeg}`;
+    image.onload = () => {
+      if (image.naturalWidth) $('studio-stage').style.aspectRatio = `${image.naturalWidth} / ${image.naturalHeight}`;
+    };
+    if (!appState.previewShown) {
+      image.hidden = false;
+      $('studio-video').pause();
+      $('studio-video').hidden = true;
+      $('studio-empty').hidden = true;
+      appState.previewShown = true;
+    }
+    $('toggle-annotated-btn').hidden = false;
+    $('toggle-annotated-btn').textContent = image.hidden ? 'Show live annotated preview' : 'Show original video';
+    drawDetections([], 640, 360);
+    const dets = frame.detections || [];
+    $('metric-people').textContent = String(dets.length);
+    $('metric-role').textContent = dets.some(d=>d.role_confirmed) ? 'Model-supported candidate' : dets.length ? 'Candidate / uncertain' : 'Unresolved';
+    $('metric-time').textContent = `${Number(frame.source_timestamp || 0).toFixed(2)}s · frame ${frame.frame_index}`;
+    $('metric-progress').textContent = `${frame.frames_processed} frames (${Math.round((frame.progress || 0)*100)}%)`;
+    received += 1;
+    const previewFPS = received / Math.max(.001, (performance.now()-started)/1000);
+    $('rate-hint').textContent = `Neural sampling: 5 FPS · Processing: ${Number(frame.processing_fps || 0).toFixed(1)} FPS · Preview delivered: ${previewFPS.toFixed(1)} FPS`;
+  });
+  stream.addEventListener('complete', async () => {
+    stream.close();
+    const response = await fetch(`/api/monitor/${encodeURIComponent(sessionId)}`);
+    if (response.ok) {
+      const snapshot = await response.json();
+      updateMetricsFromSession(snapshot);
+      if (snapshot.lifecycle === 'COMPLETED' && $('analysis-mode').value === 'fast') {
+        appState.annotatedUrl = `/api/monitor/${encodeURIComponent(sessionId)}/annotated-mp4`;
+        $('download-annotated-link').href = appState.annotatedUrl;
+        $('download-annotated-link').hidden = false;
+        $('toggle-annotated-btn').hidden = false;
+        $('toggle-annotated-btn').textContent = 'Play completed annotated video';
+      }
+    }
+    refreshSessions();
+  });
+  stream.onerror = () => {
+    if (appState.sessionId === sessionId && appState.uiState === 'processing') $('status-message').textContent = 'Preview connection interrupted; reconnecting. Analysis continues locally.';
+  };
+}
+
+async function refreshSessions() {
+  try {
+    const response = await fetch('/api/sessions');
+    if (!response.ok) return;
+    const data = await response.json();
+    const select = $('previous-session'), previous = select.value;
+    select.replaceChildren(new Option('Select analysis…', ''));
+    for (const session of data.sessions || []) {
+      const id = session.id || session.session_id;
+      select.add(new Option(`${id.slice(0,8)} · ${session.lifecycle_status || session.lifecycle}`, id));
+    }
+    select.value = previous;
+  } catch (_) {}
+}
+
+function reportLabel(value) { return value.replaceAll('_',' ').replace(/\b\w/g, c=>c.toUpperCase()); }
+function renderReportValue(value) {
+  if (Array.isArray(value)) {
+    const list = document.createElement('div'); list.className = 'report-list';
+    if (!value.length) list.textContent = 'No observations in this category.';
+    for (const item of value) { const entry = document.createElement('div'); entry.className = 'report-entry'; entry.append(renderReportValue(item)); list.append(entry); }
+    return list;
+  }
+  if (value && typeof value === 'object') {
+    const grid = document.createElement('dl'); grid.className = 'report-facts';
+    for (const [key,field] of Object.entries(value)) {
+      const term = document.createElement('dt'); term.textContent = reportLabel(key);
+      const description = document.createElement('dd');
+      if (field && typeof field === 'object') description.append(renderReportValue(field));
+      else description.textContent = field == null ? 'Not available' : String(field);
+      grid.append(term,description);
+    }
+    return grid;
+  }
+  const text = document.createElement('p'); text.textContent = value == null ? 'Not available' : String(value); return text;
+}
+
+async function showReport() {
+  if (!appState.sessionId) return;
+  $('report-content').textContent = 'Loading actual session results…';
+  document.querySelector('.report-downloads').hidden = true;
+  $('report-dialog').showModal();
+  try {
+    const response = await fetch(`/api/monitor/${encodeURIComponent(appState.sessionId)}/report`);
+    const report = await response.json();
+    if (!response.ok) throw new Error(report.detail || 'Report unavailable');
+    const content = $('report-content'); content.replaceChildren();
+    for (const [key,value] of Object.entries(report)) {
+      if (key === 'observations') continue; // Full observations are available through CSV/JSON.
+      const section = document.createElement('section');
+      if (key === 'timeline') {
+        const heading = document.createElement('h3'); heading.textContent = 'Observation timeline'; section.append(heading);
+        const timeline = document.createElement('div'); timeline.className = 'report-timeline';
+        for (const interval of value) {
+          const band = document.createElement('span'); band.className = 'timeline-band '+interval.state;
+          band.style.flex = String(Math.max(.001, interval.end-interval.start));
+          band.title = `${Number(interval.start).toFixed(2)}–${Number(interval.end).toFixed(2)}s: ${reportLabel(interval.state)}`;
+          timeline.append(band);
+        }
+        const caption = document.createElement('p'); caption.textContent = 'Yellow: model-supported role · Grey: uncertain · Red: no data. Source timing is separate from processing time.';
+        section.append(timeline,caption); content.append(section); continue;
+      }
+      if (key === 'evidence') {
+        const heading = document.createElement('h3'); heading.textContent = 'Timestamped evidence'; section.append(heading);
+        const grid = document.createElement('div'); grid.className = 'evidence-grid';
+        for (const evidence of value) {
+          const figure = document.createElement('figure');
+          const img = document.createElement('img'); img.loading = 'lazy'; img.alt = `Annotated evidence at ${Number(evidence.source_timestamp).toFixed(2)} seconds`;
+          img.src = `/api/monitor/${encodeURIComponent(appState.sessionId)}/evidence/${encodeURIComponent(evidence.path)}`;
+          const caption = document.createElement('figcaption'); caption.textContent = `${Number(evidence.source_timestamp).toFixed(2)}s · ${evidence.detections.length} detections`;
+          figure.append(img,caption,renderReportValue(evidence.detections)); grid.append(figure);
+        }
+        if (!value.length) grid.textContent = 'No permitted evidence frames available.';
+        section.append(grid); content.append(section); continue;
+      }
+      const title = document.createElement('h3'); title.textContent = reportLabel(key);
+      let displayValue = value;
+      if (key === 'detection_summary' && value.person_counts) {
+        const counts = value.person_counts;
+        displayValue = {...value, person_counts: {minimum: Math.min(...counts), maximum: Math.max(...counts), mean: counts.length ? (counts.reduce((a,b)=>a+b,0)/counts.length).toFixed(2) : 0}};
+      }
+      const body = renderReportValue(displayValue);
+      section.append(title,body); content.append(section);
+    }
+    document.querySelector('.report-downloads').hidden = false;
+    for (const format of ['pdf','csv','json']) $('report-'+format).href = `/api/monitor/${encodeURIComponent(appState.sessionId)}/report.${format}`;
+  } catch (error) { $('report-content').textContent = error.message; }
+}
+$('view-report-btn').addEventListener('click', showReport);
+$('close-report-btn').addEventListener('click', ()=>$('report-dialog').close());
+$('fullscreen-btn').addEventListener('click', async ()=> {
+  try { await $('studio-stage').requestFullscreen(); } catch (error) { $('status-message').textContent = `Full screen unavailable: ${error.message}`; }
+});
+$('previous-session').addEventListener('change', async ()=> {
+  const id = $('previous-session').value; if (!id) return;
+  const response = await fetch(`/api/monitor/${encodeURIComponent(id)}`);
+  if (!response.ok) return;
+  const snapshot = await response.json();
+  clearMedia(); appState.sessionId = id;
+  const recordingId = snapshot.source_id || snapshot.recording_id;
+  if (recordingId) {
+    const recordings = await refreshRecordings();
+    const row = recordings.find(r=>r.id.replaceAll('-','')===recordingId.replaceAll('-',''));
+    if (row) applyRecordingRow(row);
+  }
+  updateMetricsFromSession(snapshot);
+  appState.annotatedUrl = `/api/monitor/${encodeURIComponent(id)}/annotated-mp4`;
+  $('toggle-annotated-btn').hidden = false;
+  $('download-annotated-link').href = appState.annotatedUrl;
+  $('download-annotated-link').hidden = false;
+  if (snapshot.lifecycle === 'RUNNING') openProgressiveStream(id);
+});
+refreshSessions();

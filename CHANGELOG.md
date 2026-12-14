@@ -31,3 +31,10 @@
 - Added recordings, analysis sessions, observations, and annotated-output metadata schema.
 - Added local test footage confirmation and preserved previous institutional restrictions with a denylist.
 - Kept live feed and webcam AI explicitly unimplemented.
+
+## Studio 3.2 — 2026-12-14
+
+- Session-scoped progressive neural JPEG previews, bounded renderer and live/fast modes.
+- E02 + YOLO11n person + Ultralytics ByteTrack video pipeline; explicit unreviewed candidate labels.
+- Focused analysis reports, timestamped evidence, PDF/CSV/JSON and annotated MP4 exports, persisted-session recovery.
+- Restriction-specific upload errors, measured M2 benchmarks and independent-evaluation limitations.

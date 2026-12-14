@@ -275,13 +275,14 @@ def recording_media(request: Request, media=Depends(open_recording_media)):
 class StartRequest(BaseModel):
     recording_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     device: str | None = Field(default=None, pattern=r"^(mps|cpu)$")
+    mode: str = Field(default="live", pattern=r"^(live|fast)$")
 
 
 @app.post("/api/monitor", status_code=202)
 def start_monitor(request: StartRequest):
     try:
         session_id = monitor.start(source=request.recording_id, device=request.device,
-                                   profile_id="hybrid_g", room="Standalone video")
+                                   profile_id="hybrid_g", room="Standalone video", mode=request.mode)
         return {"session_id": session_id, "model_profile": "hybrid_g"}
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -384,3 +385,75 @@ def get_annotated_mp4(identifier: str):
     if not path.is_file():
         raise HTTPException(404, "Annotated MP4 has not been exported")
     return FileResponse(path, media_type="video/mp4", filename="classpulse_annotated.mp4")
+
+
+@app.get("/api/monitor/{identifier}")
+def persisted_status(identifier: str):
+    try:
+        uuid.UUID(identifier)
+    except ValueError:
+        raise HTTPException(404, "Analysis session not found")
+    if monitor.active and monitor.active.id == identifier:
+        return monitor.status()
+    snapshot = StudioRepository().analysis_snapshot(identifier)
+    if not snapshot:
+        raise HTTPException(404, "Analysis session not found")
+    return snapshot
+
+
+@app.get("/api/monitor/{identifier}/stream")
+async def progressive_stream(identifier: str, request: Request):
+    import asyncio
+    channel = monitor.channels.get(identifier)
+    if channel is None:
+        raise HTTPException(404, "No active preview for this session; use saved playback")
+    async def events():
+        seq = 0
+        while not await request.is_disconnected():
+            new_seq, frame, closed = await asyncio.to_thread(channel.next, seq)
+            if new_seq > seq and frame:
+                payload = dict(frame, dropped_preview_frames=max(0,new_seq-seq-1))
+                yield "event: frame\ndata: " + json.dumps(payload) + "\n\n"
+                seq = new_seq
+            elif not closed:
+                yield ": keepalive\n\n"
+            if closed:
+                yield "event: complete\ndata: " + json.dumps(dict(lifecycle=channel.lifecycle,session_id=identifier)) + "\n\n"
+                break
+    return StreamingResponse(events(),media_type="text/event-stream",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+
+
+def report_path(identifier, extension):
+    try:
+        uuid.UUID(identifier)
+    except ValueError:
+        raise HTTPException(404,"Analysis session not found")
+    name = {"json":"report.json","csv":"observations.csv","pdf":"report.pdf"}.get(extension)
+    if not name:
+        raise HTTPException(404,"Unknown report format")
+    path = ROOT / "private-data/outputs" / identifier / name
+    if not path.is_file():
+        raise HTTPException(409,"Report is available after completed analysis")
+    return path
+
+
+@app.get("/api/monitor/{identifier}/report")
+def analysis_report(identifier: str):
+    return json.loads(report_path(identifier,"json").read_text())
+
+
+@app.get("/api/monitor/{identifier}/report.{extension}")
+def download_analysis_report(identifier: str, extension: str):
+    path = report_path(identifier,extension)
+    return FileResponse(path,filename=path.name,media_type={"json":"application/json","csv":"text/csv","pdf":"application/pdf"}[extension])
+
+
+@app.get("/api/monitor/{identifier}/evidence/{filename}")
+def report_evidence(identifier: str, filename: str):
+    folder = report_path(identifier,"json").parent
+    if not re.fullmatch(r"evidence-[0-9]{2}\.jpg",filename):
+        raise HTTPException(404,"Evidence not found")
+    path=folder/filename
+    if not path.is_file():
+        raise HTTPException(404,"Evidence not found")
+    return FileResponse(path,media_type="image/jpeg",headers={"Cache-Control":"private, no-store"})

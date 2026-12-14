@@ -176,6 +176,7 @@ class Session:
         evidence_valid_until: str | None = None,
         persistence=None,
         detection_store=None,
+        on_frame=None,
     ):
         self.policy = Policy(
             duration=duration,
@@ -270,6 +271,7 @@ class Session:
         self.reports = ReportService(self.id, preliminary_minutes=10 if preliminary else None)
         self.ledger = persistence or _SessionPersistence()
         self.detection_store = detection_store or _InMemoryDetectionStore()
+        self.on_frame = on_frame
         self._last_snapshot_saved = 0.0
         self.snapshot = {}
         self.error = None
@@ -737,6 +739,12 @@ class Session:
             if not self.tracking:
                 tracker.tracks.clear()
             tracking_started = perf_counter()
+            backend = getattr(self, "backend_tracker", None)
+            if backend is not None:
+                from dataclasses import replace
+                assignments = backend.update(candidates, image=frame)
+                ids = {tuple(d.box): d.backend_track_id for d in assignments}
+                candidates = [replace(d, backend_track_id=ids.get(tuple(d.box), d.backend_track_id)) for d in candidates]
             tracked = tracker.update(candidates, timestamp=t)
             tracking_ms = (perf_counter() - tracking_started) * 1000
             performance = getattr(getattr(self.fusion, "performance", None), "add_tracking", None)
@@ -1185,9 +1193,12 @@ class Session:
                         "track_id": tr.track_id,
                         "role_confirmed": bool(detected and tr.track_id == latest_track),
                     })
+            for person, track in zip(self.fusion.unmatched_people, tracked[direct_count:]):
+                frame_dets.append(dict(box_xyxy=list(person.box), confidence=float(person.confidence), track_id=track.track_id, role_confirmed=False, kind="other_person"))
             last_detections = frame_dets
             det_record = {
                 "seq": detection_seq,
+                "source_frame_index": packet.identifier,
                 "elapsed": round(float(t), 3),
                 "source_video_seconds": round(float(last_pts_seconds), 3) if last_pts_seconds is not None else None,
                 "teacher_present": "YES" if raw_detected else "NO",
@@ -1202,6 +1213,8 @@ class Session:
                 "observation_state": state.value,
                 "camera_health": "healthy",
             }
+            if self.on_frame is not None:
+                self.on_frame(packet, det_record, duration)
             detection_seq += 1
             recent_frames.append(det_record)
             detection_batch.append(det_record)

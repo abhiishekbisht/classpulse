@@ -670,3 +670,32 @@ dialog p {
     gap: 4px;
   }
 }
+
+/* Progressive previews are complete backend-rendered source frames. */
+#progressive-preview { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#08090a; }
+#progressive-preview[hidden] { display:none; }
+.mode-picker, .session-picker { color:var(--text-muted,#a5a8ad); font-size:12px; display:grid; gap:6px; }
+.mode-picker select, .session-picker select { background:#202226; color:#eee; border:1px solid #36383e; border-radius:8px; padding:9px; max-width:100%; }
+.session-picker { margin-top:16px; }
+#report-dialog { width:min(900px,94vw); max-height:88vh; overflow:auto; }
+#report-content h3 { text-transform:capitalize; margin-top:24px; }
+#report-content pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.6 ui-monospace,monospace; padding:14px; background:#141619; border-radius:8px; }
+.report-downloads { display:flex; flex-wrap:wrap; gap:18px; padding:20px 0; }
+.report-downloads a { color:#c0ef80; }
+#studio-stage:fullscreen { width:100vw; height:100vh; aspect-ratio:auto!important; }
+@media(max-width:700px) { .controls { gap:12px; } .mode-picker { width:100%; } .bar { flex-wrap:wrap; gap:8px; } }
+
+.report-facts { display:grid; grid-template-columns:minmax(120px,1fr) minmax(0,2fr); gap:10px 20px; margin:0; font-size:13px; }
+.report-facts dt { color:var(--cp-muted,#a5a8ad); }
+.report-facts dd { margin:0; overflow-wrap:anywhere; }
+.report-entry { padding:12px; margin:8px 0; background:#16181c; border:1px solid var(--cp-border); border-radius:8px; }
+@media(max-width:600px) { .report-facts { grid-template-columns:1fr; gap:5px; } .report-facts dd { margin-bottom:10px; } }
+
+.report-timeline { display:flex; height:26px; border-radius:6px; overflow:hidden; background:#30343a; }
+.timeline-band { min-width:1px; background:#575d66; }
+.timeline-band.model_supported_role { background:#e5bc65; }
+.timeline-band.no_data { background:#c96b65; }
+.evidence-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+.evidence-grid figure { margin:0; padding:10px; border:1px solid var(--cp-border); border-radius:8px; overflow:auto; }
+.evidence-grid img { width:100%; height:auto; }
+.evidence-grid figcaption { color:var(--cp-muted,#a5a8ad); margin:8px 0; }

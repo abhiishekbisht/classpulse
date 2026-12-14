@@ -435,3 +435,10 @@ Browser playback inspection was not run because local-origin browser permission 
 - Preserved Hybrid G settings and the existing model files. Webcam AI, RTSP, timetable, reporting, analytics, and exam diagnostics are out of the active Studio scope.
 - Inspected the former recording catalog before reset and preserved its three unique restricted-upload checksums in an ignored denylist. No permission grants or historical application records were imported.
 - Created independent `classpulse` and `classpulse_test` databases; browser QA and automated test runs use the latter.
+
+## Studio 3.2 — progressive video inference
+
+- Verified PostgreSQL migration0001 and live application before changes; retained records without reset.
+- Added bounded same-packet JPEG renderer/SSE, live/fast controls, E02/person/ByteTrack video integration, report drawer and PDF/CSV/JSON outputs.
+- Live Chrome QA completed300 samples with progressive moving candidate boxes; production fast mode completed300 and generated annotated video/report. Screenshots/results in ignored private-data/studio32.
+- Four real MPS configurations benchmarked; default640/5 retained. Independent proficiency labels unavailable. Focused41 tests pass; broader53 vision checks pass (one obsolete API assertion deselected). See Studio3.2 QA for explicit unverified browser steps.

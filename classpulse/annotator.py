@@ -173,7 +173,7 @@ class ClassroomVideoAnnotator:
                 tid = str(det.get("track_id") or "cand")
                 is_role = bool(det.get("role_confirmed"))
                 # Phase 6 color scheme: Green for confirmed role, Yellow for candidate, Gray if low/unavailable
-                color = (69, 138, 11) if is_role else ((0, 165, 225) if (conf is not None and conf >= 0.35) else (128, 128, 128))
+                color = (69, 138, 11) if det.get("reviewed_role") else ((210, 130, 40) if det.get("kind") == "other_person" else (0, 165, 225))
                 thickness = 3 if is_role else 2
                 cv2.rectangle(canvas, (x1, y1), (x2, y2), color, thickness)
 
@@ -190,7 +190,7 @@ class ClassroomVideoAnnotator:
                     pct = float(conf) * 100.0
                 pct_str = f"{pct:.1f}%" if pct is not None else "N/A"
                 posture = det.get("posture_label")
-                role_tag = "[ROLE]" if is_role else "[CAND]"
+                role_tag = "[REVIEWED]" if det.get("reviewed_role") else ("[PERSON]" if det.get("kind") == "other_person" else "[MODEL ROLE]" if is_role else "[CAND]")
                 label = f"{tid} {role_tag} {pct_str}" + (f" · {posture}" if posture and posture != "unknown" else "")
                 (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
                 hud_h = 44 if w < 640 else 52

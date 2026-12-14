@@ -101,7 +101,7 @@ class StudioRepository:
                 role = "teacher" if item.get("role_confirmed") else item.get("teacher_present")
                 evidence = {key: item.get(key) for key in ("candidate_count", "observation_state", "camera_health", "confidence_color")}
                 values.append(dict(
-                    analysis_session_id=_sid(session_id), source_frame_index=int(item["seq"]),
+                    analysis_session_id=_sid(session_id), source_frame_index=int(item.get("source_frame_index", item["seq"])),
                     source_timestamp_seconds=item.get("source_video_seconds"), elapsed_seconds=float(item.get("elapsed", 0)),
                     track_id=primary.get("track_id"),
                     width=item.get("frame_width"), height=item.get("frame_height"),

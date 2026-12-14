@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 
 from .calibration import CameraCalibration
-from .detectors import LocalDetector
+from .detectors import LocalDetector, ModelSpec
 from .fusion import Fusion
 from .session import Session, StudioSessionPersistence
 from .inference_config import load_profiles
@@ -23,6 +23,7 @@ class Monitor:
         self.lock = threading.Lock()
         self.active = None
         self.worker = None
+        self.channels = {}
 
     @staticmethod
     def recorded_baseline(root: Path, profile_id: str | None = None):
@@ -48,7 +49,7 @@ class Monitor:
         role = RoleIntelligenceConfig(**role_data['profiles'][role_id])
         return inference, tracking_id, tracking, role_id, role, preferred_device
 
-    def start(self, source, model="", approved=False, duration=None, room="Standalone video", assignment=None, device=None, profile_id=None):
+    def start(self, source, model="", approved=False, duration=None, room="Standalone video", assignment=None, device=None, profile_id=None, mode="live"):
         if not re.fullmatch("[0-9a-f]{32}", source):
             raise ValueError("Select an uploaded recording from the Studio library.")
         with self.lock:
@@ -64,6 +65,9 @@ class Monitor:
                 raise ValueError("Choose MPS or CPU explicitly for local inference")
             path = self.root / "configs/calibration.json"
             geometry = CameraCalibration.from_dict(json.loads(path.read_text())) if path.exists() else None
+            person_data = json.loads((self.root / "configs/person_detector.json").read_text())
+            person_spec = ModelSpec.from_config(person_data, self.root)
+            person_detector = LocalDetector(person_spec, .25, requested_device, candidate_threshold=.25, resolution=profile.image_size, nms_iou=.7)
             period = 1 / profile.sampling_fps
             config = {"profile": profile.identifier, "image_size": profile.image_size,
                       "candidate_confidence": profile.candidate_confidence,
@@ -75,7 +79,7 @@ class Monitor:
                 LocalDetector(spec, profile.role_confirmation_confidence, requested_device,
                               candidate_threshold=profile.candidate_confidence,
                               resolution=profile.image_size, nms_iou=profile.nms_iou),
-                cadence=1, nms=profile.nms_iou,
+                person=person_detector, cadence=1, nms=profile.nms_iou, preserve_teacher_candidates=True,
                 role_confirmation_confidence=profile.role_confirmation_confidence,
                 sampling_period=period, model_checksum=spec.sha256,
                 measurement_mode="recorded_neural", configuration=config),
@@ -87,7 +91,15 @@ class Monitor:
                 tracking_config=tracking, role_intelligence_config=role,
                 role_profile_id=role_id, evidence_allowed=False,
                 persistence=StudioSessionPersistence(), detection_store=DetectionStore())
-            session.metadata.update(source_id=source, source_mode="recorded_neural",
+            from .progressive import PreviewChannel
+            channel = PreviewChannel(session.id, mode)
+            session.on_frame = channel.publish
+            session.preview_channel = channel
+            session.root = self.root
+            self.channels = {session.id: channel}
+            from .tracking import UltralyticsByteTrackAdapter
+            session.backend_tracker = UltralyticsByteTrackAdapter(track_high_thresh=.35, track_low_thresh=.10, new_track_thresh=.25)
+            session.metadata.update(tracker="Ultralytics ByteTrack + anonymous temporal tracker", person_model=person_spec.identifier, analysis_mode=mode, source_id=source, source_mode="recorded_neural",
                                     monitoring_mode="recorded_neural", standalone=True)
             frames = self.recording(catalog, source, session, 0.0)
             from .repositories import StudioRepository
@@ -111,7 +123,16 @@ class Monitor:
                     raise ValueError("Cannot decode recording or determine its frame rate")
                 stride = max(1, round(fps * session.period))
                 session.period = stride / fps
-                yield from recorded_frames(cap, cv2, fps, stride, session, offset, source.check_access)
+                import time
+                started = None
+                for packet in recorded_frames(cap, cv2, fps, stride, session, offset, source.check_access):
+                    if session.metadata.get("analysis_mode") == "live":
+                        if started is None:
+                            started = time.monotonic() - packet.timestamp
+                        delay = packet.timestamp - (time.monotonic() - started)
+                        if delay > 0 and session.cancel.wait(delay):
+                            break
+                    yield packet
             finally:
                 cap.release()
 
@@ -119,10 +140,18 @@ class Monitor:
     def execute(session,frames):
         try:
             session.run(frames)
+            if session.phase.value == "COMPLETED":
+                session.preview_channel.flush()
+                from .analysis_report import generate_report
+                if session.metadata.get("analysis_mode") == "fast":
+                    from .server import export_annotated_mp4
+                    export_annotated_mp4(session.id)
+                generate_report(session.root, session.id, session.preview_channel)
         except Exception:
             import logging
             logging.getLogger(__name__).exception("Monitoring session %s failed",session.id)
         finally:
+            session.preview_channel.finish(session.phase.value)
             close=getattr(session.fusion,"close",None)
             if close:
                 close()
