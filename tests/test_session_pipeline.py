@@ -202,14 +202,6 @@ class PipelineTests(unittest.TestCase):
             lecture.confirm_return(3100)
             self.assertEqual(lecture.snapshot(3300)['end_status'],status)
 
-    def test_activation_requires_completed_epoch(self):
-        from classpulse.activate import read_completed
-        with TemporaryDirectory() as tmp:
-            run=Path(tmp)
-            (run/'results.csv').write_text('epoch,precision\n6,0.8\n')
-            with self.assertRaises(ValueError):
-                read_completed(run)
-
     def test_stale_producer_and_concurrent_reads(self):
         from concurrent.futures import ThreadPoolExecutor
         with TemporaryDirectory() as tmp:

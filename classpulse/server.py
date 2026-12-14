@@ -16,37 +16,35 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .api.classrooms import router as classrooms_router
+from .api.pages import router as pages_router
+from .api.reports import router as reports_router
+from .api.timetable import router as timetable_router
+from .core.config import (
+    ALLOWED_HOSTS,
+    APP_NAME,
+    APP_VERSION,
+    DEFAULT_IMAGE_SIZE,
+    DEFAULT_PROFILE,
+    DEFAULT_SAMPLING_FPS,
+    MAX_CONCURRENT_UPLOADS,
+    MAX_RECORDING_BYTES,
+    MIN_FREE_BYTES,
+    ROOT,
+)
+from .classroom_timetable import ClassroomRepository, TimetableRepository
 from .database import db_error, get_engine
 from .detection_store import DetectionStore
+from .frame_folder import import_frame_folder
+from .live_feed import LiveFeedManager
 from .monitor import Monitor
+from .punctuality import LecturePunctualityEngine, ScheduledLectureMonitor
 from .recording_video import fingerprint
 from .recordings import EXTENSIONS, RecordingCatalog, RecordingError, UploadCoordinator
-from .frame_folder import import_frame_folder
 from .registry import selected_teacher
 from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
-from .live_feed import LiveFeedManager
-from .classroom_timetable import ClassroomRepository, TimetableRepository
-from .bulk_import import (
-    CLASSROOM_TEMPLATE_HEADERS,
-    CLASSROOM_TEMPLATE_SAMPLE,
-    TIMETABLE_TEMPLATE_HEADERS,
-    TIMETABLE_TEMPLATE_SAMPLE,
-    build_csv_bytes,
-    build_xlsx_bytes,
-    commit_classroom_import,
-    commit_timetable_import,
-    preview_classroom_import,
-    preview_timetable_import,
-)
-from .exception_reports import ExceptionReportRepository
-from .lecture_history import LectureHistoryRepository
-from .punctuality import LecturePunctualityEngine, ScheduledLectureMonitor
 
-ROOT = Path(__file__).resolve().parents[1]
-MAX_RECORDING_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MAX_BYTES", str(2 * 1024**3)))
-MIN_FREE_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MIN_FREE_BYTES", str(10 * 1024**3)))
-MAX_CONCURRENT_UPLOADS = int(os.environ.get("CLASSPULSE_MAX_CONCURRENT_UPLOADS", "2"))
 UPLOAD_COORDINATOR = UploadCoordinator()
 monitor = Monitor(ROOT)
 webcam = WebcamInferenceManager(ROOT)
@@ -108,8 +106,12 @@ async def lifespan(app):
                     monitor.worker.join()
 
 
-app = FastAPI(title="ClassPulse Studio", lifespan=lifespan)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"])
+app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+app.include_router(pages_router)
+app.include_router(classrooms_router)
+app.include_router(timetable_router)
+app.include_router(reports_router)
 
 
 def _allowed_upload_origin(request: Request) -> bool:
@@ -136,36 +138,6 @@ async def upload_content_length_limit(request: Request, call_next):
     return await call_next(request)
 
 
-@app.get("/")
-def index():
-    return RedirectResponse("/studio", status_code=307)
-
-
-@app.get("/studio")
-@app.get("/studio/upload")
-@app.get("/studio/live-feed")
-@app.get("/studio/webcam")
-@app.get("/classrooms")
-@app.get("/classrooms/{item_id}")
-@app.get("/timetable")
-@app.get("/timetable/{item_id}")
-@app.get("/reports")
-@app.get("/reports/history")
-@app.get("/reports/{item_id}")
-@app.get("/lectures/{item_id}")
-def studio_spa(item_id: str | None = None):
-    return FileResponse(ROOT / "web/studio.html")
-
-
-@app.get("/static/{asset_name}")
-def web_asset(asset_name: str):
-    assets = {"tokens.css", "studio.css", "studio.js"}
-    if asset_name not in assets:
-        raise HTTPException(404, "Asset not found")
-    path = ROOT / "web" / asset_name
-    return FileResponse(path, media_type="text/javascript" if path.suffix == ".js" else "text/css")
-
-
 @app.get("/api/health")
 def health():
     try:
@@ -174,7 +146,7 @@ def health():
     except Exception as exc:
         raise HTTPException(503, db_error(exc)) from exc
     result = _model_health()
-    result.update(database="PostgreSQL", database_status="connected")
+    result.update(version=APP_VERSION, database="PostgreSQL", database_status="connected")
     return result
 
 
@@ -546,356 +518,6 @@ def disconnect_live_feed():
 @app.get("/api/live-feed/status")
 def live_feed_status():
     return live_feed.status()
-
-
-class ClassroomCreateRequest(BaseModel):
-    room_code: str
-    department: str
-    camera_label: str | None = None
-    camera_stream_url: str | None = None
-    camera_credential_ref: str | None = None
-
-
-class ClassroomUpdateRequest(BaseModel):
-    room_code: str | None = None
-    department: str | None = None
-    camera_label: str | None = None
-    camera_stream_url: str | None = None
-    camera_credential_ref: str | None = None
-
-
-@app.get("/api/classrooms")
-def list_classrooms():
-    return {"classrooms": ClassroomRepository().list_classrooms()}
-
-
-@app.post("/api/classrooms", status_code=201)
-def create_classroom(request: ClassroomCreateRequest):
-    try:
-        return ClassroomRepository().create_classroom(
-            room_code=request.room_code,
-            department=request.department,
-            camera_label=request.camera_label,
-            camera_stream_url=request.camera_stream_url,
-            camera_credential_ref=request.camera_credential_ref,
-        )
-    except ValueError as exc:
-        code = 409 if "already exists" in str(exc).lower() else 422
-        raise HTTPException(code, str(exc)) from exc
-
-
-@app.put("/api/classrooms/{classroom_id}")
-def update_classroom(classroom_id: str, request: ClassroomUpdateRequest):
-    try:
-        return ClassroomRepository().update_classroom(
-            classroom_id,
-            room_code=request.room_code,
-            department=request.department,
-            camera_label=request.camera_label,
-            camera_stream_url=request.camera_stream_url,
-            camera_credential_ref=request.camera_credential_ref,
-        )
-    except KeyError as exc:
-        raise HTTPException(404, "Classroom not found") from exc
-    except ValueError as exc:
-        code = 409 if "already exists" in str(exc).lower() else 422
-        raise HTTPException(code, str(exc)) from exc
-
-
-@app.delete("/api/classrooms/{classroom_id}")
-def delete_classroom(classroom_id: str):
-    try:
-        ClassroomRepository().delete_classroom(classroom_id)
-        return {"deleted": True}
-    except KeyError as exc:
-        raise HTTPException(404, "Classroom not found") from exc
-
-
-@app.put("/api/classrooms/{classroom_id}/calibration")
-def save_classroom_calibration(classroom_id: str, calibration: dict):
-    try:
-        return ClassroomRepository().save_calibration(classroom_id, calibration)
-    except KeyError as exc:
-        raise HTTPException(404, "Classroom not found") from exc
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-class ScheduleCreateRequest(BaseModel):
-    classroom_id: str
-    subject: str
-    assigned_faculty: str
-    schedule_kind: str = Field(default="dated", pattern="^(dated|recurring)$")
-    schedule_date: str | None = None
-    day_of_week: int | None = Field(default=None, ge=0, le=6)
-    start_time: str
-    end_time: str
-    timezone: str = "Asia/Kolkata"
-
-
-class OccurrenceCreateRequest(BaseModel):
-    schedule_id: str
-    occurrence_date: str
-
-
-@app.get("/api/timetable/schedules")
-def list_schedules():
-    return {"schedules": TimetableRepository().list_schedules()}
-
-
-@app.post("/api/timetable/schedules", status_code=201)
-def create_schedule(request: ScheduleCreateRequest):
-    try:
-        return TimetableRepository().create_schedule(
-            classroom_id=request.classroom_id,
-            subject=request.subject,
-            assigned_faculty=request.assigned_faculty,
-            schedule_kind=request.schedule_kind,
-            schedule_date=request.schedule_date,
-            day_of_week=request.day_of_week,
-            start_time=request.start_time,
-            end_time=request.end_time,
-            timezone_name=request.timezone,
-        )
-    except KeyError as exc:
-        raise HTTPException(404, "Classroom not found") from exc
-    except ValueError as exc:
-        code = 409 if "overlapping" in str(exc).lower() else 422
-        raise HTTPException(code, str(exc)) from exc
-
-
-@app.delete("/api/timetable/schedules/{schedule_id}")
-def delete_schedule(schedule_id: str):
-    try:
-        TimetableRepository().delete_schedule(schedule_id)
-        return {"deleted": True}
-    except KeyError as exc:
-        raise HTTPException(404, "Schedule not found") from exc
-
-
-@app.get("/api/timetable/occurrences")
-def list_occurrences():
-    return {"occurrences": TimetableRepository().list_occurrences()}
-
-
-@app.post("/api/timetable/occurrences", status_code=201)
-def create_occurrence(request: OccurrenceCreateRequest):
-    try:
-        return TimetableRepository().create_occurrence_from_schedule(request.schedule_id, request.occurrence_date)
-    except KeyError as exc:
-        raise HTTPException(404, "Schedule or classroom not found") from exc
-    except ValueError as exc:
-        code = 409 if "overlapping" in str(exc).lower() else 422
-        raise HTTPException(code, str(exc)) from exc
-
-
-@app.delete("/api/timetable/occurrences/{occurrence_id}")
-def delete_occurrence(occurrence_id: str):
-    try:
-        TimetableRepository().delete_occurrence(occurrence_id)
-        return {"deleted": True}
-    except KeyError as exc:
-        raise HTTPException(404, "Lecture occurrence not found") from exc
-
-
-@app.get("/api/timetable/occurrences/{occurrence_id}/status")
-def occurrence_status(occurrence_id: str):
-    st = punctuality_engine.get_occurrence_status(occurrence_id)
-    if not st:
-        raise HTTPException(404, "Lecture occurrence not found")
-    return st
-
-
-@app.post("/api/timetable/occurrences/{occurrence_id}/finalize")
-def finalize_occurrence(occurrence_id: str):
-    try:
-        return punctuality_engine.finalize_occurrence(occurrence_id)
-    except KeyError as exc:
-        raise HTTPException(404, "Lecture occurrence not found") from exc
-
-
-class ExceptionReviewRequest(BaseModel):
-    review_status: str = Field(pattern="^(pending_review|confirmed|dismissed)$")
-    review_note: str = ""
-
-
-@app.get("/api/exception-reports")
-def list_exception_reports(violation_code: str | None = None, review_status: str | None = None):
-    return {
-        "reports": ExceptionReportRepository().list_reports(
-            violation_code=violation_code or None,
-            review_status=review_status or None,
-        )
-    }
-
-
-@app.get("/api/exception-reports/{report_id}")
-def get_exception_report(report_id: str):
-    rep = ExceptionReportRepository().get_report(report_id)
-    if not rep:
-        raise HTTPException(404, "Exception report not found")
-    return rep
-
-
-@app.post("/api/exception-reports/{report_id}/review")
-def review_exception_report(report_id: str, request: ExceptionReviewRequest):
-    try:
-        return ExceptionReportRepository().review_report(report_id, request.review_status, request.review_note)
-    except KeyError as exc:
-        raise HTTPException(404, "Exception report not found") from exc
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-@app.get("/api/exception-reports/{report_id}/download.{extension}")
-def download_exception_report(report_id: str, extension: str):
-    try:
-        payload, media_type, filename = ExceptionReportRepository().export_report(report_id, extension)
-    except KeyError as exc:
-        raise HTTPException(404, "Exception report not found") from exc
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    return Response(
-        content=payload,
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@app.get("/api/lecture-history")
-def list_lecture_history(
-    date: str | None = None,
-    classroom_id: str | None = None,
-    faculty: str | None = None,
-    status: str | None = None,
-):
-    try:
-        return {
-            "lectures": LectureHistoryRepository().list_history(
-                date_str=date or None,
-                classroom_id=classroom_id or None,
-                faculty=faculty or None,
-                status=status or None,
-            )
-        }
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-@app.get("/api/lecture-history/consolidated.{extension}")
-def download_consolidated_history(
-    extension: str,
-    date: str | None = None,
-    classroom_id: str | None = None,
-    faculty: str | None = None,
-    status: str | None = None,
-):
-    try:
-        payload, media_type, filename = LectureHistoryRepository().export_consolidated(
-            extension,
-            date_str=date or None,
-            classroom_id=classroom_id or None,
-            faculty=faculty or None,
-            status=status or None,
-        )
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    return Response(
-        content=payload,
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@app.get("/api/notifications")
-def list_notifications():
-    return {"notifications": LectureHistoryRepository().list_notifications()}
-
-
-@app.get("/api/classrooms/import/template.{extension}")
-def classroom_import_template(extension: str):
-    ext = extension.lower().strip()
-    if ext == "csv":
-        data = build_csv_bytes(CLASSROOM_TEMPLATE_HEADERS, CLASSROOM_TEMPLATE_SAMPLE)
-        return Response(content=data, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="classrooms_template.csv"'})
-    if ext == "xlsx":
-        data = build_xlsx_bytes(CLASSROOM_TEMPLATE_HEADERS, CLASSROOM_TEMPLATE_SAMPLE)
-        return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="classrooms_template.xlsx"'})
-    raise HTTPException(404, "Unsupported template format")
-
-
-@app.post("/api/classrooms/import/preview")
-async def preview_classrooms_upload(file: UploadFile = File(...), column_map: str = Form("")):
-    try:
-        cmap = json.loads(column_map) if column_map.strip() else None
-        return preview_classroom_import(file.filename or "upload.csv", await file.read(), column_map=cmap)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-@app.post("/api/classrooms/import/confirm")
-async def confirm_classrooms_upload(
-    file: UploadFile = File(...),
-    allow_updates: bool = Form(False),
-    column_map: str = Form(""),
-):
-    try:
-        cmap = json.loads(column_map) if column_map.strip() else None
-        return commit_classroom_import(file.filename or "upload.csv", await file.read(), allow_updates=allow_updates, column_map=cmap)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-@app.get("/api/timetable/import/template.{extension}")
-def timetable_import_template(extension: str):
-    ext = extension.lower().strip()
-    if ext == "csv":
-        data = build_csv_bytes(TIMETABLE_TEMPLATE_HEADERS, TIMETABLE_TEMPLATE_SAMPLE)
-        return Response(content=data, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="timetable_template.csv"'})
-    if ext == "xlsx":
-        data = build_xlsx_bytes(TIMETABLE_TEMPLATE_HEADERS, TIMETABLE_TEMPLATE_SAMPLE)
-        return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="timetable_template.xlsx"'})
-    raise HTTPException(404, "Unsupported template format")
-
-
-@app.post("/api/timetable/import/preview")
-async def preview_timetable_upload(
-    file: UploadFile = File(...),
-    default_room_code: str = Form(""),
-    default_timezone: str = Form("Asia/Kolkata"),
-    column_map: str = Form(""),
-):
-    try:
-        cmap = json.loads(column_map) if column_map.strip() else None
-        return preview_timetable_import(
-            file.filename or "upload.csv",
-            await file.read(),
-            column_map=cmap,
-            default_room_code=default_room_code.strip() or None,
-            default_timezone=default_timezone.strip() or "Asia/Kolkata",
-        )
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-@app.post("/api/timetable/import/confirm")
-async def confirm_timetable_upload(
-    file: UploadFile = File(...),
-    default_room_code: str = Form(""),
-    default_timezone: str = Form("Asia/Kolkata"),
-    column_map: str = Form(""),
-):
-    try:
-        cmap = json.loads(column_map) if column_map.strip() else None
-        return commit_timetable_import(
-            file.filename or "upload.csv",
-            await file.read(),
-            column_map=cmap,
-            default_room_code=default_room_code.strip() or None,
-            default_timezone=default_timezone.strip() or "Asia/Kolkata",
-        )
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/monitor/stop")

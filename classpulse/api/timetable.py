@@ -1,0 +1,169 @@
+"""Timetable schedule/occurrence CRUD, punctuality status, and bulk import routes."""
+from __future__ import annotations
+
+import json
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from ..bulk_import import (
+    TIMETABLE_TEMPLATE_HEADERS,
+    TIMETABLE_TEMPLATE_SAMPLE,
+    build_csv_bytes,
+    build_xlsx_bytes,
+    commit_timetable_import,
+    preview_timetable_import,
+)
+from ..classroom_timetable import TimetableRepository
+
+router = APIRouter()
+
+
+def _punctuality():
+    from .. import server
+    return server.punctuality_engine
+
+
+class ScheduleCreateRequest(BaseModel):
+    classroom_id: str
+    subject: str
+    assigned_faculty: str
+    schedule_kind: str = Field(default="dated", pattern="^(dated|recurring)$")
+    schedule_date: str | None = None
+    day_of_week: int | None = Field(default=None, ge=0, le=6)
+    start_time: str
+    end_time: str
+    timezone: str = "Asia/Kolkata"
+
+
+class OccurrenceCreateRequest(BaseModel):
+    schedule_id: str
+    occurrence_date: str
+
+
+@router.get("/api/timetable/schedules")
+def list_schedules():
+    return {"schedules": TimetableRepository().list_schedules()}
+
+
+@router.post("/api/timetable/schedules", status_code=201)
+def create_schedule(request: ScheduleCreateRequest):
+    try:
+        return TimetableRepository().create_schedule(
+            classroom_id=request.classroom_id,
+            subject=request.subject,
+            assigned_faculty=request.assigned_faculty,
+            schedule_kind=request.schedule_kind,
+            schedule_date=request.schedule_date,
+            day_of_week=request.day_of_week,
+            start_time=request.start_time,
+            end_time=request.end_time,
+            timezone_name=request.timezone,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, "Classroom not found") from exc
+    except ValueError as exc:
+        code = 409 if "overlapping" in str(exc).lower() else 422
+        raise HTTPException(code, str(exc)) from exc
+
+
+@router.delete("/api/timetable/schedules/{schedule_id}")
+def delete_schedule(schedule_id: str):
+    try:
+        TimetableRepository().delete_schedule(schedule_id)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(404, "Schedule not found") from exc
+
+
+@router.get("/api/timetable/occurrences")
+def list_occurrences():
+    return {"occurrences": TimetableRepository().list_occurrences()}
+
+
+@router.post("/api/timetable/occurrences", status_code=201)
+def create_occurrence(request: OccurrenceCreateRequest):
+    try:
+        return TimetableRepository().create_occurrence_from_schedule(request.schedule_id, request.occurrence_date)
+    except KeyError as exc:
+        raise HTTPException(404, "Schedule or classroom not found") from exc
+    except ValueError as exc:
+        code = 409 if "overlapping" in str(exc).lower() else 422
+        raise HTTPException(code, str(exc)) from exc
+
+
+@router.delete("/api/timetable/occurrences/{occurrence_id}")
+def delete_occurrence(occurrence_id: str):
+    try:
+        TimetableRepository().delete_occurrence(occurrence_id)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(404, "Lecture occurrence not found") from exc
+
+
+@router.get("/api/timetable/occurrences/{occurrence_id}/status")
+def occurrence_status(occurrence_id: str):
+    st = _punctuality().get_occurrence_status(occurrence_id)
+    if not st:
+        raise HTTPException(404, "Lecture occurrence not found")
+    return st
+
+
+@router.post("/api/timetable/occurrences/{occurrence_id}/finalize")
+def finalize_occurrence(occurrence_id: str):
+    try:
+        return _punctuality().finalize_occurrence(occurrence_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Lecture occurrence not found") from exc
+
+
+@router.get("/api/timetable/import/template.{extension}")
+def timetable_import_template(extension: str):
+    ext = extension.lower().strip()
+    if ext == "csv":
+        data = build_csv_bytes(TIMETABLE_TEMPLATE_HEADERS, TIMETABLE_TEMPLATE_SAMPLE)
+        return Response(content=data, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="timetable_template.csv"'})
+    if ext == "xlsx":
+        data = build_xlsx_bytes(TIMETABLE_TEMPLATE_HEADERS, TIMETABLE_TEMPLATE_SAMPLE)
+        return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="timetable_template.xlsx"'})
+    raise HTTPException(404, "Unsupported template format")
+
+
+@router.post("/api/timetable/import/preview")
+async def preview_timetable_upload(
+    file: UploadFile = File(...),
+    default_room_code: str = Form(""),
+    default_timezone: str = Form("Asia/Kolkata"),
+    column_map: str = Form(""),
+):
+    try:
+        cmap = json.loads(column_map) if column_map.strip() else None
+        return preview_timetable_import(
+            file.filename or "upload.csv",
+            await file.read(),
+            column_map=cmap,
+            default_room_code=default_room_code.strip() or None,
+            default_timezone=default_timezone.strip() or "Asia/Kolkata",
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/api/timetable/import/confirm")
+async def confirm_timetable_upload(
+    file: UploadFile = File(...),
+    default_room_code: str = Form(""),
+    default_timezone: str = Form("Asia/Kolkata"),
+    column_map: str = Form(""),
+):
+    try:
+        cmap = json.loads(column_map) if column_map.strip() else None
+        return commit_timetable_import(
+            file.filename or "upload.csv",
+            await file.read(),
+            column_map=cmap,
+            default_room_code=default_room_code.strip() or None,
+            default_timezone=default_timezone.strip() or "Asia/Kolkata",
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc

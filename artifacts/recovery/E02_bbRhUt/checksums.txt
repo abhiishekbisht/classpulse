@@ -1,3 +1,0 @@
-2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515  /Users/datalynx/Downloads/classpulse_starter/artifacts/recovery/E02_bbRhUt/teacher_yolo11n_E02.pt
-61e3bb07bc076cde7e3d2231a365652a5bbae4e26f53f5ff3e6815ccb53a15cc  /Users/datalynx/Downloads/classpulse_starter/artifacts/recovery/E02_bbRhUt/run_snapshot/weights/last.pt
-61e3bb07bc076cde7e3d2231a365652a5bbae4e26f53f5ff3e6815ccb53a15cc  /Users/datalynx/Downloads/classpulse_starter/artifacts/recovery/E02_bbRhUt/run_snapshot/weights/best.pt

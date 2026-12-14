@@ -1,0 +1,26 @@
+"""Core constants and settings for ClassPulse 1.0.0."""
+from .config import (
+    ALLOWED_HOSTS,
+    APP_NAME,
+    APP_VERSION,
+    DEFAULT_IMAGE_SIZE,
+    DEFAULT_PROFILE,
+    DEFAULT_SAMPLING_FPS,
+    MAX_CONCURRENT_UPLOADS,
+    MAX_RECORDING_BYTES,
+    MIN_FREE_BYTES,
+    ROOT,
+)
+
+__all__ = [
+    "ALLOWED_HOSTS",
+    "APP_NAME",
+    "APP_VERSION",
+    "DEFAULT_IMAGE_SIZE",
+    "DEFAULT_PROFILE",
+    "DEFAULT_SAMPLING_FPS",
+    "MAX_CONCURRENT_UPLOADS",
+    "MAX_RECORDING_BYTES",
+    "MIN_FREE_BYTES",
+    "ROOT",
+]

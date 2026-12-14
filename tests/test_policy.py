@@ -1,6 +1,5 @@
 import unittest
 from classpulse.policy import Lecture, State
-from classpulse.demo import demo_snapshot
 
 class PolicyTests(unittest.TestCase):
     def test_start_boundaries(self):
@@ -39,6 +38,3 @@ class PolicyTests(unittest.TestCase):
     def test_overlap(self):
         l=Lecture();l.add(0,10,State.PRESENT)
         with self.assertRaises(ValueError):l.add(5,20,State.ABSENT)
-
-    def test_demo(self):
-        s=demo_snapshot();assert s['totals']['present']==2760 and s['end_status']=='Ended early'

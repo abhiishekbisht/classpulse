@@ -1,41 +1,39 @@
-# ClassPulse Studio 3.1 Architecture
+# ClassPulse 1.0.0 — Architecture & Developer Guide
 
-## Runtime boundary
-
-`classpulse.server` serves only the Studio and its current video-analysis APIs. It binds to loopback when launched with the documented command. `/legacy` and all former dashboard API paths are absent. Studio static assets are limited to `tokens.css`, `studio.css`, and `studio.js`.
-
-The request path is:
-
+## 1. Directory Structure
 ```text
-Studio UI
-  ├─ Recording routes ─ RecordingCatalog ─ PostgreSQL repository
-  ├─ Analysis routes ─ Monitor ─ Session ─ Hybrid G inference
-  │                                  └─ bounded observation batches ─ PostgreSQL
-  └─ Export route ─ Frame annotator ─ local H.264 MP4 + PostgreSQL output metadata
+classpulse/
+├── core/
+│   └── config.py             # Centralized settings, APP_VERSION ("1.0.0"), model & storage defaults
+├── api/
+│   ├── pages.py              # "/" -> "/studio" redirect, SPA HTML routes, static assets
+│   ├── classrooms.py         # Classroom CRUD, calibration, XLSX/CSV import endpoints
+│   ├── timetable.py          # Schedule/occurrence CRUD, punctuality status/finalize, bulk import
+│   └── reports.py            # Exception reports, review, history, consolidated exports, alerts
+├── server.py                 # Thin FastAPI entry point, lifespan lock, health, upload/live/webcam/monitor
+├── models.py                 # SQLAlchemy 2.x PostgreSQL models
+├── database.py               # Engine & session configuration
+├── repositories.py           # Recording & AnalysisSession persistence
+├── classroom_timetable.py    # Classroom & Timetable repositories + overlap validation
+├── bulk_import.py            # Zero-dependency XLSX/CSV parser/writer & transactional import
+├── punctuality.py            # LecturePunctualityEngine & ScheduledLectureMonitor
+├── exception_reports.py      # Idempotent ExceptionReport persistence & PDF/CSV/JSON export
+├── lecture_history.py        # LectureHistoryRepository, daily consolidated exports, notifications
+├── monitor.py / live_feed.py / webcam.py / progressive.py
+├── detectors.py / tracking.py / intelligence.py / calibration.py / annotator.py
+└── policy.py / recordings.py / recording_authorization.py / frame_folder.py
+web/
+├── studio.html / studio.css / tokens.css / studio.js
+migrations/versions/          # Alembic 0001 through 0005
 ```
 
-## Responsibilities
+## 2. Data Flow
+1. **Ingestion:** `Upload video` (`POST /api/recordings/upload` or `import-folder`), `Live feed` (`rtsp://...`), or `Webcam` (`getUserMedia` JPEG frames). Only one heavy inference worker runs at a time (`409 Conflict` mutual exclusion).
+2. **Vision Pipeline:** `E02` (`640px`, `mps`) + `YOLO11n` (`640px`, `mps`) → `deduplicate_detections` → `UltralyticsByteTrackAdapter` + `TrackManager` → `TeacherIntelligence` (`hybrid_g`). Boxes render with 90/70 confidence bands while keeping role verification separate.
+3. **Punctuality & Reporting:** Linked `LectureOccurrence`s feed `LecturePunctualityEngine` (`Policy`: `300s` grace, `900s` cutoff, `300s` end grace, `75%` minimum ratio) → idempotent `lecture_events` & `exception_reports` in PostgreSQL.
 
-- `classpulse/server.py`: loopback API, upload boundaries, HTTP range playback, and route-level validation.
-- `classpulse/database.py`, `models.py`, and `repositories.py`: SQLAlchemy engine, schema models, and database access.
-- `migrations/`: Alembic schema history. Runtime startup checks PostgreSQL connectivity; it never creates or falls back to SQLite.
-- `classpulse/recordings.py` and `recording_authorization.py`: safe local storage, checksum/fingerprint validation, and the preserved institutional restriction boundary.
-- `classpulse/monitor.py`: one background video-analysis worker. A recording is analyzed on a standalone session without a timetable occurrence.
-- `classpulse/session.py`: frame processing, tracking, role intelligence, progress snapshots, and bounded observation batching.
-- `classpulse/detectors.py`, `fusion.py`, `tracking.py`, `intelligence.py`, `spatial.py`, `behavior.py`, `posture.py`, and `timebase.py`: retained computer-vision and timestamp components.
-- `classpulse/annotator.py`: annotated H.264 MP4 rendering.
-- `web/studio.html`, `studio.js`, `studio.css`, and `tokens.css`: the sole production interface.
-
-## Storage and transaction boundaries
-
-Videos and rendered MP4s stay on disk. PostgreSQL holds recording metadata and validation, analysis session lifecycle snapshots, sampled observations, and output metadata. Observation inserts are batched (25 samples per transaction) and indexed by session/frame and source timestamp. Application timestamps use `TIMESTAMPTZ`; source-video seconds are stored separately as numeric media time.
-
-An analysis session is inserted before its worker starts. Progress snapshots are persisted at most once per second, with terminal state persisted immediately. Session-owned observations and outputs cascade on session deletion. A recording reference becomes null if recording metadata is deleted so analysis history can still be inspected; media files are not implicitly deleted by a database cascade.
-
-## Inference boundary
-
-Studio uses the selected E02 checkpoint and automatic Hybrid G profile. It preserves the configured 640px, 5 FPS, and preferred-device parameters. No timetable, teacher roster, or report object is required to run a video. Webcam AI and RTSP inference have no backend routes and are identified as unimplemented in the UI.
-
-## Non-production research code
-
-Historical experiment runners and research evidence remain in their existing locations where they are still used by model evaluation or reproducibility work. The Studio server does not import their dashboard, timetable, report-review, exam-diagnostics, simulation, or webcam inference routes.
+## 3. Developer Guide
+- **Add an API route:** Add or extend an `APIRouter` under `classpulse/api/` and include it in `classpulse/server.py`. Keep business logic in `classpulse/` service/repository modules, not in route handlers.
+- **Modify the database:** Update `classpulse/models.py`, create a new Alembic revision in `migrations/versions/` (`alembic revision -m "..."`), and apply with `.venv/bin/alembic upgrade head`. Never reset PostgreSQL or squash applied migrations.
+- **Update frontend UI:** Edit `web/studio.html`, `web/studio.css`, and `web/studio.js` without introducing external JS build frameworks; verify syntax with `node --check web/studio.js`.
+- **Modify the vision pipeline:** Model paths and operating thresholds live in `configs/inference_profiles.json`, `configs/tracking_profiles.json`, `configs/role_intelligence_profiles.json`, and `classpulse/core/config.py`.
