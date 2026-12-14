@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClassPulse · Studio</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/studio.css">
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+    <defs>
+      <symbol id="ic-scan" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M7 12h10"/></symbol>
+      <symbol id="ic-upload" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+      <symbol id="ic-feed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7 7a7 7 0 0 0 0 10M17 7a7 7 0 0 1 0 10M4 4a11 11 0 0 0 0 16M20 4a11 11 0 0 1 0 16"/></symbol>
+      <symbol id="ic-cam" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="14" rx="5"/><circle cx="12" cy="10" r="3"/><path d="M12 17v4m-5 0h10"/></symbol>
+      <symbol id="ic-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16m10-16v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/></symbol>
+      <symbol id="ic-play" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z"/></symbol>
+      <symbol id="ic-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+      <symbol id="ic-download" viewBox="0 0 24 24"><path d="M12 4v12m-5-5 5 5 5-5M4 19v2h16v-2"/></symbol>
+      <symbol id="ic-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="studio-header">
+    <div class="logo">
+      <span class="mark"><svg><use href="#ic-scan"/></svg></span>
+      <span>ClassPulse</span>
+      <span class="logo-sub">/ Studio</span>
+    </div>
+    <div class="head-right">
+      <span class="health-label"><i class="dot" id="engine-dot"></i> <span id="engine-status">Checking engine…</span></span>
+      <a href="/legacy" class="legacy-link">Advanced console</a>
+      <button type="button" id="about-btn" aria-label="About ClassPulse Studio">
+        <svg><use href="#ic-info"/></svg>
+        <span>About</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="intro">
+      <div>
+        <h1>Video analysis</h1>
+        <p>Choose a video source to begin classroom detection.</p>
+      </div>
+      <span class="label">ClassPulse Studio</span>
+    </div>
+
+    <div class="sources" role="radiogroup" aria-label="Video source">
+      <button type="button" class="source selected" data-source="upload" role="radio" aria-checked="true">
+        <span class="ic"><svg><use href="#ic-upload"/></svg></span>
+        <span><strong>Upload video</strong><small>Analyze a recording</small></span>
+        <span class="radio"></span>
+      </button>
+      <button type="button" class="source" data-source="feed" role="radio" aria-checked="false">
+        <span class="ic"><svg><use href="#ic-feed"/></svg></span>
+        <span><strong>Live feed</strong><small>Connect an IP camera</small></span>
+        <span class="radio"></span>
+      </button>
+      <button type="button" class="source" data-source="cam" role="radio" aria-checked="false">
+        <span class="ic"><svg><use href="#ic-cam"/></svg></span>
+        <span><strong>Webcam</strong><small>Use your device camera</small></span>
+        <span class="radio"></span>
+      </button>
+    </div>
+
+    <div class="workspace">
+      <section class="panel" aria-label="Video workspace">
+        <div class="bar">
+          <strong>Video preview</strong>
+          <div class="actions">
+            <button type="button" id="toggle-annotated-btn" hidden>Show annotated video</button>
+            <span class="mini" id="view-status">No source selected</span>
+          </div>
+        </div>
+
+        <div class="progress-track" id="upload-progress-track" hidden>
+          <div class="progress-fill" id="upload-progress-fill"></div>
+        </div>
+
+        <div class="view" id="studio-stage">
+          <video id="studio-video" playsinline controls muted hidden aria-label="Classroom video preview"></video>
+          <canvas id="studio-overlay" width="640" height="360" aria-hidden="true"></canvas>
+
+          <div class="empty" id="studio-empty">
+            <div class="drop" id="drop-zone">
+              <div class="bigicon"><svg><use id="source-icon" href="#ic-film"/></svg></div>
+              <h2 id="prompt-title">Drop your classroom video here</h2>
+              <p id="prompt-desc">Choose an MP4, MOV, AVI or MKV recording to upload and inspect.</p>
+
+              <div id="feed-controls" hidden>
+                <label class="hidden" for="stream-url">Stream address</label>
+                <input type="url" id="stream-url" class="streamfield" placeholder="rtsp://camera-address/stream" aria-label="Camera stream address">
+              </div>
+
+              <div class="actions" style="justify-content:center">
+                <button type="button" id="choose-btn" class="primary">
+                  <svg><use id="choose-icon" href="#ic-upload"/></svg>
+                  <span id="choose-label">Choose video</span>
+                </button>
+              </div>
+              <input id="video-file" type="file" accept="video/*,.mp4,.mov,.avi,.mkv,.webm" hidden>
+
+              <div class="inline-picker" id="upload-extras">
+                <select id="existing-recording" aria-label="Select existing recording">
+                  <option value="">Or select existing recording…</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <span class="mini" id="file-label">No source selected</span>
+          <div class="actions">
+            <select id="studio-occurrence" class="selectfield" style="width:auto;margin:0;padding:8px 10px" aria-label="Select scheduled lecture" hidden>
+              <option value="">Select scheduled lecture…</option>
+            </select>
+            <button type="button" id="validate-btn" hidden>Validate recording</button>
+            <button type="button" id="clear-btn" disabled>Clear</button>
+            <button type="button" id="monitor-stop" class="danger-btn" hidden disabled>
+              <svg><use href="#ic-stop"/></svg>
+              <span>Stop</span>
+            </button>
+            <button type="button" id="monitor-start" class="primary" disabled>
+              <svg><use href="#ic-play"/></svg>
+              <span>Start analysis</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel side" aria-label="Detection overview">
+        <h2>Detection overview</h2>
+        <p class="sub">Results appear from actual backend inference.</p>
+
+        <div class="status-box" id="state-box" role="status" aria-live="polite">
+          <i class="dot" id="state-dot"></i>
+          <span id="state-label">No source selected</span>
+        </div>
+
+        <div class="metric">
+          <span>Teaching role</span>
+          <strong id="metric-role">—</strong>
+        </div>
+        <div class="metric">
+          <span>People detected</span>
+          <strong id="metric-people">—</strong>
+        </div>
+        <div class="metric">
+          <span>Analysis progress</span>
+          <strong id="metric-progress">—</strong>
+        </div>
+        <div class="metric">
+          <span>Source timestamp</span>
+          <strong id="metric-time">—</strong>
+        </div>
+
+        <div class="legend" aria-label="Bounding box legend">
+          <div><i class="swatch" style="border-color:var(--cp-role-confirmed)"></i>Reviewed teaching role</div>
+          <div><i class="swatch" style="border-color:var(--cp-role-candidate)"></i>Teacher candidate / uncertain</div>
+          <div><i class="swatch" style="border-color:var(--cp-person-other)"></i>Other person</div>
+        </div>
+
+        <div class="side-actions">
+          <button type="button" id="export-annotated-btn" disabled>
+            <svg><use href="#ic-download"/></svg>
+            <span>Export annotated video</span>
+          </button>
+          <a id="download-annotated-link" class="legacy-link" style="text-align:center" hidden download>Download annotated MP4</a>
+        </div>
+
+        <p class="hint" id="context-hint">Hybrid G (640px · 5 FPS · MPS). Only authorized and validated recordings can run neural inference.</p>
+      </aside>
+    </div>
+
+    <div class="foot">
+      <span id="status-message" role="status" aria-live="polite">Local-first processing · No facial recognition or named identity inference.</span>
+      <span>ClassPulse Studio · <a href="/legacy" style="color:inherit">Open advanced console</a></span>
+    </div>
+  </main>
+
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <h2 id="about-title">About ClassPulse Studio</h2>
+    <p>ClassPulse Studio provides a video-first workspace for authorized classroom recordings using Hybrid G (E02 teacher candidate detection, YOLO11n person detection, ByteTrack, and spatial/temporal classroom rules).</p>
+    <p>Live RTSP camera streams and live webcam AI inference are not active in Phase 1; webcam offers local browser preview only. Calibration, timetable management, full reports, and session history remain accessible in the <a href="/legacy" style="color:var(--cp-accent)">Advanced console</a>.</p>
+    <button type="button" id="close-about-btn" class="primary">Close</button>
+  </dialog>
+
+  <script src="/static/studio.js"></script>
+</body>
+</html>

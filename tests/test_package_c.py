@@ -67,7 +67,15 @@ class PackageCTests(unittest.TestCase):
         (folder / f"{item['id']}.json").write_text(json.dumps(grant))
 
     def test_redesigned_ui_assets_and_ten_views_are_served(self):
-        html_res = self.client.get("/")
+        studio_res = self.client.get("/")
+        self.assertEqual(studio_res.status_code, 200)
+        self.assertIn("ClassPulse Studio", studio_res.text)
+        self.assertIn("monitor-start", studio_res.text)
+        self.assertEqual(self.client.get("/static/tokens.css").status_code, 200)
+        self.assertEqual(self.client.get("/static/studio.css").status_code, 200)
+        self.assertEqual(self.client.get("/static/studio.js").status_code, 200)
+
+        html_res = self.client.get("/legacy")
         self.assertEqual(html_res.status_code, 200)
         html = html_res.text
         for view_id in (

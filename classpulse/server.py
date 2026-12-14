@@ -143,7 +143,8 @@ def startup_health():
             issues.append("No baseline inference profile is configured.")
     except (OSError,KeyError,TypeError,ValueError,json.JSONDecodeError) as exc:
         issues.append(f"Inference profile preflight failed: {exc}; inspect configs/inference_profiles.json.")
-    for asset in (ROOT/'web'/'index.html',ROOT/'web'/'guide.html',ROOT/'web'/'styles.css',ROOT/'web'/'app.js'):
+    for asset in (ROOT/'web'/'studio.html',ROOT/'web'/'tokens.css',ROOT/'web'/'studio.css',ROOT/'web'/'studio.js',
+                  ROOT/'web'/'index.html',ROOT/'web'/'guide.html',ROOT/'web'/'styles.css',ROOT/'web'/'app.js'):
         if not asset.is_file():
             issues.append(f"Required web asset is missing: {asset}")
     if sys.version_info < (3,11):
@@ -161,11 +162,15 @@ def health():
 
 @app.get('/')
 def index():
+    return FileResponse(ROOT/'web'/'studio.html')
+
+@app.get('/legacy')
+def legacy_index():
     return FileResponse(ROOT/'web'/'index.html')
 
 @app.get('/static/{asset_name}')
 def web_asset(asset_name: str):
-    if asset_name not in {'styles.css', 'app.js'}:
+    if asset_name not in {'styles.css', 'app.js', 'tokens.css', 'studio.css', 'studio.js'}:
         raise HTTPException(404, 'Asset not found')
     path = ROOT / 'web' / asset_name
     if not path.is_file():
