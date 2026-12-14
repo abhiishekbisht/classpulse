@@ -48,6 +48,9 @@ See [database schema](docs/DATABASE_SCHEMA.md), [PostgreSQL setup](docs/POSTGRES
 
 ## Project documentation
 
+- [Final demo guide](docs/FINAL_DEMO_GUIDE.md)
+- [Technical overview](docs/TECHNICAL_OVERVIEW.md)
+- [Viva preparation](docs/VIVA_PREPARATION.md)
 - [Final evaluator acceptance](docs/FINAL_EVALUATOR_ACCEPTANCE.md)
 - [Requirements checklist](docs/REQUIREMENTS.md)
 - [Build log](docs/BUILD_LOG.md)
