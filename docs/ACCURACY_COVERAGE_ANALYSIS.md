@@ -19,3 +19,9 @@
 | **Dev (11 clips)** | **Exp E (Selected)** | **0.9442** | **0.9694** | **0.9153** | **1.0000** | **0.8879** | **0.9406** | **0** | 13 |
 | **Held-Out (9 clips)** | Exp A (`0.449`) | 0.9009 | 1.0000 | 0.9009 | 0.8635 | 1.0000 | 0.9267 | **34** | 0 |
 | **Held-Out (9 clips)** | **Exp E (Selected)** | **0.8731** | **0.9417** | **0.8222** | **0.9827** | **0.7907** | **0.8763** | **3** | 20 |
+
+## Task 1 Miss Diagnosis & Experiment G Comparison (`reports/experiment_g_comparison.json`)
+- **Why Exp E missed teachers (`mit_a1`: 24, `mit_l1`: 12, `mit_a2`: 2, `mit_edu`: 43):** `61/81` misses (`75.3%`) were caused by `foot_y > 0.98` on waist-up/seated shots touching the bottom frame border (`mit_edu`: 36, `mit_l1`: 12, `mit_a1`: 11, `mit_a2`: 2); `13` were `E02` misses with residual track; `7` were genuine 2-person competition in `mit_edu`.
+- **Exp G (Adaptive Hybrid) with `y <= 1.00` teaching zone:**
+  - **Dev (`11` clips):** `P=1.0000, R=0.8879, F1=0.9406, SelAcc=1.0000, Cov=0.9153, FTC=0` (same as E on dev).
+  - **Held-Out (`9` clips, previously inspected):** `P=0.9830, R=0.8047, F1=0.8849, SelAcc=0.9896, Cov=0.8397, FTC=3` (up from E's `R=0.7953, F1=0.8792`). Fresh independent adult lecture evaluation remains pending.

@@ -49,15 +49,17 @@ def run_experiment(
 ) -> dict[str, Any]:
     """Run one named experiment (A..F) on annotated frames without fabricating scores."""
     exp = experiment.upper()
-    if exp not in {"A", "B", "C", "D", "E", "F"}:
-        raise ValueError("experiment must be A, B, C, D, E, or F")
+    if exp not in {"A", "B", "C", "D", "E", "F", "G"}:
+        raise ValueError("experiment must be A, B, C, D, E, F, or G")
 
-    use_person = exp in {"B", "C", "D", "E", "F"}
-    use_bytetrack = exp in {"C", "D", "E", "F"}
-    use_spatial = exp in {"D", "E", "F"} and geometry is not None
-    use_temporal = exp in {"E", "F"}
+    use_person = exp in {"B", "C", "D", "E", "F", "G"}
+    use_bytetrack = exp in {"C", "D", "E", "F", "G"}
+    use_spatial = exp in {"D", "E", "F", "G"} and geometry is not None
+    use_temporal = exp in {"E", "F", "G"}
     use_posture = exp == "F"
+    use_adaptive = exp == "G"
 
+    release_threshold = 0.22 if use_adaptive else threshold
     bt_adapter = UltralyticsByteTrackAdapter(
         track_high_thresh=threshold,
         track_low_thresh=0.10,
@@ -65,18 +67,21 @@ def run_experiment(
     ) if use_bytetrack else None
     tracker = TrackManager(config=TrackingConfig(
         association_iou=0.35,
-        high_confidence_threshold=threshold,
-        occlusion_tolerance_seconds=occlusion_seconds,
+        high_confidence_threshold=release_threshold,
+        occlusion_tolerance_seconds=3.0 if use_adaptive else occlusion_seconds,
     ))
     role_cfg = RoleIntelligenceConfig(
         mode="temporal_spatial" if (use_temporal and use_spatial) else "temporal" if use_temporal else "baseline",
-        window_seconds=temporal_window,
-        minimum_confidence=max(0.10, role_threshold - 0.12),
+        window_seconds=6.0 if use_adaptive else temporal_window,
+        minimum_confidence=0.45 if use_adaptive else max(0.10, role_threshold - 0.12),
         confirmation_observations=2 if use_temporal else 3,
     )
     intel = TeacherIntelligence(config=role_cfg)
     posture = PostureEstimator() if use_posture else None
     zone_dwell: dict[str, float] = {}
+    confirmed_tid: str | None = None
+    last_confirmed_box: tuple[float, float, float, float] | None = None
+    last_confirmed_ts: float | None = None
 
     frames_out: list[dict[str, Any]] = []
     condition_rows: dict[str, list[dict[str, Any]]] = {}
@@ -118,6 +123,24 @@ def run_experiment(
 
         if bt_adapter is not None:
             dets = deduplicate_detections(dets, iou_threshold=0.45)
+            # Adaptive Experiment G: bounded person-corroborated occlusion recovery for an already-confirmed teacher
+            if (
+                use_adaptive
+                and not dets
+                and confirmed_tid is not None
+                and last_confirmed_box is not None
+                and last_confirmed_ts is not None
+                and (ts - last_confirmed_ts) <= 2.0
+                and p_preds
+            ):
+                best_p = max(
+                    ((intersection_over_union(last_confirmed_box, tuple(float(v) for v in pb["box"])), pb) for pb in p_preds),
+                    key=lambda x: x[0],
+                    default=(0.0, None),
+                )
+                if best_p[0] >= 0.30 and best_p[1] is not None:
+                    pbox = tuple(float(v) for v in best_p[1]["box"])
+                    dets = [Detection(ts, pbox, 0.55, role="teacher_candidate", role_eligible=True)]
             dets = bt_adapter.update(dets)
 
         if exp == "A" or exp == "B":
@@ -162,19 +185,21 @@ def run_experiment(
                     est = posture.estimate(tr.track_id, ts, obs.box, w, h)
                     p_hint = est.posture_hint
                     p_label = est.posture_label
+                is_confirmed_track = bool(use_adaptive and confirmed_tid is not None and tr.track_id == confirmed_tid)
+                effective_in_tz = in_tz or is_confirmed_track
                 ev_list.append(
                     CandidateEvidence(
                         track_id=tr.track_id,
                         timestamp=ts,
                         detector_confidence=obs.confidence,
-                        teaching_zone=in_tz,
+                        teaching_zone=effective_in_tz,
                         at_front_of_room=in_tz and not in_sz,
                         role_hint=0.5 if use_person else 0.0,
-                        spatial_hint=1.0 if (in_tz and dwell_ok) else 0.0,
+                        spatial_hint=1.0 if (effective_in_tz and dwell_ok) else 0.0,
                         posture_hint=p_hint,
                         posture_label=p_label,
                         dwell_seconds=zone_dwell.get(tr.track_id, 0.0),
-                        contradictory=bool(use_spatial and in_sz and not in_tz),
+                        contradictory=bool(use_spatial and in_sz and not in_tz and not is_confirmed_track),
                         competing=tz_ambiguous if use_spatial else (len(tracked) > 1),
                     )
                 )
@@ -182,6 +207,11 @@ def run_experiment(
             selected_tid = role_res.track_id
             if role_res.status == "teacher_selected" and selected_tid is not None:
                 decision = True
+                confirmed_tid = selected_tid
+                sel_tr = next((tr for tr in tracked if tr.track_id == selected_tid), None)
+                if sel_tr is not None:
+                    last_confirmed_box = sel_tr.observations[-1].box
+                    last_confirmed_ts = ts
                 if first_confirmed_ts is None:
                     first_confirmed_ts = ts
             elif role_res.status == "unknown_no_candidate" and not dets:

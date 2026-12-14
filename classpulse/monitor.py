@@ -95,10 +95,10 @@ class Monitor:
         inference_path = root/'configs'/'inference_profiles.json'
         profile_data = json.loads(inference_path.read_text())
         baseline_id, profiles = load_profiles(inference_path)
-        if profile_id == "hybrid_e":
+        if profile_id in {"hybrid_e", "hybrid_g"}:
             base_prof = profiles.get("fps_5") or profiles[baseline_id]
-            inference = replace(base_prof, identifier="hybrid_e", role_confirmation_confidence=0.35, sampling_fps=5)
-            chosen_id = "hybrid_e"
+            inference = replace(base_prof, identifier=profile_id, role_confirmation_confidence=0.35, sampling_fps=5)
+            chosen_id = profile_id
         else:
             chosen_id = profile_id if (profile_id and profile_id in profiles) else baseline_id
             inference = profiles[chosen_id]

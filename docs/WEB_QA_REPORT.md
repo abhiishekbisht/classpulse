@@ -15,4 +15,6 @@ Executed against `http://127.0.0.1:8012` using `/Applications/Google Chrome.app/
   - Verified responsive layouts with `overflow_1280 = false` and `overflow_390 = false`.
 - **Captured Screenshots (`private-data/external-testing/reports/screenshots/`):**
   - `qa_1440_overview.png`, `qa_1440_recordings.png`, `qa_1440_monitor.png`, `qa_1440_calibration.png`, `qa_1440_reports.png`, `qa_1280_monitor.png`, `qa_390_mobile.png`.
-- **JS & Backend Checks:** `node --check web/app.js` (`exit 0`), `244/244` unit/API tests passing (`11.032s`). Temporary QA server on port `8012` stopped cleanly.
+  - **Real-Video E2E Workflow (`mit_a1.mp4` upload → authorize → validate → `hybrid_g` MPS inference [`300` frames, `32.75 FPS`, `555.5 MiB` RSS] → seek `15.0s` [`T0010 93.1%`] → export & toggle annotated MP4 → reports):** `real_01_uploaded.png` through `real_06_reports.png` (`0` console errors, `0` HTTP 5xx errors).
+  - **Bug fixed during real-video E2E:** Replaced undefined `api(...)` call in `export-annotated-btn` handler with `fetch(...)` and updated `#live-role-factors` on video seek in [web/app.js](file:///Users/datalynx/Downloads/classpulse_starter/web/app.js).
+- **JS & Backend Checks:** `node --check web/app.js` (`exit 0`), `245/245` unit/API tests passing. Temporary QA server on port `8012` stopped cleanly.

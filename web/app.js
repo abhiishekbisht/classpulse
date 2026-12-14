@@ -277,6 +277,10 @@ function syncLiveOverlayToCurrentVideoTime() {
     put('bounding-box', dets.length
       ? dets.map(d => `${d.track_id || 'cand'} ${d.confidence_percent}% [${d.box_xyxy.join(', ')}]`).join(' | ')
       : `Video ${vTime.toFixed(2)}s: No active detection box on sampled frame.`);
+    const topDet = dets[0];
+    if ($('live-role-factors') && topDet) {
+      put('live-role-factors', `Seeked sample (${topDet.track_id || 'cand'}): conf=${topDet.confidence_percent}%, role_confirmed=${Boolean(topDet.role_confirmed)} (uncalibrated)`);
+    }
   } else {
     maybeFetchDetectionWindow(current, vTime);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -296,7 +300,9 @@ if ($('export-annotated-btn')) {
     btn.disabled = true;
     btn.textContent = 'Exporting MP4…';
     try {
-      const r = await api(`/api/monitor/${encodeURIComponent(current.session_id)}/export-annotated-mp4`, { method: 'POST' });
+      const res = await fetch(`/api/monitor/${encodeURIComponent(current.session_id)}/export-annotated-mp4`, { method: 'POST' });
+      const r = await res.json();
+      if (!res.ok) throw new Error(r.detail || `Export failed (${res.status})`);
       const video = $('live-video');
       video.dataset.annotatedUrl = r.url;
       video.dataset.annotatedSession = current.session_id;

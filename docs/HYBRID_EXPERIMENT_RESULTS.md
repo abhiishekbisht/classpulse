@@ -16,4 +16,9 @@ Saved in `private-data/external-testing/reports/phase7_fps_comparison.json`:
 | **`640px @ 5 FPS` (`hybrid_e`)** | **0.9292** | **0.8856** | 12 | 8 | **32.778 fps** | 556.3 MB |
 | `640px @ 10 FPS` | 0.9499 | 0.8854 | 11 | 7 | 30.699 fps | 556.3 MB |
 
-Selected practical MacBook M2 production profile: **`hybrid_e` (`640px @ 5.0 FPS`, `MPS`, single worker, `556.3 MB` RSS)**.
+Selected practical MacBook M2 production profile: **`hybrid_g` / `hybrid_e` (`640px @ 5.0 FPS`, `MPS`, single worker, `556.3 MB` RSS)**.
+
+## Experiment G (Adaptive Hybrid) Summary (`reports/experiment_g_comparison.json`)
+- **Features:** Confirmed-track spatial continuity outside `teaching_zone`, `0.35 / 0.22` confidence hysteresis, bounded `<= 2.0s` person-corroborated occlusion recovery for confirmed tracks, and explicit competing-candidate uncertainty.
+- **Dev (`11` clips):** `P=1.0000, R=0.8879, F1=0.9406, FTC=0`
+- **Held-Out (previously inspected `9` clips):** `P=0.9830, R=0.8047, F1=0.8849, SelAcc=0.9896, FTC=3` (vs E `R=0.7953, F1=0.8792`).

@@ -227,3 +227,37 @@ class HybridIntelligenceTests(unittest.TestCase):
         s3 = l3.snapshot(1800.0)
         self.assertEqual(s3["duration"], 1800.0)
         self.assertEqual(s3["criterion"], "PENDING / UNCERTAIN")
+
+    def test_experiment_g_retains_confirmed_teacher_moving_outside_zone_and_rejects_student(self):
+        from ml.hybrid_experiments import run_experiment
+
+        geom = CameraCalibration.from_dict({
+            "teaching_zone": [[0.05, 0.15], [0.55, 0.15], [0.55, 0.95], [0.05, 0.95]],
+            "seating_zone": [[0.60, 0.20], [0.95, 0.20], [0.95, 0.95], [0.60, 0.95]],
+        })
+        # Confirmed teacher smoothly walks into seating aisle -> G keeps role; student-only -> 0 FTC
+        teacher_frames = []
+        for i in range(10):
+            x1 = 220 + i * 20
+            box = [x1, 120, x1 + 80, 360]
+            teacher_frames.append({
+                "timestamp": i * 0.5, "width": 640, "height": 480,
+                "teacher_boxes": [box],
+                "teacher_predictions": [{"box": box, "confidence": 0.85}],
+                "person_predictions": [{"box": box, "confidence": 0.92}],
+            })
+        rg = run_experiment({"split": "dev", "frames": teacher_frames}, experiment="G", threshold=0.35, geometry=geom)
+        self.assertEqual(rg["selective_accuracy"], 1.0)
+        self.assertGreaterEqual(rg["decision_coverage"], 0.85)
+
+        student_frames = [
+            {
+                "timestamp": i * 0.5, "width": 640, "height": 480,
+                "teacher_boxes": [],
+                "teacher_predictions": [{"box": [440, 140, 520, 360], "confidence": 0.80}],
+                "person_predictions": [{"box": [440, 140, 520, 360], "confidence": 0.92}],
+            }
+            for i in range(6)
+        ]
+        rs = run_experiment({"split": "dev", "frames": student_frames}, experiment="G", threshold=0.35, geometry=geom)
+        self.assertEqual(rs["false_teacher_confirmations"], 0)
