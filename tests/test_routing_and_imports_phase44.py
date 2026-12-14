@@ -34,9 +34,11 @@ class RoutingAndImportsPhase44Tests(unittest.TestCase):
             root = Path(td)
             (root / "configs").mkdir(parents=True)
             (root / "private-data/runtime").mkdir(parents=True)
-            (root / "web").mkdir(parents=True)
-            for fn in ("studio.html", "studio.css", "studio.js", "tokens.css"):
-                (root / "web" / fn).write_text((Path(__file__).resolve().parents[1] / "web" / fn).read_text(), encoding="utf-8")
+            (root / "frontend/dist").mkdir(parents=True)
+            (root / "frontend/dist/index.html").write_text(
+                (Path(__file__).resolve().parents[1] / "frontend/dist/index.html").read_text(),
+                encoding="utf-8",
+            )
             (root / "configs/inference_profiles.json").write_text(
                 (Path(__file__).resolve().parents[1] / "configs/inference_profiles.json").read_text(),
                 encoding="utf-8",

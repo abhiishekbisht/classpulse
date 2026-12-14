@@ -1,6 +1,7 @@
-"""SPA page routes and static frontend assets."""
+"""SPA page routes and compiled React frontend asset serving."""
 from __future__ import annotations
 
+import mimetypes
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 
@@ -10,6 +11,10 @@ router = APIRouter()
 def _root():
     from .. import server
     return server.ROOT
+
+
+def _dist_dir():
+    return _root() / "frontend" / "dist"
 
 
 @router.get("/")
@@ -30,13 +35,17 @@ def index():
 @router.get("/reports/{item_id}")
 @router.get("/lectures/{item_id}")
 def studio_spa(item_id: str | None = None):
-    return FileResponse(_root() / "web/studio.html")
+    dist_index = _dist_dir() / "index.html"
+    if dist_index.is_file():
+        return FileResponse(dist_index)
+    raise HTTPException(503, "Compiled frontend bundle not found. Run `npm run build` in frontend/.")
 
 
-@router.get("/static/{asset_name}")
-def web_asset(asset_name: str):
-    assets = {"tokens.css", "studio.css", "studio.js", "api.js", "management.js"}
-    if asset_name not in assets:
+@router.get("/assets/{asset_path:path}")
+def dist_asset(asset_path: str):
+    assets_root = (_dist_dir() / "assets").resolve()
+    target = (assets_root / asset_path).resolve()
+    if not str(target).startswith(str(assets_root)) or not target.is_file():
         raise HTTPException(404, "Asset not found")
-    media_type = "text/css" if asset_name.endswith(".css") else "application/javascript"
-    return FileResponse(_root() / "web" / asset_name, media_type=media_type, headers={"Cache-Control": "no-store"})
+    media_type, _ = mimetypes.guess_type(str(target))
+    return FileResponse(target, media_type=media_type or "application/octet-stream")

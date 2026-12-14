@@ -1,0 +1,261 @@
+/**
+ * Shared Fetch API service layer for ClassPulse 1.0.0.
+ * Preserves all FastAPI endpoints and payload contracts.
+ */
+
+export class ApiError extends Error {
+  constructor(message, status, detail) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function request(url, options = {}) {
+  const { body, headers = {}, ...rest } = options;
+  const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
+  const isBlob = typeof Blob !== "undefined" && body instanceof Blob;
+
+  const finalHeaders = { ...headers };
+  if (body && !isFormData && !isBlob && !finalHeaders["Content-Type"]) {
+    finalHeaders["Content-Type"] = "application/json";
+  }
+
+  const response = await fetch(url, {
+    ...rest,
+    headers: finalHeaders,
+    body:
+      body && !isFormData && !isBlob && typeof body !== "string"
+        ? JSON.stringify(body)
+        : body,
+  });
+
+  const contentType = response.headers.get("content-type") || "";
+  let payload = null;
+  if (contentType.includes("application/json")) {
+    payload = await response.json().catch(() => null);
+  } else {
+    payload = await response.text().catch(() => "");
+  }
+
+  if (!response.ok) {
+    const detail =
+      (payload && typeof payload === "object" && (payload.detail || payload.message)) ||
+      (typeof payload === "string" && payload) ||
+      `HTTP ${response.status}`;
+    throw new ApiError(String(detail), response.status, payload);
+  }
+
+  return payload;
+}
+
+export const api = {
+  // Health
+  health: () => request("/api/health"),
+
+  // Recordings
+  listRecordings: () => request("/api/recordings"),
+  getRecording: (id) => request(`/api/recordings/${encodeURIComponent(id)}`),
+  uploadRecording: (file) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return request("/api/recordings/upload", { method: "POST", body: fd });
+  },
+  importFolder: (folder_path, fps = 5) =>
+    request("/api/recordings/import-folder", {
+      method: "POST",
+      body: { folder_path, fps: Number(fps) || 5 },
+    }),
+  validateRecording: (id) =>
+    request(`/api/recordings/${encodeURIComponent(id)}/validate`, { method: "POST" }),
+  recordingMediaUrl: (id) => `/api/recordings/${encodeURIComponent(id)}/media`,
+
+  // Monitor / Uploaded Video Inference
+  getActiveMonitor: () => request("/api/monitor"),
+  startMonitor: ({
+    recording_id,
+    mode = "live",
+    device = "mps",
+    lecture_occurrence_id = null,
+    recording_offset_seconds = 0,
+  }) =>
+    request("/api/monitor", {
+      method: "POST",
+      body: {
+        recording_id,
+        mode,
+        device,
+        lecture_occurrence_id: lecture_occurrence_id || null,
+        recording_offset_seconds: Number(recording_offset_seconds) || 0,
+      },
+    }),
+  stopMonitor: (id) =>
+    request(id ? `/api/monitor/${encodeURIComponent(id)}/stop` : "/api/monitor/stop", {
+      method: "POST",
+    }),
+  getMonitorStatus: (id) => request(`/api/monitor/${encodeURIComponent(id)}`),
+  getMonitorDetections: (id) => request(`/api/monitor/${encodeURIComponent(id)}/detections`),
+  exportAnnotatedMp4: (id) =>
+    request(`/api/monitor/${encodeURIComponent(id)}/export-annotated-mp4`, {
+      method: "POST",
+    }),
+  annotatedMp4Url: (id) => `/api/monitor/${encodeURIComponent(id)}/annotated-mp4`,
+  getAnalysisReport: (id) => request(`/api/monitor/${encodeURIComponent(id)}/report`),
+  analysisReportUrl: (id, ext = "pdf") =>
+    `/api/monitor/${encodeURIComponent(id)}/report.${ext}`,
+  evidenceUrl: (id, filename) =>
+    `/api/monitor/${encodeURIComponent(id)}/evidence/${encodeURIComponent(filename)}`,
+  streamUrl: (id) => `/api/monitor/${encodeURIComponent(id)}/stream`,
+  listSessions: () => request("/api/sessions"),
+
+  // Live Feed (RTSP)
+  getLiveFeedStatus: () => request("/api/live-feed/status"),
+  connectLiveFeed: (stream_url) =>
+    request("/api/live-feed/connect", { method: "POST", body: { stream_url } }),
+  startLiveFeed: ({ stream_url = null, mode = "live", lecture_occurrence_id = null }) =>
+    request("/api/live-feed/start", {
+      method: "POST",
+      body: {
+        stream_url: stream_url || null,
+        mode,
+        lecture_occurrence_id: lecture_occurrence_id || null,
+      },
+    }),
+  stopLiveFeed: (id) =>
+    request(`/api/live-feed/${encodeURIComponent(id)}/stop`, { method: "POST" }),
+  disconnectLiveFeed: () =>
+    request("/api/live-feed/disconnect", { method: "POST" }),
+
+  // Webcam
+  startWebcam: ({ camera_label = null, lecture_occurrence_id = null } = {}) =>
+    request("/api/webcam/start", {
+      method: "POST",
+      body: {
+        camera_label: camera_label || null,
+        lecture_occurrence_id: lecture_occurrence_id || null,
+      },
+    }),
+  sendWebcamFrame: (id, seq, clientTs, jpegBlob) =>
+    request(
+      `/api/webcam/${encodeURIComponent(id)}/frame?seq=${encodeURIComponent(
+        seq
+      )}&client_ts=${encodeURIComponent(clientTs.toFixed(3))}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "image/jpeg" },
+        body: jpegBlob,
+      }
+    ),
+  stopWebcam: (id) =>
+    request(`/api/webcam/${encodeURIComponent(id)}/stop`, { method: "POST" }),
+
+  // Classrooms & Calibration
+  listClassrooms: () => request("/api/classrooms"),
+  createClassroom: (payload) =>
+    request("/api/classrooms", { method: "POST", body: payload }),
+  updateClassroom: (id, payload) =>
+    request(`/api/classrooms/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: payload,
+    }),
+  deleteClassroom: (id) =>
+    request(`/api/classrooms/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  saveCalibration: (id, { teaching_zone, entrance_zone }) =>
+    request(`/api/classrooms/${encodeURIComponent(id)}/calibration`, {
+      method: "PUT",
+      body: { teaching_zone, entrance_zone },
+    }),
+  classroomTemplateUrl: (ext = "xlsx") => `/api/classrooms/import/template.${ext}`,
+  previewClassroomImport: (file, allowUpdate = false) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("allow_update", String(Boolean(allowUpdate)));
+    return request("/api/classrooms/import/preview", { method: "POST", body: fd });
+  },
+  confirmClassroomImport: (rows, allowUpdate = false) =>
+    request("/api/classrooms/import/confirm", {
+      method: "POST",
+      body: { rows, allow_update: Boolean(allowUpdate) },
+    }),
+
+  // Timetable & Occurrences
+  listSchedules: (classroomId = "") =>
+    request(
+      `/api/timetable/schedules${
+        classroomId ? `?classroom_id=${encodeURIComponent(classroomId)}` : ""
+      }`
+    ),
+  createSchedule: (payload) =>
+    request("/api/timetable/schedules", { method: "POST", body: payload }),
+  deleteSchedule: (id) =>
+    request(`/api/timetable/schedules/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  listOccurrences: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+    });
+    const qs = q.toString();
+    return request(`/api/timetable/occurrences${qs ? `?${qs}` : ""}`);
+  },
+  createOccurrence: (payload) =>
+    request("/api/timetable/occurrences", { method: "POST", body: payload }),
+  deleteOccurrence: (id) =>
+    request(`/api/timetable/occurrences/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  getOccurrenceStatus: (id) =>
+    request(`/api/timetable/occurrences/${encodeURIComponent(id)}/status`),
+  finalizeOccurrence: (id) =>
+    request(`/api/timetable/occurrences/${encodeURIComponent(id)}/finalize`, {
+      method: "POST",
+    }),
+  timetableTemplateUrl: (ext = "xlsx") => `/api/timetable/import/template.${ext}`,
+  previewTimetableImport: (file, classroomId = "") => {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (classroomId) fd.append("classroom_id", classroomId);
+    return request("/api/timetable/import/preview", { method: "POST", body: fd });
+  },
+  confirmTimetableImport: (rows, classroomId = "") =>
+    request("/api/timetable/import/confirm", {
+      method: "POST",
+      body: { rows, classroom_id: classroomId || null },
+    }),
+
+  // Exception Reports, History & Notifications
+  listExceptionReports: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+    });
+    const qs = q.toString();
+    return request(`/api/exception-reports${qs ? `?${qs}` : ""}`);
+  },
+  getExceptionReport: (id) =>
+    request(`/api/exception-reports/${encodeURIComponent(id)}`),
+  reviewExceptionReport: (id, { decision, notes = "", reviewed_by = "reviewer" }) =>
+    request(`/api/exception-reports/${encodeURIComponent(id)}/review`, {
+      method: "POST",
+      body: { decision, notes, reviewed_by },
+    }),
+  exceptionReportDownloadUrl: (id, ext = "pdf") =>
+    `/api/exception-reports/${encodeURIComponent(id)}/download.${ext}`,
+  listLectureHistory: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+    });
+    const qs = q.toString();
+    return request(`/api/lecture-history${qs ? `?${qs}` : ""}`);
+  },
+  consolidatedHistoryUrl: (params = {}, ext = "pdf") => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+    });
+    const qs = q.toString();
+    return `/api/lecture-history/consolidated.${ext}${qs ? `?${qs}` : ""}`;
+  },
+  listNotifications: () => request("/api/notifications"),
+};

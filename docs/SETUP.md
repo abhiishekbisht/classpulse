@@ -1,48 +1,49 @@
-# ClassPulse 1.0.0 — Setup & Installation
+# ClassPulse 1.0.0 — Setup & Runbook
 
-## 1. System Requirements
-- **OS & Hardware:** macOS (Apple Silicon M2, 8 GB unified memory recommended for MPS) or Linux/macOS CPU.
-- **Python:** 3.11
-- **PostgreSQL:** 17+
-- **Media:** FFmpeg (`ffmpeg` and `ffprobe` on `PATH`)
-- **Optional RTSP Demo Server:** `mediamtx` + `ffmpeg`
+## 1. Prerequisites
+- **Hardware:** Apple Silicon Mac (tested on MacBook M2, 8 GB unified memory, macOS).
+- **Python:** Python 3.11+ with `.venv` created in the repository root.
+- **Node.js:** Node 22+ (tested on v24.19.0) & npm (only needed when rebuilding `frontend/`).
+- **PostgreSQL:** Running local PostgreSQL 15+ instance.
+- **FFmpeg:** Required for video validation, RTSP stream capture, and H.264 annotated MP4 export.
 
-## 2. Installation
-```sh
-python3.11 -m venv .venv
-.venv/bin/python -m pip install -r requirements-ml.txt
-```
-For development/testing tools (Playwright, pytest):
-```sh
-.venv/bin/python -m pip install -r requirements-dev.txt
-```
-
-## 3. PostgreSQL & Environment Configuration
-1. Create the PostgreSQL role and databases (`classpulse` and `classpulse_test`):
-   ```sh
-   createuser -P classpulse_app
-   createdb -O classpulse_app classpulse
-   createdb -O classpulse_app classpulse_test
+## 2. Environment Configuration
+1. Copy `.env.example` to `.env` (never commit `.env`):
+   ```bash
+   cp .env.example .env
    ```
-2. Copy `.env.example` to `.env` and set `CLASSPULSE_DB_PASSWORD`.
-3. Apply migrations:
-   ```sh
+2. Ensure databases exist and run Alembic migrations:
+   ```bash
    .venv/bin/alembic upgrade head
    CLASSPULSE_DB_NAME=classpulse_test .venv/bin/alembic upgrade head
    ```
 
-## 4. Model Files
-Place the two active weights (not tracked for redistribution without license compliance) under `artifacts/models/`:
-- `artifacts/models/yolo11n.pt` (Ultralytics COCO person detector)
-- `artifacts/models/trained/teacher_yolo11n_E02.pt` (E02 teacher candidate detector)
+## 3. Production Startup (FastAPI serving compiled React SPA)
+```bash
+# Optional: rebuild React frontend if frontend/src was modified
+cd frontend && npm install && npm run build && cd ..
 
-## 5. Local Camera Credentials (Optional)
-Never place RTSP passwords in Git or PostgreSQL. Assign a `camera_credential_ref` (e.g. `cam_cs101`) to a classroom and provide credentials locally via either:
-- Environment variable: `CLASSPULSE_CAM_CRED_CAM_CS101="user:password"`
-- Local ignored JSON: `private-data/runtime/camera_credentials.json`
-
-## 6. Start the Application
-```sh
-.venv/bin/uvicorn classpulse.server:app --host 127.0.0.1 --port 8000 --workers 1
+# Start ClassPulse 1.0.0 on port 8000
+.venv/bin/uvicorn classpulse.server:app --host 127.0.0.1 --port 8000
 ```
-Open <http://localhost:8000/studio>.
+Open `http://127.0.0.1:8000` (redirects to `/studio`).
+
+## 4. Frontend Development Mode
+Run FastAPI on port `8000` and Vite dev server on `5173` (proxies `/api/*` to `127.0.0.1:8000`):
+```bash
+cd frontend && npm run dev
+```
+
+## 5. Verification Commands
+```bash
+# Syntax & migration check
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m compileall -q classpulse
+.venv/bin/alembic current
+
+# Frontend production build check
+cd frontend && npm run build && cd ..
+
+# Focused backend & routing tests
+CLASSPULSE_DB_NAME=classpulse_test PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest \
+  tests/test_studio32_contract.py tests/test_routing_and_imports_phase44.py -v
+```

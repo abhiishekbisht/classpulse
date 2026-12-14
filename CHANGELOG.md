@@ -10,5 +10,6 @@
 - Automatic `ScheduledLectureMonitor`, `LecturePunctualityEngine` (`5m` grace, `15m` cutoff, subsequent arrival, doorway departure/return, `300s` final grace, `75%` presence criterion, `no_data`/uncertain separation), `LectureHistoryRepository`, in-app alerts, and PDF/CSV/JSON exports.
 
 ### Changed
+- Rebuilt the frontend from scratch in lightweight React 19 (JavaScript/JSX), Vite, React Router 7, standard CSS3 (Grid/Flexbox), offline-bundled Iconify Lucide icons, and local Inter/JetBrains Mono typography (`Direction A: Precision Monitoring`, documented in `DESIGN.md`), replacing the legacy `web/` static assets.
 - Archived obsolete legacy modules (`activate.py`, `demo.py`, `scenarios.py`, `exam_diagnostics.py`, `verification.py`), intermediate training runs (`runs/`, `artifacts/training/`, `artifacts/recovery/`), unused checkpoints, notebooks, and redundant phase-specific documentation to `private-data/archive/v1_cleanup/`.
-- Consolidated product versioning to `1.0.0` across FastAPI metadata, Studio UI, and documentation.
+- Consolidated product versioning to `1.0.0` across FastAPI metadata, React Studio UI, and documentation.
