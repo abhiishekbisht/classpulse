@@ -835,6 +835,71 @@ def monitor_detections(
     }
 
 
+@app.post('/api/monitor/{identifier}/export-annotated-mp4')
+def export_annotated_mp4(identifier: str):
+    from .annotator import FrameAnnotationState, annotate_video_from_states
+    from .calibration import CameraCalibration
+    from .detection_store import DetectionStore
+
+    sess = ledger.get_session(identifier)
+    if sess is None:
+        raise HTTPException(404, 'Unknown session')
+    source_id = sess.get('source_id')
+    if not source_id:
+        raise HTTPException(409, 'Session has no recorded source')
+    store = DetectionStore(ledger.path.parent / 'detections.sqlite3')
+    frames = store.query_window(identifier, start=0.0, end=None, limit=20000)
+    if not frames:
+        raise HTTPException(409, 'No indexed detections available for this session')
+
+    cal_path = ROOT / 'configs' / 'calibration.json'
+    geom = CameraCalibration.from_file(cal_path) if cal_path.exists() else None
+    dur = float(sess.get('duration_seconds') or (frames[-1].get('source_video_seconds') or 30.0))
+    states = [
+        FrameAnnotationState(
+            timestamp=float(f.get('source_video_seconds') or 0.0),
+            raw_present=str(f.get('raw_teacher_present') or f.get('teacher_present') or 'N/A'),
+            highest_confidence=f.get('highest_box_confidence'),
+            confidence_color=str(f.get('confidence_color') or 'N/A'),
+            camera_health=str(f.get('camera_health') or 'healthy'),
+            role_confirmed=bool(f.get('role_confirmed')),
+            confirmed_track_id=f.get('confirmed_track_id'),
+            start_status=str((sess.get('summary') or {}).get('start_status') or 'Recorded'),
+            presence_ratio=float((sess.get('summary') or {}).get('presence_ratio') or 0.0),
+            criterion=str((sess.get('summary') or {}).get('criterion') or 'PROVISIONAL'),
+            detections=list(f.get('detections') or []),
+            duration=dur,
+            sampled=True,
+        )
+        for f in frames
+    ]
+    out_path = ROOT / 'private-data' / 'evidence' / identifier / 'annotated.mp4'
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    catalog = RecordingCatalog(ROOT, ledger.path.parent)
+    try:
+        with catalog.analysis(source_id) as src:
+            src.check_access()
+            info = annotate_video_from_states(
+                Path(src.decoder_path), out_path, states,
+                geometry=geom, title=f"ClassPulse | {sess.get('room') or identifier}",
+            )
+    except RecordingError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return {
+        'session_id': identifier,
+        'url': f'/api/monitor/{identifier}/annotated-mp4',
+        **info,
+    }
+
+
+@app.get('/api/monitor/{identifier}/annotated-mp4')
+def get_annotated_mp4(identifier: str):
+    out_path = ROOT / 'private-data' / 'evidence' / identifier / 'annotated.mp4'
+    if not out_path.exists():
+        raise HTTPException(404, 'Annotated MP4 not exported yet for this session')
+    return FileResponse(out_path, media_type='video/mp4', filename=f'{identifier}_annotated.mp4')
+
+
 @app.get('/guide')
 def guide_page():
     return FileResponse(ROOT / 'web' / 'guide.html')

@@ -246,7 +246,14 @@
 
           <div class="grid-asym">
             <article class="card">
-              <h2>Playback &amp; timestamp-aligned overlay</h2>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <h2 style="margin:0">Playback &amp; timestamp-aligned overlay</h2>
+                <div class="btn-row" style="margin:0">
+                  <button type="button" id="toggle-annotated-btn" class="btn btn-sm" disabled>Show annotated MP4</button>
+                  <button type="button" id="export-annotated-btn" class="btn btn-sm" disabled>Export annotated MP4</button>
+                  <a id="download-annotated-link" class="btn btn-sm" hidden download>Download MP4</a>
+                </div>
+              </div>
               <p class="small" id="live-stage-note">Select a local session or start monitoring to view playback and current detections.</p>
               <div class="stage-wrap" id="live-stage">
                 <video id="live-video" controls muted playsinline hidden aria-label="Recorded lecture playback"></video>
@@ -261,6 +268,7 @@
                 <p class="small" id="live-raw-panel">Raw detector: —</p>
                 <p class="small" id="live-role-panel">Role confirmation: —</p>
                 <p class="small" id="live-health-panel">Camera health &amp; negative evidence: —</p>
+                <p class="small mono" id="live-role-factors" style="margin-top:6px">Role factor breakdown: —</p>
               </article>
               <article class="card">
                 <h3>Runtime performance</h3>

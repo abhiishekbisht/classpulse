@@ -41,6 +41,11 @@ def run_experiment(
     threshold: float = 0.449,
     nms_iou: float = 0.70,
     geometry: CameraCalibration | None = None,
+    person_threshold: float = 0.25,
+    temporal_window: float = 8.0,
+    occlusion_seconds: float = 2.0,
+    role_threshold: float = 0.55,
+    minimum_dwell_seconds: float = 0.0,
 ) -> dict[str, Any]:
     """Run one named experiment (A..F) on annotated frames without fabricating scores."""
     exp = experiment.upper()
@@ -53,11 +58,24 @@ def run_experiment(
     use_temporal = exp in {"E", "F"}
     use_posture = exp == "F"
 
-    bt_adapter = UltralyticsByteTrackAdapter(track_high_thresh=threshold, track_low_thresh=0.10) if use_bytetrack else None
-    tracker = TrackManager(config=TrackingConfig(association_iou=0.35, high_confidence_threshold=threshold))
-    role_cfg = RoleIntelligenceConfig(mode="temporal_spatial" if (use_temporal and use_spatial) else "temporal" if use_temporal else "baseline")
+    bt_adapter = UltralyticsByteTrackAdapter(
+        track_high_thresh=threshold,
+        track_low_thresh=0.10,
+        new_track_thresh=max(0.25, threshold - 0.15),
+    ) if use_bytetrack else None
+    tracker = TrackManager(config=TrackingConfig(
+        association_iou=0.35,
+        high_confidence_threshold=threshold,
+        occlusion_tolerance_seconds=occlusion_seconds,
+    ))
+    role_cfg = RoleIntelligenceConfig(
+        mode="temporal_spatial" if (use_temporal and use_spatial) else "temporal" if use_temporal else "baseline",
+        window_seconds=temporal_window,
+        minimum_confidence=max(0.10, role_threshold - 0.12),
+    )
     intel = TeacherIntelligence(config=role_cfg)
     posture = PostureEstimator() if use_posture else None
+    zone_dwell: dict[str, float] = {}
 
     frames_out: list[dict[str, Any]] = []
     condition_rows: dict[str, list[dict[str, Any]]] = {}
@@ -76,7 +94,10 @@ def run_experiment(
         w = int(frame.get("width", 640))
         h = int(frame.get("height", 480))
         t_preds = list(frame.get("teacher_predictions") or [])
-        p_preds = list(frame.get("person_predictions") or []) if use_person else []
+        p_preds = [
+            p for p in (frame.get("person_predictions") or [])
+            if float(p.get("confidence", 0.0)) >= person_threshold
+        ] if use_person else []
         gt_present = bool(frame.get("teacher_boxes"))
 
         # Filter teacher predictions above candidate floor (0.10 when tracking, threshold when A/B raw)
@@ -119,6 +140,9 @@ def run_experiment(
                 foot = ((x1 + x2) / (2.0 * max(1, w)), y2 / max(1, h))
                 in_tz = bool(use_spatial and geometry and geometry.in_teaching_zone(foot))
                 in_sz = bool(use_spatial and geometry and geometry.in_seating_zone(foot))
+                if in_tz:
+                    zone_dwell[tr.track_id] = zone_dwell.get(tr.track_id, 0.0) + max(0.0, dt)
+                dwell_ok = zone_dwell.get(tr.track_id, 0.0) >= minimum_dwell_seconds
                 p_hint = 0.0
                 p_label = "unknown"
                 if posture is not None:
@@ -133,10 +157,11 @@ def run_experiment(
                         teaching_zone=in_tz,
                         at_front_of_room=in_tz and not in_sz,
                         role_hint=0.5 if use_person else 0.0,
-                        spatial_hint=1.0 if in_tz else 0.0,
+                        spatial_hint=1.0 if (in_tz and dwell_ok) else 0.0,
                         posture_hint=p_hint,
                         posture_label=p_label,
-                        contradictory=bool(use_spatial and in_sz and not in_tz and obs.confidence < 0.70),
+                        dwell_seconds=zone_dwell.get(tr.track_id, 0.0),
+                        contradictory=bool(use_spatial and in_sz and not in_tz),
                         competing=len(tracked) > 1,
                     )
                 )
@@ -147,6 +172,9 @@ def run_experiment(
                 if first_confirmed_ts is None:
                     first_confirmed_ts = ts
             elif role_res.status == "unknown_no_candidate" and not dets:
+                decision = False
+            elif use_spatial and ev_list and all(ev.contradictory for ev in ev_list):
+                # All visible candidates are strictly inside seating_zone and outside teaching_zone
                 decision = False
             else:
                 decision = None
@@ -200,15 +228,131 @@ def run_experiment(
     }
 
 
-def run_all_experiments(data: dict[str, Any], *, geometry: CameraCalibration | None = None) -> dict[str, Any]:
+def run_all_experiments(data: dict[str, Any], *, geometry: CameraCalibration | None = None, **kwargs: Any) -> dict[str, Any]:
     return {
         "split": data.get("split", "unspecified"),
         "total_frames": len(data.get("frames") or []),
         "experiments": {
-            exp: run_experiment(data, experiment=exp, geometry=geometry)
+            exp: run_experiment(data, experiment=exp, geometry=geometry, **kwargs)
             for exp in ("A", "B", "C", "D", "E", "F")
         },
     }
+
+
+def cache_video_predictions(
+    video_path: Path,
+    *,
+    cache_dir: Path,
+    teacher_weights: Path,
+    person_weights: Path,
+    resolution: int = 640,
+    analysis_fps: float = 2.0,
+    device: str = "mps",
+    candidate_floor: float = 0.10,
+    nms_iou: float = 0.70,
+    teacher_detector: Any | None = None,
+    person_detector: Any | None = None,
+) -> dict[str, Any]:
+    """Run real E02 + YOLO11n inference on an MP4 and cache predictions by checksum."""
+    import hashlib
+    import math
+    import resource
+    from time import perf_counter
+    import cv2
+    from classpulse.detectors import Frame, LocalDetector, ModelSpec
+
+    video_sha = hashlib.sha256(video_path.read_bytes()).hexdigest()
+    teacher_sha = hashlib.sha256(teacher_weights.read_bytes()).hexdigest()
+    person_sha = hashlib.sha256(person_weights.read_bytes()).hexdigest()
+    key = hashlib.sha256(
+        f"{video_sha}:{teacher_sha}:{person_sha}:{resolution}:{analysis_fps:.3f}:{candidate_floor:.3f}:{nms_iou:.3f}".encode()
+    ).hexdigest()[:24]
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"{video_path.stem}_{key}.json"
+    if cache_file.exists():
+        return json.loads(cache_file.read_text(encoding="utf-8"))
+
+    if teacher_detector is None:
+        t_spec = ModelSpec("teacher_yolo11n_E02", "1.0", "ultralytics", teacher_weights, "teacher", teacher_sha, "detect")
+        teacher_detector = LocalDetector(
+            t_spec, threshold=candidate_floor, device=device,
+            candidate_threshold=candidate_floor, resolution=resolution, nms_iou=nms_iou,
+        )
+    if person_detector is None:
+        p_spec = ModelSpec("yolo11n_person", "1.0", "ultralytics", person_weights, "person", person_sha, "detect", class_id=0)
+        person_detector = LocalDetector(
+            p_spec, threshold=candidate_floor, device=device,
+            candidate_threshold=candidate_floor, resolution=resolution, nms_iou=nms_iou,
+        )
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Cannot open video for neural inference: {video_path}")
+    sample_period = 1.0 / max(0.5, analysis_fps)
+    next_ts = 0.0
+    frame_id = 0
+    frames_data: list[dict[str, Any]] = []
+    t_latencies: list[float] = []
+    p_latencies: list[float] = []
+    t_wall0 = perf_counter()
+    try:
+        src_fps = cap.get(cv2.CAP_PROP_FPS)
+        if not math.isfinite(src_fps) or src_fps <= 0:
+            src_fps = 25.0
+        idx = 0
+        while True:
+            ok, bgr = cap.read()
+            if not ok or bgr is None:
+                break
+            pts = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+            if not math.isfinite(pts) or pts < 0:
+                pts = idx / src_fps
+            idx += 1
+            if pts + 1e-6 < next_ts:
+                continue
+            next_ts = pts + sample_period
+            h, w = bgr.shape[:2]
+            frm = Frame(identifier=frame_id, timestamp=round(pts, 4), image=bgr, source_pts_seconds=round(pts, 4))
+            t0 = perf_counter()
+            t_preds = teacher_detector.predict(frm)
+            t_latencies.append((perf_counter() - t0) * 1000.0)
+            p0 = perf_counter()
+            p_preds = person_detector.predict(frm)
+            p_latencies.append((perf_counter() - p0) * 1000.0)
+            frames_data.append({
+                "frame_id": frame_id,
+                "timestamp": round(pts, 4),
+                "width": w,
+                "height": h,
+                "teacher_predictions": [{"box": list(pr.box), "confidence": round(pr.confidence, 4)} for pr in t_preds],
+                "person_predictions": [{"box": list(pr.box), "confidence": round(pr.confidence, 4)} for pr in p_preds],
+            })
+            frame_id += 1
+    finally:
+        cap.release()
+
+    wall_s = max(1e-6, perf_counter() - t_wall0)
+    rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024)
+    payload = {
+        "video": video_path.name,
+        "video_sha256": video_sha,
+        "teacher_sha256": teacher_sha,
+        "person_sha256": person_sha,
+        "resolution": resolution,
+        "analysis_fps": analysis_fps,
+        "requested_device": device,
+        "actual_device_teacher": getattr(teacher_detector, "actual_device", None),
+        "actual_device_person": getattr(person_detector, "actual_device", None),
+        "frames_sampled": len(frames_data),
+        "wall_seconds": round(wall_s, 3),
+        "effective_analysis_fps": round(len(frames_data) / wall_s, 3),
+        "mean_teacher_ms": round(sum(t_latencies) / max(1, len(t_latencies)), 2),
+        "mean_person_ms": round(sum(p_latencies) / max(1, len(p_latencies)), 2),
+        "peak_rss_mb": round(rss_mb, 2),
+        "frames": frames_data,
+    }
+    cache_file.write_text(json.dumps(payload), encoding="utf-8")
+    return payload
 
 
 def main(argv: list[str] | None = None) -> None:

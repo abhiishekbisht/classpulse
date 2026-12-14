@@ -194,3 +194,36 @@ class HybridIntelligenceTests(unittest.TestCase):
             summary = json.loads(summary_json.read_text(encoding="utf-8"))
             self.assertEqual(summary["recording_id"], ident)
             self.assertGreater(summary["frames_written"], 0)
+
+    def test_punctuality_policy_boundaries_and_75_percent_threshold(self):
+        from classpulse.policy import Lecture, Policy, State
+
+        pol = Policy(duration=1800.0, grace=300.0, attendance_deadline=900.0, end_grace=300.0, minimum_ratio=0.75)
+
+        # 1. Exactly at 5-minute start grace boundary (300s) + 1350s (75.0%) presence -> YES
+        l1 = Lecture(pol)
+        l1.confirm_arrival(300.0, 300.0)
+        l1.add(300.0, 1650.0, State.PRESENT)
+        s1 = l1.snapshot(1800.0)
+        self.assertEqual(s1["start_status"], "Started on time")
+        self.assertEqual(s1["presence_ratio"], 0.75)
+        self.assertEqual(s1["criterion"], "YES")
+
+        # 2. 1349s (< 75%) + late arrival (305s) -> Late start, NO
+        l2 = Lecture(pol)
+        l2.confirm_arrival(305.0, 305.0)
+        l2.add(0.0, 305.0, State.ABSENT)
+        l2.add(305.0, 1654.0, State.PRESENT)
+        l2.add(1654.0, 1800.0, State.ABSENT)
+        s2 = l2.snapshot(1800.0)
+        self.assertEqual(s2["start_status"], "Late start")
+        self.assertEqual(s2["criterion"], "NO")
+
+        # 3. Unknown / camera gap never counts as confirmed absence; 1800s denominator preserved
+        l3 = Lecture(pol)
+        l3.confirm_arrival(0.0, 0.0)
+        l3.add(0.0, 900.0, State.PRESENT)
+        l3.add(900.0, 1800.0, State.NO_DATA)
+        s3 = l3.snapshot(1800.0)
+        self.assertEqual(s3["duration"], 1800.0)
+        self.assertEqual(s3["criterion"], "PENDING / UNCERTAIN")

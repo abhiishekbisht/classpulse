@@ -151,21 +151,29 @@ class ClassroomVideoAnnotator:
         if not fresh:
             self.clear_trails()
         else:
-            # 3. Associated person boxes (subtle slate)
+            # 3. Associated person boxes (Phase 6 blue for other detected person)
             if self.config.show_person_boxes:
-                for px1, py1, px2, py2 in state.person_boxes:
-                    cv2.rectangle(canvas, (int(px1), int(py1)), (int(px2), int(py2)), (140, 154, 162), 1)
+                for pb in state.person_boxes:
+                    px1, py1, px2, py2 = pb
+                    if max(px2, py2) <= 1.05:
+                        px1, py1, px2, py2 = px1 * w, py1 * h, px2 * w, py2 * h
+                    cv2.rectangle(canvas, (int(px1), int(py1)), (int(px2), int(py2)), (210, 130, 40), 1)
 
             # 4. Teacher candidates & confirmed role track + trails
+            box_font = max(0.34, min(0.50, w / 1000.0))
             for det in state.detections:
-                box = det.get("box_xyxy")
+                box = det.get("box_xyxy") or det.get("bbox")
                 if not box or len(box) != 4:
                     continue
-                x1, y1, x2, y2 = (int(round(v)) for v in box)
+                bx1, by1, bx2, by2 = (float(v) for v in box)
+                if max(bx2, by2) <= 1.05:
+                    bx1, by1, bx2, by2 = bx1 * w, by1 * h, bx2 * w, by2 * h
+                x1, y1, x2, y2 = int(round(bx1)), int(round(by1)), int(round(bx2)), int(round(by2))
                 conf = det.get("confidence")
                 tid = str(det.get("track_id") or "cand")
                 is_role = bool(det.get("role_confirmed"))
-                color = (112, 122, 11) if is_role else _official_band_bgr(conf)  # Teal for confirmed role
+                # Phase 6 color scheme: Green for confirmed role, Yellow for candidate, Gray if low/unavailable
+                color = (69, 138, 11) if is_role else ((0, 165, 225) if (conf is not None and conf >= 0.35) else (128, 128, 128))
                 thickness = 3 if is_role else 2
                 cv2.rectangle(canvas, (x1, y1), (x2, y2), color, thickness)
 
@@ -178,14 +186,16 @@ class ClassroomVideoAnnotator:
                         cv2.line(canvas, pts[idx - 1], pts[idx], color, 2, cv2.LINE_AA)
 
                 pct = det.get("confidence_percent")
+                if pct is None and conf is not None:
+                    pct = float(conf) * 100.0
                 pct_str = f"{pct:.1f}%" if pct is not None else "N/A"
                 posture = det.get("posture_label")
                 role_tag = "[ROLE]" if is_role else "[CAND]"
                 label = f"{tid} {role_tag} {pct_str}" + (f" · {posture}" if posture and posture != "unknown" else "")
-                (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
+                (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
                 ly = max(th + 8, y1)
                 cv2.rectangle(canvas, (x1, ly - th - 8), (x1 + tw + 10, ly), color, -1)
-                cv2.putText(canvas, label, (x1 + 5, ly - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
+                cv2.putText(canvas, label, (x1 + 5, ly - 5), cv2.FONT_HERSHEY_SIMPLEX, box_font, (255, 255, 255), 1, cv2.LINE_AA)
 
         # 5. Top translucent graphite HUD
         self._draw_hud(canvas, state, frame_timestamp=frame_timestamp, fresh=fresh)
@@ -217,20 +227,22 @@ class ClassroomVideoAnnotator:
 
     def _draw_hud(self, canvas: np.ndarray, state: FrameAnnotationState, *, frame_timestamp: float, fresh: bool) -> None:
         h, w = canvas.shape[:2]
-        bar_h = 52
+        bar_h = 44 if w < 640 else 52
         overlay = canvas.copy()
         cv2.rectangle(overlay, (0, 0), (w, bar_h), (20, 28, 32), -1)
         cv2.addWeighted(overlay, 0.82, canvas, 0.18, 0, canvas)
 
         mins = int(frame_timestamp // 60)
         secs = frame_timestamp % 60
-        conf_txt = f"{state.highest_confidence * 100:.1f}% ({state.confidence_color})" if state.highest_confidence is not None else "N/A"
-        top_left = f"{self.title} | t={mins:02d}:{secs:05.2f} | RAW: {state.raw_present} {conf_txt}"
-        role_txt = f"ROLE: {state.confirmed_track_id} [CONFIRMED]" if state.role_confirmed and state.confirmed_track_id else "ROLE: Unconfirmed"
-        pct_txt = f"Start: {state.start_status} | Presence: {state.presence_ratio * 100:.1f}% ({state.criterion})"
+        conf_txt = f"{state.highest_confidence * 100:.1f}%" if state.highest_confidence is not None else "N/A"
+        top_left = f"{self.title} | {mins:02d}:{secs:05.2f} | RAW:{state.raw_present} {conf_txt}"
+        role_txt = f"ROLE:{state.confirmed_track_id} [CONFIRMED]" if state.role_confirmed and state.confirmed_track_id else "ROLE:Unconfirmed"
+        pct_txt = f"{state.start_status} | Pres:{state.presence_ratio * 100:.0f}%"
 
-        cv2.putText(canvas, top_left, (12, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (235, 242, 246), 1, cv2.LINE_AA)
-        cv2.putText(canvas, f"{role_txt} | {pct_txt}", (12, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (176, 206, 202), 1, cv2.LINE_AA)
+        hud_f1 = max(0.31, min(0.48, w / 1250.0))
+        hud_f2 = max(0.29, min(0.44, w / 1350.0))
+        cv2.putText(canvas, top_left, (10, 18 if w < 640 else 20), cv2.FONT_HERSHEY_SIMPLEX, hud_f1, (235, 242, 246), 1, cv2.LINE_AA)
+        cv2.putText(canvas, f"{role_txt} | {pct_txt}", (10, 36 if w < 640 else 42), cv2.FONT_HERSHEY_SIMPLEX, hud_f2, (176, 206, 202), 1, cv2.LINE_AA)
 
         if not fresh or state.camera_health == "no_data":
             cv2.rectangle(canvas, (12, bar_h + 8), (330, bar_h + 34), (24, 35, 180), -1)

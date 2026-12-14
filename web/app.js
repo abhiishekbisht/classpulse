@@ -262,6 +262,11 @@ function syncLiveOverlayToCurrentVideoTime() {
     canvas.height = fh;
   }
   const vTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  if (video.dataset.annotatedActive === '1') {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    put('live-stage-note', `Annotated H.264 MP4 · video ${vTime.toFixed(2)}s`);
+    return;
+  }
   const match = findFrameNearTime(current, vTime, 0.75);
   if (match) {
     const dets = (match.camera_health === 'no_data' || match.teacher_present === 'N/A' || match.teacher_present === 'NO')
@@ -284,6 +289,51 @@ $('live-video').onloadeddata = syncLiveOverlayToCurrentVideoTime;
 $('live-video').onseeked = syncLiveOverlayToCurrentVideoTime;
 $('live-video').ontimeupdate = syncLiveOverlayToCurrentVideoTime;
 
+if ($('export-annotated-btn')) {
+  $('export-annotated-btn').onclick = async () => {
+    if (!current || !current.session_id) return;
+    const btn = $('export-annotated-btn');
+    btn.disabled = true;
+    btn.textContent = 'Exporting MP4…';
+    try {
+      const r = await api(`/api/monitor/${encodeURIComponent(current.session_id)}/export-annotated-mp4`, { method: 'POST' });
+      const video = $('live-video');
+      video.dataset.annotatedUrl = r.url;
+      video.dataset.annotatedSession = current.session_id;
+      const dl = $('download-annotated-link');
+      if (dl) {
+        dl.href = r.url;
+        dl.hidden = false;
+      }
+      if ($('toggle-annotated-btn')) $('toggle-annotated-btn').disabled = false;
+      put('live-stage-note', `Exported VisionTrack H.264 MP4 (${r.frames_written} frames)`);
+    } catch (e) {
+      const err = $('monitor-error');
+      if (err) { err.hidden = false; err.textContent = e.message; }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Export annotated MP4';
+    }
+  };
+}
+
+if ($('toggle-annotated-btn')) {
+  $('toggle-annotated-btn').onclick = () => {
+    const video = $('live-video');
+    const togBtn = $('toggle-annotated-btn');
+    if (!video.dataset.annotatedUrl) return;
+    const t = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    const nextActive = video.dataset.annotatedActive !== '1';
+    video.dataset.annotatedActive = nextActive ? '1' : '0';
+    togBtn.textContent = nextActive ? 'Show original video' : 'Show annotated MP4';
+    const targetSrc = nextActive ? video.dataset.annotatedUrl : `/api/recordings/${encodeURIComponent(current.source_id)}/media`;
+    lastLoadedVideoSource = targetSrc;
+    video.src = targetSrc;
+    video.onloadedmetadata = () => { try { video.currentTime = t; } catch (_) {} };
+    syncLiveOverlayToCurrentVideoTime();
+  };
+}
+
 function drawLiveOverlay(sessionData) {
   const canvas = $('live-overlay');
   const video = $('live-video');
@@ -302,7 +352,19 @@ function drawLiveOverlay(sessionData) {
   }
 
   if (sourceMode === 'recorded_neural' && sessionData.source_id) {
-    const mediaUrl = `/api/recordings/${encodeURIComponent(sessionData.source_id)}/media`;
+    const expBtn = $('export-annotated-btn');
+    const togBtn = $('toggle-annotated-btn');
+    if (expBtn) expBtn.disabled = !sessionData.session_id || sessionData.lifecycle === 'RUNNING';
+    if (togBtn && video.dataset.annotatedUrl && video.dataset.annotatedSession === sessionData.session_id) {
+      togBtn.disabled = false;
+    } else if (togBtn) {
+      togBtn.disabled = true;
+      video.dataset.annotatedActive = '0';
+      togBtn.textContent = 'Show annotated MP4';
+    }
+    const mediaUrl = (video.dataset.annotatedActive === '1' && video.dataset.annotatedUrl)
+      ? video.dataset.annotatedUrl
+      : `/api/recordings/${encodeURIComponent(sessionData.source_id)}/media`;
     const sourceChanged = lastLoadedVideoSource !== mediaUrl || lastSyncedSessionId !== sessionData.session_id;
     if (lastLoadedVideoSource !== mediaUrl) {
       lastLoadedVideoSource = mediaUrl;
@@ -424,6 +486,14 @@ function render(s) {
   }
 
   put('model-info', `Model: ${s.model || '—'}${s.model_version ? ` (${s.model_version})` : ''} · Mode: ${s.source_mode || 'unknown'}`);
+  const evMap = (s.role_decision && s.role_decision.evidence) || {};
+  const primaryTid = (s.role_decision && s.role_decision.track_id) || Object.keys(evMap)[0];
+  const fb = primaryTid && evMap[primaryTid] && evMap[primaryTid].factor_breakdown;
+  if ($('live-role-factors')) {
+    put('live-role-factors', fb
+      ? `Factors (${fb.track_id}): det=${fb.detector_term}, tz=${fb.teaching_zone_term}, front=${fb.front_of_room_term}, posture=${fb.posture_term} (${fb.posture_label}), dwell=${fb.dwell_seconds}s, score=${fb.heuristic_score} (uncalibrated)`
+      : 'Role factor breakdown: —');
+  }
   put('limitations', (s.limitations || (s.scripted
     ? ['Scripted observations. No model executed.']
     : ['Detector confidence is not calibrated probability. Role intelligence uses continuity heuristics.'])).join(' · '));
