@@ -33,3 +33,7 @@ Automatic exception report generation (`late_start`, `unattended_lecture`, `earl
 ## Phase 3.9 status — 14 December 2026
 
 Lecture History (`completed`, `active`, `upcoming`, `missed`, `uncertain`) with `Normal lecture` / `Provisional violation` / `Insufficient evidence` distinction, date/classroom/faculty/status filters, consolidated daily PDF/CSV exports, and in-app notifications for pending exceptions and camera failures are implemented. Verified via `6` focused tests (`1.40s`) and Chrome on `http://127.0.0.1:8000/`.
+
+## Phase 4.0 Final Evaluator Acceptance — 14 December 2026
+
+Engineering and controlled demo workflow **PASS** (`33 passed, 4 subtests passed in 4.05s`, `0` browser page errors, real-neural `mps` controlled validation `0.0s` arrival error and `0.0166` presence-ratio error, Alembic `0005`). Independent institutional field evaluation remains **PENDING** due to unavailable human-annotated unseen college classroom labels. See [FINAL_EVALUATOR_ACCEPTANCE.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/FINAL_EVALUATOR_ACCEPTANCE.md).

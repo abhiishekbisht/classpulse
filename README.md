@@ -1,10 +1,13 @@
-# ClassPulse Studio 3.1
+# ClassPulse Studio 4.0
 
-ClassPulse Studio is a local-first classroom video analysis application. The current workflow is:
+ClassPulse Studio is a local-first classroom video analysis, scheduled RTSP monitoring, and lecture punctuality application. The workflow supports:
 
-**Choose a permitted local test video → automatic validation → preview → start Hybrid G analysis → inspect detections → export annotated MP4.**
+- **Studio:** `Upload video` (with optional lecture association & timestamp offset), `Live feed` (`rtsp://...` with credential protection & auto-reconnect), and `Webcam` (local in-memory Hybrid G detection).
+- **Classrooms:** Classroom CRUD, local `camera_credential_ref` binding, and visual normalized polygon calibration (`Teaching Zone` & `Entrance Zone`).
+- **Timetable:** Dated & recurring schedules with same-classroom overlap prevention and timezone-aware lecture occurrences.
+- **Reports & Lecture History:** Automatic exception reports (`late_start`, `unattended_lecture`, `early_departure`, `below_75_presence`), human review, `Lecture History`, in-app alerts, and PDF/CSV/JSON exports.
 
-Live feed and webcam analysis are not implemented. Webcam preview, when selected, stays in the browser and does not send frames to the server. Institutional recordings that were previously restricted remain blocked.
+Institutional recordings that were previously restricted remain blocked. Assigned faculty is timetable metadata only, not model-verified identity.
 
 ## Run locally
 
@@ -45,9 +48,9 @@ See [database schema](docs/DATABASE_SCHEMA.md), [PostgreSQL setup](docs/POSTGRES
 
 ## Project documentation
 
-- [Legacy removal report](docs/LEGACY_REMOVAL_REPORT.md)
-- [Studio 3.1 QA](docs/STUDIO_3_1_QA.md)
+- [Final evaluator acceptance](docs/FINAL_EVALUATOR_ACCEPTANCE.md)
+- [Requirements checklist](docs/REQUIREMENTS.md)
 - [Build log](docs/BUILD_LOG.md)
 - [Sprint status](docs/SPRINT_STATUS.md)
 
-The repository retains historical model research, experiment evidence, source recordings, training datasets, and Git history. No changes in this phase add live-feed AI, webcam AI, timetables, punctuality reports, or analytics.
+The repository retains historical model research, experiment evidence, source recordings, training datasets, and Git history.
