@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassPulse · Studio</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=39">
-  <link rel="stylesheet" href="/static/studio.css?v=39">
+  <link rel="stylesheet" href="/static/tokens.css?v=41">
+  <link rel="stylesheet" href="/static/studio.css?v=41">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
@@ -121,6 +121,11 @@
                 <select id="existing-recording" aria-label="Select existing recording">
                   <option value="">Or select existing recording…</option>
                 </select>
+                <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;justify-content:center">
+                  <input type="text" id="frame-folder-path" placeholder="Or local frame folder path…" aria-label="Local frame folder path" style="background:#202226;color:#eee;border:1px solid #36383e;border-radius:8px;padding:7px 9px;font-size:12px;width:190px">
+                  <input type="number" id="frame-folder-fps" value="5" min="0.5" max="60" step="0.5" aria-label="Frame folder FPS" style="background:#202226;color:#eee;border:1px solid #36383e;border-radius:8px;padding:7px;font-size:12px;width:62px">
+                  <button type="button" id="import-folder-btn" style="font-size:12px;padding:7px 10px">Import folder</button>
+                </div>
               </div>
             </div>
           </div>
@@ -172,9 +177,10 @@
           <strong id="metric-time">—</strong>
         </div>
 
-        <div class="legend" aria-label="Bounding box legend">
-          <div><i class="swatch" style="border-color:var(--cp-role-confirmed)"></i>Reviewed teaching role</div>
-          <div><i class="swatch" style="border-color:var(--cp-role-candidate)"></i>Teacher candidate / uncertain</div>
+        <div class="legend" aria-label="Confidence band legend">
+          <div><i class="swatch" style="border-color:#69d7a1"></i>Teacher candidate &ge;90%</div>
+          <div><i class="swatch" style="border-color:#e5bc65"></i>Teacher candidate 70&ndash;89%</div>
+          <div><i class="swatch" style="border-color:#e88b78"></i>Teacher candidate &lt;70%</div>
           <div><i class="swatch" style="border-color:var(--cp-person-other)"></i>Other person</div>
         </div>
 
@@ -430,6 +436,6 @@
     </div>
   </section>
 
-  <script src="/static/studio.js?v=39"></script>
+  <script src="/static/studio.js?v=41"></script>
 </body>
 </html>

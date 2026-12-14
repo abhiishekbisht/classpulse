@@ -373,9 +373,10 @@ function drawDetections(dets, fw, fh, mirrored = false, preserveFrame = false) {
       x1 = nx1;
       x2 = nx2;
     }
-    const stroke = d.role_confirmed
-      ? '#69d7a1'
-      : (d.kind === 'other_person' ? '#78a9e8' : '#e5bc65');
+    const conf = d.confidence != null ? Number(d.confidence) : (d.confidence_percent != null ? Number(d.confidence_percent) / 100 : 0);
+    const stroke = d.kind === 'other_person'
+      ? '#78a9e8'
+      : (conf >= 0.90 ? '#69d7a1' : (conf >= 0.70 ? '#e5bc65' : '#e88b78'));
     ctx.strokeStyle = stroke;
     ctx.lineWidth = 2.5;
     ctx.strokeRect(x1, y1, Math.max(2, x2 - x1), Math.max(2, y2 - y1));
@@ -1699,3 +1700,29 @@ $('hist-filter-status')?.addEventListener('change', refreshLectureHistory);
 $('hist-filter-classroom')?.addEventListener('change', refreshLectureHistory);
 $('hist-filter-faculty')?.addEventListener('input', refreshLectureHistory);
 refreshNotifications();
+
+// --- Phase 4.1: Frame Folder Import ---
+$('import-folder-btn')?.addEventListener('click', async () => {
+  const folderPath = $('frame-folder-path')?.value.trim();
+  const fps = Number($('frame-folder-fps')?.value || 5);
+  if (!folderPath) {
+    setUIState('no_data', 'Enter a local extracted frame folder path.');
+    return;
+  }
+  setUIState('validating', 'Importing and validating ordered frames…');
+  try {
+    const res = await fetch('/api/recordings/import-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder_path: folderPath, fps, local_test_permitted: true }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Frame folder import failed');
+    await refreshRecordings();
+    $('existing-recording').value = data.id;
+    $('existing-recording').dispatchEvent(new Event('change'));
+    setUIState('ready_for_analysis', `Imported ${data.frame_count} frames @ ${data.fps} FPS.`);
+  } catch (err) {
+    setUIState('model_error', err.message);
+  }
+});

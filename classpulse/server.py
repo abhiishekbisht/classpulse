@@ -21,6 +21,7 @@ from .detection_store import DetectionStore
 from .monitor import Monitor
 from .recording_video import fingerprint
 from .recordings import EXTENSIONS, RecordingCatalog, RecordingError, UploadCoordinator
+from .frame_folder import import_frame_folder
 from .registry import selected_teacher
 from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
@@ -290,6 +291,27 @@ def recording_media(request: Request, media=Depends(open_recording_media)):
             yield chunk
             offset += len(chunk)
     return StreamingResponse(chunks(), status_code=status, headers=headers, media_type=result["media_type"])
+
+
+class FrameFolderImportRequest(BaseModel):
+    folder_path: str
+    fps: float = Field(default=5.0, ge=0.1, le=60.0)
+    local_test_permitted: bool = False
+
+
+@app.post("/api/recordings/import-folder", status_code=201)
+def import_recording_folder(request: FrameFolderImportRequest):
+    try:
+        return import_frame_folder(
+            ROOT,
+            request.folder_path,
+            fps=request.fps,
+            local_test_permitted=request.local_test_permitted,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(500, f"Frame folder import failed: {exc}") from exc
 
 
 class StartRequest(BaseModel):

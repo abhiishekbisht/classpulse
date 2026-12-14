@@ -454,7 +454,10 @@ class LecturePunctualityEngine:
                                 confirmed_at=obs_ts,
                                 detail=f"Confirmed departure #{dc} ({'doorway-supported' if door_recent else 'sustained healthy absence'}).",
                             )
-                            occ.absent_seconds = float(occ.absent_seconds or 0.0) + dt
+                            # Reclassify the confirmation-gap waiting period from uncertain to confirmed absence
+                            reclassified = min(float(occ.uncertain_seconds or 0.0), max(0.0, away_elapsed - dt))
+                            occ.uncertain_seconds = max(0.0, float(occ.uncertain_seconds or 0.0) - reclassified)
+                            occ.absent_seconds = float(occ.absent_seconds or 0.0) + reclassified + dt
                             self._append_interval(summary, start_sec, end_sec, "absent")
                         else:
                             # Brief gap (< confirm_gap): uncertain occlusion tolerance, never departure

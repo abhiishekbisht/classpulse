@@ -37,3 +37,7 @@ Lecture History (`completed`, `active`, `upcoming`, `missed`, `uncertain`) with 
 ## Phase 4.0 Final Evaluator Acceptance — 14 December 2026
 
 Engineering and controlled demo workflow **PASS** (`33 passed, 4 subtests passed in 4.05s`, `0` browser page errors, real-neural `mps` controlled validation `0.0s` arrival error and `0.0166` presence-ratio error, Alembic `0005`). Independent institutional field evaluation remains **PENDING** due to unavailable human-annotated unseen college classroom labels. See [FINAL_EVALUATOR_ACCEPTANCE.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/FINAL_EVALUATOR_ACCEPTANCE.md).
+
+## Phase 4.1 Final Gap Closure — 14 December 2026
+
+90/70 confidence colour bands (`progressive.py`, `studio.js`, `annotator.py`), naturally ordered extracted frame-folder import (`frame_folder.py`), confirmed-departure uncertainty reclassification, full real-neural `mps` lifecycle (`late_start`, `departure:1`, `return:1`, `departure:2`, `early_end`, `below_75_presence`), exact production policy boundaries (`300s`/`900s`), and live scheduled RTSP monitoring (`rtsp://127.0.0.1:8554/classroom`) are verified (`6` tests passed in `6.35s`, Chrome E2E passed). Independent institutional evaluation remains pending human-annotated unseen classroom ground truth.

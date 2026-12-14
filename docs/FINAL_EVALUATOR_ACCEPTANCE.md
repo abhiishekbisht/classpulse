@@ -4,8 +4,8 @@
 | Evaluator Requirement | Status | Implementation, UI, API & Verification Evidence |
 |---|---|---|
 | Teacher-specific classroom detection (not every person as teacher) | **Implemented (Provisional Role)** | Hybrid G (`E02` teacher + `yolo11n` person + `UltralyticsByteTrackAdapter` + spatial/temporal `TeacherIntelligence`) across Upload, Live Feed, and Webcam (`mps`). Assigned faculty remains timetable metadata only. |
-| Per-frame confidence & role bands | **Partial** | `observations` store `confidence_percent` and `detections`; Studio renders role-state colors (`#69d7a1` reviewed, `#e5bc65` candidate, `#78a9e8` other person) rather than numeric 90/70 confidence bands. |
-| Video upload & frame-folder import | **Partial** | MP4/MOV/AVI/MKV upload, validation, byte-range streaming, and timestamp offset alignment (`recording_offset_seconds`) are implemented; extracted frame-folder import is not implemented. |
+| Per-frame confidence & role bands | **Implemented** | `PreviewChannel` (`progressive.py`), `drawDetections` (`studio.js`), and `ClassroomVideoAnnotator` (`annotator.py`) apply exact `>=90%` green, `70–89%` amber, `<70%` red/coral bands with separate role tags. |
+| Video upload & frame-folder import | **Implemented** | MP4/MOV/AVI/MKV upload + `import_frame_folder()` (`classpulse/frame_folder.py`, `/api/recordings/import-folder`) with natural ordering (`frame_2` before `frame_10`), explicit FPS, validation, Hybrid G, and reports. |
 | Live RTSP feed & real-time status | **Implemented** | `LiveFeedManager` (`classpulse/live_feed.py`), `/api/live-feed/*`, `PreviewChannel` SSE, credential redaction, auto-reconnect, and `ScheduledLectureMonitor` (`classpulse/punctuality.py`). Verified against `rtsp://127.0.0.1:8554/classroom` in Chrome. |
 | Classroom & visual zone calibration | **Implemented** | `ClassroomRepository` (`classpulse/classroom_timetable.py`), `CameraCalibration.from_dict()` (`classpulse/calibration.py`), interactive `#cal-canvas` polygon editor in `Classrooms` tab, `/api/classrooms*`, Alembic `0002` & `0004`. |
 | Timetable CRUD, overlap prevention & dated occurrences | **Implemented** | `TimetableRepository`, `409` same-classroom overlap prevention, `dated` & `recurring` schedules, timezone-aware `LectureOccurrence`s in `Timetable` tab, `/api/timetable/*`. |
@@ -26,8 +26,7 @@ Executed using actual `E02` + `yolo11n` + `UltralyticsByteTrackAdapter` + `Teach
 - **Historical Open-Corpus Aggregates (`docs/MODEL_PROFICIENCY.md`):** Preserved `experiment_g_comparison.json` reports development G precision `1.0`, recall `0.8879`, F1 `0.9406`, and former held-out split `0.9830` / `0.8047` / `0.8849`. These are **not** fresh independent institutional ground-truth measurements.
 - **Remaining Limitations:**
   1. **Independent Institutional Labels Pending:** Fresh, human-annotated, unseen college classroom recordings are unavailable; real-world classroom precision, recall, F1, mAP@50, and tracking IDF1/HOTA remain **Not independently evaluated**.
-  2. **Confidence Bands & Frame-Folder Import:** Live overlay uses role colors (`Reviewed`, `Candidate`, `Other person`) rather than 90/70 confidence color bands, and extracted frame-folder import is not implemented.
-  3. **Acceptance Posture:** Engineering and controlled demo workflow **PASS** (`33 passed, 4 subtests passed in 4.05s`, `0` browser page errors); independent institutional field accuracy remains **PENDING** authorized ground-truth evaluation.
+  2. **Acceptance Posture:** Engineering, 90/70 confidence bands, frame-folder import, scheduled RTSP monitoring, and controlled real-neural lifecycle **PASS** (`phase41_neural_lifecycle.json`: `below_75_presence`, `early_departure:1`, `early_departure:2`, `late_start`); independent institutional field accuracy remains **PENDING** authorized ground-truth evaluation.
 
 ## 4. Reproducible Demo Instructions
 1. Ensure PostgreSQL is running and migrations are current:

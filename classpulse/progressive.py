@@ -51,9 +51,15 @@ class PreviewChannel:
             if not box:
                 continue
             x1,y1,x2,y2 = [int(v) for v in box]
-            color = (220,140,50) if det.get("kind")=="other_person" else (60,200,240)  # All unreviewed model role predictions remain candidates.
+            conf = float(det.get('confidence') or 0.0)
+            if det.get("kind") == "other_person":
+                color = (232, 169, 120)
+                role_tag = "person"
+            else:
+                color = (161, 215, 105) if conf >= 0.90 else ((101, 188, 229) if conf >= 0.70 else (120, 139, 232))
+                role_tag = "role" if det.get("role_confirmed") else "candidate"
             cv2.rectangle(canvas,(x1,y1),(x2,y2),color,2)
-            label = f"{det.get('track_id','candidate')} {float(det.get('confidence',0)):.2f} {'person' if det.get('kind')=='other_person' else 'candidate'}"
+            label = f"{det.get('track_id') or 'det'} {conf*100:.1f}% {role_tag}"
             cv2.putText(canvas,label,(x1,max(18,y1-8)),cv2.FONT_HERSHEY_SIMPLEX,.5,color,1,cv2.LINE_AA)
         if w > 960:
             canvas = cv2.resize(canvas,(960,round(h*960/w)))
