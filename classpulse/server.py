@@ -501,6 +501,7 @@ class ClassroomCreateRequest(BaseModel):
     department: str
     camera_label: str | None = None
     camera_stream_url: str | None = None
+    camera_credential_ref: str | None = None
 
 
 class ClassroomUpdateRequest(BaseModel):
@@ -508,6 +509,7 @@ class ClassroomUpdateRequest(BaseModel):
     department: str | None = None
     camera_label: str | None = None
     camera_stream_url: str | None = None
+    camera_credential_ref: str | None = None
 
 
 @app.get("/api/classrooms")
@@ -523,6 +525,7 @@ def create_classroom(request: ClassroomCreateRequest):
             department=request.department,
             camera_label=request.camera_label,
             camera_stream_url=request.camera_stream_url,
+            camera_credential_ref=request.camera_credential_ref,
         )
     except ValueError as exc:
         code = 409 if "already exists" in str(exc).lower() else 422
@@ -538,6 +541,7 @@ def update_classroom(classroom_id: str, request: ClassroomUpdateRequest):
             department=request.department,
             camera_label=request.camera_label,
             camera_stream_url=request.camera_stream_url,
+            camera_credential_ref=request.camera_credential_ref,
         )
     except KeyError as exc:
         raise HTTPException(404, "Classroom not found") from exc
@@ -648,6 +652,14 @@ def occurrence_status(occurrence_id: str):
     if not st:
         raise HTTPException(404, "Lecture occurrence not found")
     return st
+
+
+@app.post("/api/timetable/occurrences/{occurrence_id}/finalize")
+def finalize_occurrence(occurrence_id: str):
+    try:
+        return punctuality_engine.finalize_occurrence(occurrence_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Lecture occurrence not found") from exc
 
 
 @app.post("/api/monitor/stop")

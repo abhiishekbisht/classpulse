@@ -54,6 +54,7 @@ def _classroom_dict(row: Classroom) -> dict[str, Any]:
         "department": row.department,
         "camera_label": row.camera_label,
         "camera_stream_url": sanitize_stream_url(row.camera_stream_url or "") if row.camera_stream_url else None,
+        "camera_credential_ref": row.camera_credential_ref,
         "calibration": row.calibration_json,
         "calibration_updated_at": row.calibration_updated_at.isoformat() if row.calibration_updated_at else None,
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -117,6 +118,7 @@ class ClassroomRepository:
         department: str,
         camera_label: str | None = None,
         camera_stream_url: str | None = None,
+        camera_credential_ref: str | None = None,
     ) -> dict[str, Any]:
         code = (room_code or "").strip()
         dept = (department or "").strip()
@@ -134,6 +136,7 @@ class ClassroomRepository:
                 department=dept,
                 camera_label=(camera_label or "").strip() or None,
                 camera_stream_url=stored_url,
+                camera_credential_ref=(camera_credential_ref or "").strip() or None,
             )
             db.add(row)
             db.flush()
@@ -148,6 +151,7 @@ class ClassroomRepository:
         department: str | None = None,
         camera_label: str | None = None,
         camera_stream_url: str | None = None,
+        camera_credential_ref: str | None = None,
     ) -> dict[str, Any]:
         with Session(self.engine, expire_on_commit=False) as db, db.begin():
             row = db.get(Classroom, _uuid(classroom_id))
@@ -174,6 +178,8 @@ class ClassroomRepository:
                     if camera_stream_url.strip()
                     else None
                 )
+            if camera_credential_ref is not None:
+                row.camera_credential_ref = camera_credential_ref.strip() or None
             db.flush()
             db.refresh(row)
             return _classroom_dict(row)

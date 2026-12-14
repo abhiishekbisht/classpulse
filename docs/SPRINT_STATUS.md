@@ -21,3 +21,7 @@ Classroom CRUD, normalized teaching/entrance zone calibration (`calibration.py`)
 ## Phase 3.6 status — 14 December 2026
 
 Automatic scheduled classroom monitoring (`ScheduledLectureMonitor`), lecture lifecycle & punctuality state machine (`LecturePunctualityEngine` with 5-minute grace, 15-minute unattended cutoff, subsequent-arrival preservation, and `no_data`/`uncertain_role` separation), idempotent PostgreSQL `lecture_events` (`alembic` `0003`), and Studio's compact Lecture Status panel are implemented. Verified via `17` focused rule-boundary and policy tests (`1.15s`) and Chrome E2E on `http://127.0.0.1:8000/`. Departure/early-end reporting and presence-ratio evaluation remain outside Phase 3.6.
+
+## Phase 3.7 status — 14 December 2026
+
+Doorway-supported teacher departure/return tracking (`departure:N`, `return:N` via `event_key`), `early_end` (`>300s` before scheduled end), cumulative presence/absence/uncertain/`no_data` intervals, 75% presence ratio bounds, automatic end-of-lecture finalization, and local `camera_credential_ref` resolution for scheduled feeds are implemented and persisted in PostgreSQL (`alembic` `0004`). Verified via `18` focused tests (`0.67s`) and Chrome on `http://127.0.0.1:8000/`.

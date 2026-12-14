@@ -39,9 +39,17 @@ def generate_report(root, identifier, channel=None):
             source_fps=None,
         )
     )
+    lecture_punctuality = None
+    if isinstance(snapshot.get('lecture_context'), dict) and snapshot['lecture_context'].get('occurrence_id'):
+        try:
+            from .punctuality import LecturePunctualityEngine
+            lecture_punctuality = LecturePunctualityEngine().get_occurrence_status(snapshot['lecture_context']['occurrence_id'])
+        except Exception:
+            lecture_punctuality = None
     report = dict(session_id=identifier,generated_at=datetime.now(timezone.utc).isoformat(),
         recording=recording_meta,
         lecture_context=snapshot.get('lecture_context'),
+        lecture_punctuality=lecture_punctuality,
         detection_summary=dict(analyzed_frames=total,valid_observations=sum(r.get('camera_health')!='no_data' for r in rows),
             person_counts=[len(r['detections']) for r in rows],supported_role_observations=supported,
             uncertain_observations=uncertain,observed_role_seconds=min(duration,observed_seconds),

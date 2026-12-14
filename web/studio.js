@@ -1288,6 +1288,7 @@ $('classroom-form')?.addEventListener('submit', async ev => {
     department: $('cls-department').value.trim(),
     camera_label: $('cls-camera-label').value.trim() || null,
     camera_stream_url: $('cls-camera-url').value.trim() || null,
+    camera_credential_ref: $('cls-cred-ref')?.value.trim() || null,
   };
   try {
     const res = await fetch(editId ? `/api/classrooms/${encodeURIComponent(editId)}` : '/api/classrooms', {
@@ -1459,6 +1460,10 @@ async function refreshLectureStatus() {
       ? `${fmt(st.first_observed_at)}${st.role_confirmed_at ? ` (conf ${fmt(st.role_confirmed_at)})` : ' (unconfirmed)'}`
       : 'Awaiting';
     $('lec-delay').textContent = st.delay_seconds != null ? `${Math.round(st.delay_seconds)}s (${(st.delay_seconds / 60).toFixed(1)}m)` : '—';
+    $('lec-presence').textContent = st.present_seconds != null ? `${Math.round(st.present_seconds)}s (abs ${Math.round(st.absent_seconds || 0)}s)` : '—';
+    const lo = st.presence_ratio != null ? `${(st.presence_ratio * 100).toFixed(1)}%` : '—';
+    const hi = st.presence_ratio_upper != null ? `${(st.presence_ratio_upper * 100).toFixed(1)}%` : '—';
+    $('lec-ratio').textContent = st.criterion_75_status ? `${lo}–${hi} (${st.criterion_75_status})` : '—';
     const tl = $('lec-timeline');
     tl.replaceChildren();
     for (const ev of (st.events || [])) {

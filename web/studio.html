@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassPulse · Studio</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=36">
-  <link rel="stylesheet" href="/static/studio.css?v=36">
+  <link rel="stylesheet" href="/static/tokens.css?v=37">
+  <link rel="stylesheet" href="/static/studio.css?v=37">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
@@ -201,6 +201,8 @@
           <div class="metric"><span>Scheduled</span><strong id="lec-scheduled">—</strong></div>
           <div class="metric"><span>Observed arrival</span><strong id="lec-arrival">—</strong></div>
           <div class="metric"><span>Delay</span><strong id="lec-delay">—</strong></div>
+          <div class="metric"><span>Presence</span><strong id="lec-presence">—</strong></div>
+          <div class="metric"><span>75% criterion</span><strong id="lec-ratio">—</strong></div>
           <div class="lec-timeline" id="lec-timeline"></div>
         </div>
         <label class="session-picker">Previous analyses<select id="previous-session" aria-label="Previous analyses"><option value="">Select analysis…</option></select></label>
@@ -231,6 +233,7 @@
           <label>Department <input type="text" id="cls-department" placeholder="e.g. Computer Science" required></label>
           <label>Camera label <input type="text" id="cls-camera-label" placeholder="e.g. Front Ceiling Cam"></label>
           <label>Associated stream URL (optional) <input type="url" id="cls-camera-url" placeholder="rtsp://127.0.0.1:8554/classroom"></label>
+          <label>Local credential ref (optional) <input type="text" id="cls-cred-ref" placeholder="e.g. cam_cs101 (resolved locally)"></label>
           <div class="actions">
             <button type="submit" id="cls-save-btn" class="primary">Save classroom</button>
             <button type="button" id="cls-reset-btn">Reset</button>
@@ -328,6 +331,6 @@
 
   <dialog id="report-dialog" aria-labelledby="report-title"><div class="actions"><h2 id="report-title">Video Analysis Report</h2><button type="button" id="close-report-btn">Close</button></div><div id="report-content"></div><div class="report-downloads"><a id="report-pdf" download>Download PDF</a><a id="report-csv" download>Download CSV observations</a><a id="report-json" download>Download JSON results</a></div></dialog>
 
-  <script src="/static/studio.js?v=36"></script>
+  <script src="/static/studio.js?v=37"></script>
 </body>
 </html>

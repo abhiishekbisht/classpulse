@@ -1,10 +1,14 @@
-"""Automatic lecture start, punctuality state machine, and scheduled classroom feed monitor."""
+"""Automatic lecture start, presence/departure intelligence, and scheduled classroom feed monitor."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 import logging
+import os
+from pathlib import Path
 import threading
 from typing import Any, Callable
+from urllib.parse import quote, urlparse, urlunparse
 import uuid
 
 from sqlalchemy import select
@@ -17,16 +21,47 @@ from .models import Classroom, LectureEvent, LectureOccurrence
 from .policy import Policy
 
 logger = logging.getLogger(__name__)
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _uuid(val: str | uuid.UUID) -> uuid.UUID:
     return val if isinstance(val, uuid.UUID) else uuid.UUID(str(val))
 
 
+def resolve_stream_credentials(stream_url: str, cred_ref: str | None, root: Path = ROOT) -> str:
+    """Resolve local camera credentials from env or private-data/runtime/camera_credentials.json without storing secrets in DB."""
+    if "***@" not in (stream_url or ""):
+        return stream_url
+    if not cred_ref:
+        raise PermissionError("Camera stream requires a local camera_credential_ref.")
+    user = pwd = None
+    env_val = os.environ.get(f"CLASSPULSE_CAM_CRED_{cred_ref.strip().upper()}")
+    if env_val and ":" in env_val:
+        user, pwd = env_val.split(":", 1)
+    else:
+        cred_file = root / "private-data/runtime/camera_credentials.json"
+        if cred_file.is_file():
+            data = json.loads(cred_file.read_text(encoding="utf-8"))
+            entry = data.get(cred_ref.strip())
+            if isinstance(entry, dict):
+                user = entry.get("username")
+                pwd = entry.get("password")
+    if not user or pwd is None:
+        raise PermissionError(f"Local credentials not found for camera_credential_ref '{cred_ref}'.")
+    parsed = urlparse(stream_url)
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    port = f":{parsed.port}" if parsed.port else ""
+    netloc = f"{quote(str(user), safe='')}:{quote(str(pwd), safe='')}@{host}{port}"
+    return urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, ""))
+
+
 def _event_dict(ev: LectureEvent) -> dict[str, Any]:
     return {
         "id": str(ev.id),
         "event_type": ev.event_type,
+        "event_key": ev.event_key,
         "event_at": ev.event_at.isoformat(),
         "confirmed_at": ev.confirmed_at.isoformat() if ev.confirmed_at else None,
         "delay_seconds": ev.delay_seconds,
@@ -51,14 +86,23 @@ def _occurrence_status_dict(occ: LectureOccurrence, room_code: str | None, event
         "first_observed_at": occ.first_observed_at.isoformat() if occ.first_observed_at else None,
         "role_confirmed_at": occ.role_confirmed_at.isoformat() if occ.role_confirmed_at else None,
         "subsequent_arrival_at": occ.subsequent_arrival_at.isoformat() if occ.subsequent_arrival_at else None,
+        "final_departure_at": occ.final_departure_at.isoformat() if occ.final_departure_at else None,
         "delay_seconds": occ.delay_seconds,
+        "present_seconds": round(float(occ.present_seconds or 0.0), 2),
+        "absent_seconds": round(float(occ.absent_seconds or 0.0), 2),
+        "uncertain_seconds": round(float(occ.uncertain_seconds or 0.0), 2),
+        "no_data_seconds": round(float(occ.no_data_seconds or 0.0), 2),
+        "presence_ratio": occ.presence_ratio,
+        "presence_ratio_upper": occ.presence_ratio_upper,
+        "criterion_75_status": occ.criterion_75_status,
+        "early_end_status": occ.early_end_status,
         "status_summary": occ.status_summary or {},
         "events": [_event_dict(e) for e in events],
     }
 
 
 class LecturePunctualityEngine:
-    """Evaluates lecture start & punctuality rules using Policy (5m grace, 15m cutoff) and persists idempotent events."""
+    """Evaluates lecture start, departure/return, early-end, and 75% presence rules with idempotent events."""
 
     def __init__(self, policy: Policy | None = None) -> None:
         self.policy = policy or Policy()
@@ -72,6 +116,7 @@ class LecturePunctualityEngine:
         event_type: str,
         event_at: datetime,
         *,
+        event_key: str | None = None,
         confirmed_at: datetime | None = None,
         delay_seconds: float | None = None,
         detail: str | None = None,
@@ -84,34 +129,57 @@ class LecturePunctualityEngine:
                 lecture_occurrence_id=occ_id,
                 analysis_session_id=session_id,
                 event_type=event_type,
+                event_key=event_key or event_type,
                 event_at=event_at,
                 confirmed_at=confirmed_at,
                 delay_seconds=delay_seconds,
                 detail=detail,
                 metadata_json=metadata_json,
             )
-            .on_conflict_do_nothing(constraint="uq_lecture_events_occ_type")
+            .on_conflict_do_nothing(constraint="uq_lecture_events_occ_key")
         )
         db.execute(stmt)
 
     @staticmethod
-    def _in_teaching_or_entrance(detections: list[dict[str, Any]], calibration: CameraCalibration | None, fw: int | None, fh: int | None) -> bool:
+    def _point_in_zones(detections: list[dict[str, Any]], calibration: CameraCalibration | None, fw: int | None, fh: int | None) -> tuple[bool, bool]:
         if not detections:
-            return False
+            return False, False
         if calibration is None or not fw or not fh:
-            return True
+            return True, False
+        in_teaching = False
+        in_doorway = False
         for det in detections:
             box = det.get("box_xyxy") or det.get("bbox")
             if not box or len(box) != 4:
                 continue
-            cx = ((float(box[0]) + float(box[2])) * 0.5) / float(fw)
-            cy = float(box[3]) / float(fh)
-            pt = (min(1.0, max(0.0, cx)), min(1.0, max(0.0, cy)))
+            cx = min(1.0, max(0.0, ((float(box[0]) + float(box[2])) * 0.5) / float(fw)))
+            cy = min(1.0, max(0.0, float(box[3]) / float(fh)))
+            pt = (cx, cy)
             if calibration.teaching_zone and CameraCalibration.contains(calibration.teaching_zone, pt):
-                return True
+                in_teaching = True
             if calibration.entry_exit_doorway and CameraCalibration.contains(calibration.entry_exit_doorway, pt):
-                return True
-        return False
+                in_doorway = True
+        return (in_teaching or in_doorway), in_doorway
+
+    @staticmethod
+    def _append_interval(summary: dict[str, Any], start_sec: float, end_sec: float, state: str) -> None:
+        if end_sec <= start_sec:
+            return
+        intervals = summary.setdefault("intervals", [])
+        if intervals and intervals[-1]["state"] == state and abs(intervals[-1]["end"] - start_sec) <= 1e-3:
+            intervals[-1]["end"] = round(end_sec, 2)
+        else:
+            intervals.append({"start": round(start_sec, 2), "end": round(end_sec, 2), "state": state})
+
+    def _update_ratios(self, occ: LectureOccurrence, now_ts: datetime) -> None:
+        dur = max(1.0, (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds())
+        elapsed = max(0.0, min(dur, (now_ts - occ.scheduled_start_at).total_seconds()))
+        rem = max(0.0, dur - elapsed)
+        ratio = min(1.0, float(occ.present_seconds) / dur)
+        upper = min(1.0, (float(occ.present_seconds) + float(occ.uncertain_seconds) + float(occ.no_data_seconds) + rem) / dur)
+        occ.presence_ratio = round(ratio, 4)
+        occ.presence_ratio_upper = round(upper, 4)
+        occ.criterion_75_status = "YES" if ratio >= self.policy.minimum_ratio else ("NO" if upper < self.policy.minimum_ratio else "PENDING / UNCERTAIN")
 
     def record_observation(
         self,
@@ -126,6 +194,7 @@ class LecturePunctualityEngine:
         frame_width: int | None = None,
         frame_height: int | None = None,
         session_id: str | None = None,
+        step_seconds: float | None = None,
     ) -> dict[str, Any]:
         oid = _uuid(occurrence_id)
         sid = _uuid(session_id) if session_id else None
@@ -142,7 +211,17 @@ class LecturePunctualityEngine:
             summary.setdefault("healthy_frames", 0)
             summary.setdefault("no_data_frames", 0)
             summary.setdefault("uncertain_frames", 0)
+            summary.setdefault("teacher_present_state", "absent")
+            summary.setdefault("departure_count", 0)
+            summary.setdefault("return_count", 0)
+            summary.setdefault("departures", [])
+            summary.setdefault("intervals", [])
             summary.setdefault("provisional_note", "Assigned faculty is timetable metadata; role evidence is provisional.")
+
+            last_iso = summary.get("last_obs_at")
+            last_ts = datetime.fromisoformat(last_iso) if last_iso else occ.scheduled_start_at
+            dt = float(step_seconds) if step_seconds is not None else max(0.0, (obs_ts - last_ts).total_seconds())
+            summary["last_obs_at"] = obs_ts.isoformat()
 
             if occ.lecture_status == "scheduled":
                 occ.lecture_status = "awaiting_arrival"
@@ -151,21 +230,32 @@ class LecturePunctualityEngine:
                     detail=f"Scheduled monitoring active for {occ.subject} ({room.room_code if room else ''}).",
                 )
 
+            dur = max(1.0, (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds())
+            end_sec = max(0.0, min(dur, (obs_ts - occ.scheduled_start_at).total_seconds()))
+            start_sec = max(0.0, end_sec - dt)
             elapsed_from_start = (obs_ts - occ.scheduled_start_at).total_seconds()
-            zone_supported = self._in_teaching_or_entrance(detections or [], cal, frame_width, frame_height)
+            zone_supported, in_doorway = self._point_in_zones(detections or [], cal, frame_width, frame_height)
 
             if camera_health == "no_data" or observation_state == "no_data":
                 summary["no_data_frames"] += 1
+                occ.no_data_seconds = float(occ.no_data_seconds or 0.0) + dt
+                self._append_interval(summary, start_sec, end_sec, "no_data")
                 self._emit_event_idempotent(
                     db, oid, sid, "camera_no_data", obs_ts,
-                    detail="Stream interruption or unreadable camera frame; not treated as teacher absence.",
+                    detail="Stream interruption or unreadable camera frame; not treated as departure or absence.",
                 )
                 if occ.lecture_status in {"scheduled", "awaiting_arrival"}:
                     occ.lecture_status = "no_data"
             else:
                 summary["healthy_frames"] += 1
                 has_candidate = candidate_count > 0 or observation_state in {"candidate_uncertain", "teacher_selected", "confirmed_teacher"}
+                is_confirmed = bool(role_confirmed) or observation_state in {"teacher_selected", "confirmed_teacher"}
+
                 if has_candidate and zone_supported:
+                    if in_doorway:
+                        summary["doorway_seen_at"] = obs_ts.isoformat()
+                    summary["away_since_at"] = None
+
                     if occ.first_observed_at is None or obs_ts < occ.first_observed_at:
                         occ.first_observed_at = obs_ts
                     self._emit_event_idempotent(
@@ -174,8 +264,10 @@ class LecturePunctualityEngine:
                         detail="First teaching-role candidate observed in calibrated zone.",
                     )
 
-                    is_confirmed = bool(role_confirmed) or observation_state in {"teacher_selected", "confirmed_teacher"}
                     if is_confirmed:
+                        occ.present_seconds = float(occ.present_seconds or 0.0) + dt
+                        self._append_interval(summary, start_sec, end_sec, "present")
+
                         if occ.role_confirmed_at is None:
                             occ.role_confirmed_at = obs_ts
                         self._emit_event_idempotent(
@@ -185,10 +277,26 @@ class LecturePunctualityEngine:
                             detail="Temporal/spatial role evidence confirmed teaching-role candidate (provisional).",
                         )
 
+                        # Handle return after confirmed departure
+                        if summary["teacher_present_state"] == "away":
+                            summary["return_count"] += 1
+                            rc = summary["return_count"]
+                            summary["teacher_present_state"] = "present"
+                            occ.final_departure_at = None
+                            if summary["departures"]:
+                                summary["departures"][-1]["return_at"] = obs_ts.isoformat()
+                            self._emit_event_idempotent(
+                                db, oid, sid, "return", obs_ts,
+                                event_key=f"return:{rc}",
+                                confirmed_at=obs_ts,
+                                detail=f"Teacher role returned to classroom (return #{rc}).",
+                            )
+                        else:
+                            summary["teacher_present_state"] = "present"
+
                         arrival_ref = occ.first_observed_at or obs_ts
                         delay = max(0.0, (arrival_ref - occ.scheduled_start_at).total_seconds())
                         if occ.lecture_status == "unattended_cutoff":
-                            # Preserve unattended_cutoff and record subsequent arrival
                             if occ.subsequent_arrival_at is None:
                                 occ.subsequent_arrival_at = arrival_ref
                             occ.lecture_status = "late_arrival_after_cutoff"
@@ -218,7 +326,6 @@ class LecturePunctualityEngine:
                                     detail=f"Late start: observed {delay/60:.1f} min after scheduled start.",
                                 )
                             else:
-                                # Confirmed after 15m without prior cutoff check -> emit cutoff & subsequent arrival
                                 cutoff_ts = occ.scheduled_start_at + timedelta(seconds=self.policy.attendance_deadline)
                                 self._emit_event_idempotent(
                                     db, oid, sid, "unattended_cutoff", cutoff_ts,
@@ -234,14 +341,53 @@ class LecturePunctualityEngine:
                                 )
                     else:
                         summary["uncertain_frames"] += 1
+                        occ.uncertain_seconds = float(occ.uncertain_seconds or 0.0) + dt
+                        self._append_interval(summary, start_sec, end_sec, "uncertain")
                         self._emit_event_idempotent(
                             db, oid, sid, "uncertain_role", obs_ts,
                             detail="Candidate observed without sufficient temporal/spatial confirmation.",
                         )
                 elif has_candidate and not zone_supported:
                     summary["uncertain_frames"] += 1
+                    occ.uncertain_seconds = float(occ.uncertain_seconds or 0.0) + dt
+                    self._append_interval(summary, start_sec, end_sec, "uncertain")
+                else:
+                    # No candidate detected on healthy camera frame
+                    if summary["teacher_present_state"] == "present":
+                        away_iso = summary.get("away_since_at")
+                        away_ts = datetime.fromisoformat(away_iso) if away_iso else obs_ts
+                        if away_iso is None:
+                            summary["away_since_at"] = obs_ts.isoformat()
+                        away_elapsed = (obs_ts - away_ts).total_seconds()
+                        door_iso = summary.get("doorway_seen_at")
+                        door_recent = door_iso is not None and (away_ts - datetime.fromisoformat(door_iso)).total_seconds() <= 15.0
+                        confirm_gap = 3.0 if door_recent else 10.0
+                        if away_elapsed >= confirm_gap:
+                            summary["departure_count"] += 1
+                            dc = summary["departure_count"]
+                            summary["teacher_present_state"] = "away"
+                            summary["away_since_at"] = None
+                            occ.final_departure_at = away_ts
+                            summary["departures"].append({"index": dc, "at": away_ts.isoformat(), "return_at": None})
+                            self._emit_event_idempotent(
+                                db, oid, sid, "departure", away_ts,
+                                event_key=f"departure:{dc}",
+                                confirmed_at=obs_ts,
+                                detail=f"Confirmed departure #{dc} ({'doorway-supported' if door_recent else 'sustained healthy absence'}).",
+                            )
+                            occ.absent_seconds = float(occ.absent_seconds or 0.0) + dt
+                            self._append_interval(summary, start_sec, end_sec, "absent")
+                        else:
+                            # Brief gap (< confirm_gap): uncertain occlusion tolerance, never departure
+                            occ.uncertain_seconds = float(occ.uncertain_seconds or 0.0) + dt
+                            self._append_interval(summary, start_sec, end_sec, "uncertain")
+                    elif summary["teacher_present_state"] == "away":
+                        occ.absent_seconds = float(occ.absent_seconds or 0.0) + dt
+                        self._append_interval(summary, start_sec, end_sec, "absent")
+                    else:
+                        occ.absent_seconds = float(occ.absent_seconds or 0.0) + dt
+                        self._append_interval(summary, start_sec, end_sec, "absent")
 
-            # Check 15-minute unattended cutoff if still awaiting_arrival / no_data
             if elapsed_from_start > self.policy.attendance_deadline and occ.role_confirmed_at is None:
                 if summary["no_data_frames"] > 0 and summary["healthy_frames"] == 0:
                     occ.lecture_status = "no_data"
@@ -255,7 +401,41 @@ class LecturePunctualityEngine:
                         detail="No confirmed teaching-role arrival within 15-minute cutoff with healthy camera coverage.",
                     )
 
+            self._update_ratios(occ, obs_ts)
             occ.status_summary = summary
+            events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at.asc())))
+            return _occurrence_status_dict(occ, room.room_code if room else None, events)
+
+    def finalize_occurrence(self, occurrence_id: str, *, finalized_at: datetime | None = None, session_id: str | None = None) -> dict[str, Any]:
+        oid = _uuid(occurrence_id)
+        sid = _uuid(session_id) if session_id else None
+        fin_ts = (finalized_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        with Session(self.engine) as db, db.begin():
+            occ = db.get(LectureOccurrence, oid)
+            if not occ:
+                raise KeyError(occurrence_id)
+            room = db.get(Classroom, occ.classroom_id)
+            dur = max(1.0, (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds())
+            self._update_ratios(occ, max(fin_ts, occ.scheduled_end_at))
+
+            if occ.final_departure_at is not None and (occ.scheduled_end_at - occ.final_departure_at).total_seconds() > self.policy.end_grace:
+                occ.early_end_status = "ended_early"
+                occ.lecture_status = "ended_early"
+                self._emit_event_idempotent(
+                    db, oid, sid, "early_end", occ.final_departure_at,
+                    confirmed_at=fin_ts,
+                    detail=f"Final departure occurred >{int(self.policy.end_grace // 60)} min before scheduled end.",
+                )
+            elif float(occ.present_seconds or 0.0) > 0 and (float(occ.uncertain_seconds or 0.0) + float(occ.no_data_seconds or 0.0)) <= dur * 0.25:
+                occ.early_end_status = "ended_on_time"
+            else:
+                occ.early_end_status = "needs_review"
+
+            self._emit_event_idempotent(
+                db, oid, sid, "lecture_ended", occ.scheduled_end_at,
+                confirmed_at=fin_ts,
+                detail=f"Scheduled period ended. 75% criterion: {occ.criterion_75_status}.",
+            )
             events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at.asc())))
             return _occurrence_status_dict(occ, room.room_code if room else None, events)
 
@@ -271,7 +451,7 @@ class LecturePunctualityEngine:
 
 
 class ScheduledLectureMonitor:
-    """Automatically starts and stops LiveFeedManager for scheduled classrooms with configured stream URLs."""
+    """Automatically starts, runs, and finalizes LiveFeedManager for scheduled classrooms."""
 
     def __init__(
         self,
@@ -288,6 +468,7 @@ class ScheduledLectureMonitor:
         self.poll_interval = poll_interval_seconds
         self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
         self.engine = get_engine()
+        self.punctuality = LecturePunctualityEngine()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.active_occurrence_id: str | None = None
@@ -307,7 +488,6 @@ class ScheduledLectureMonitor:
 
     def tick(self) -> None:
         now = self.now_fn()
-        # Stop active scheduled feed if occurrence ended
         if self.active_occurrence_id and self.active_session_id:
             with Session(self.engine) as db:
                 occ = db.get(LectureOccurrence, _uuid(self.active_occurrence_id))
@@ -316,13 +496,14 @@ class ScheduledLectureMonitor:
                         if self.live_feed.active:
                             self.live_feed.stop(self.active_session_id)
                         self.live_feed.disconnect()
+                        if occ is not None:
+                            self.punctuality.finalize_occurrence(self.active_occurrence_id, finalized_at=now, session_id=self.active_session_id)
                     except Exception:
-                        logger.exception("Failed stopping scheduled lecture feed")
+                        logger.exception("Failed finalizing scheduled lecture feed")
                     self.active_occurrence_id = None
                     self.active_session_id = None
             return
 
-        # Skip if any operator worker is already active
         if self.live_feed.active or self.webcam.active or (self.monitor.worker and self.monitor.worker.is_alive()):
             return
 
@@ -338,14 +519,18 @@ class ScheduledLectureMonitor:
             if not room or not room.camera_stream_url:
                 return
             occ_id = str(due.id)
-            stream_url = room.camera_stream_url
+            raw_url = room.camera_stream_url
+            cred_ref = room.camera_credential_ref
 
-        # Do not auto-connect if URL credentials were redacted (`***@`)
-        if "***@" in stream_url:
+        try:
+            resolved_url = resolve_stream_credentials(raw_url, cred_ref)
+        except PermissionError as exc:
+            logger.warning("Scheduled lecture %s credential resolution failed: %s", occ_id, exc)
             return
+
         sid = uuid.uuid4().hex
         try:
-            self.live_feed.start(sid, stream_url=stream_url, lecture_occurrence_id=occ_id)
+            self.live_feed.start(sid, stream_url=resolved_url, lecture_occurrence_id=occ_id)
             self.active_occurrence_id = occ_id
             self.active_session_id = sid
         except Exception as exc:
