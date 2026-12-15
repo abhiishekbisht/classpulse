@@ -42,6 +42,6 @@ Open `http://127.0.0.1:8000` (unauthenticated requests redirect to `/login`). Se
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m compileall -q classpulse
 .venv/bin/alembic current
 
-# Full test suite
+# Full test suite (start RTSP fixture in another terminal first: bash scripts/rtsp_fixture.sh)
 CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 .venv/bin/python -m pytest -q
 ```
