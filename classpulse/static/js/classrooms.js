@@ -134,7 +134,7 @@ function loadCalVideo(recId) {
     video.removeAttribute("src");
     return;
   }
-  video.src = api.mediaUrl(recId);
+  video.src = api.recordingMediaUrl(recId);
   video.load();
 }
 

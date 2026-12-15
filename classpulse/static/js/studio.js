@@ -223,7 +223,7 @@ function selectRecording(rec) {
   document.getElementById("cp-upload-drop").style.display = "none";
   imgEl.style.display = "none";
   videoEl.style.display = "block";
-  videoEl.src = api.mediaUrl(rec.id);
+  videoEl.src = api.recordingMediaUrl(rec.id);
   videoEl.load();
   document.getElementById("cp-start-btn").disabled = false;
   document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("ready", "ready");
@@ -318,7 +318,7 @@ async function boot() {
     const fps = Number(document.getElementById("cp-folder-fps").value || 5);
     if (!folder_path) return;
     try {
-      const res = await api.importFrameFolder({ folder_path, fps });
+      const res = await api.importFolder(folder_path, fps);
       await loadMetadata();
       if (res.recording) selectRecording(res.recording);
       showToast("Frame folder imported.", "success");
@@ -331,8 +331,8 @@ async function boot() {
     if (!selectedRec) return;
     try {
       const res = await api.startMonitor({
-        source_id: selectedRec.id,
-        performance_preset: document.getElementById("cp-perf-preset").value,
+        recording_id: selectedRec.id,
+        fps_preset: document.getElementById("cp-perf-preset").value,
         lecture_occurrence_id: document.getElementById("cp-occ-select").value || null,
       });
       sessionId = res.session_id || res.id;
@@ -362,7 +362,7 @@ async function boot() {
   document.getElementById("cp-mode-orig").addEventListener("click", () => {
     if (!selectedRec) return;
     playbackMode = "original";
-    videoEl.src = api.mediaUrl(selectedRec.id);
+    videoEl.src = api.recordingMediaUrl(selectedRec.id);
     videoEl.load();
   });
   document.getElementById("cp-mode-ann").addEventListener("click", () => {
@@ -385,7 +385,7 @@ async function boot() {
     const label = document.getElementById("cp-rtsp-label").value.trim() || "Classroom RTSP";
     if (!url) return showToast("Enter an RTSP stream URL.", "warning");
     try {
-      await api.connectLiveFeed({ stream_url: url, camera_label: label });
+      await api.connectLiveFeed(url);
       document.getElementById("cp-lf-start").disabled = false;
       document.getElementById("cp-lf-disconnect").disabled = false;
       showToast("RTSP feed connected.", "success");
@@ -405,7 +405,7 @@ async function boot() {
   });
   document.getElementById("cp-lf-stop").addEventListener("click", async () => {
     try {
-      await api.stopLiveFeed();
+      await api.stopLiveFeed(sessionId);
       closeLiveConn();
       enableExports(sessionId);
       document.getElementById("cp-lf-stop").disabled = true;
@@ -453,13 +453,14 @@ async function boot() {
       document.getElementById("cp-wc-stop").disabled = false;
       connectStream(sessionId);
       const cap = document.createElement("canvas");
+      let wcSeq = 0;
       wcTimer = window.setInterval(() => {
-        if (!wcStream || videoEl.videoWidth <= 0) return;
+        if (!wcStream || !sessionId || videoEl.videoWidth <= 0) return;
         cap.width = videoEl.videoWidth;
         cap.height = videoEl.videoHeight;
         cap.getContext("2d").drawImage(videoEl, 0, 0);
         cap.toBlob((blob) => {
-          if (blob) api.pushWebcamFrame(blob, Date.now() / 1000).catch(() => {});
+          if (blob) api.sendWebcamFrame(sessionId, ++wcSeq, Date.now() / 1000, blob).catch(() => {});
         }, "image/jpeg", 0.75);
       }, 200);
     } catch (err) {
@@ -469,7 +470,7 @@ async function boot() {
   document.getElementById("cp-wc-stop").addEventListener("click", async () => {
     window.clearInterval(wcTimer);
     try {
-      await api.stopWebcam();
+      await api.stopWebcam(sessionId);
       closeLiveConn();
       enableExports(sessionId);
       document.getElementById("cp-wc-stop").disabled = true;
