@@ -14,6 +14,20 @@ function isoDate(d) {
   return `${y}-${m}-${day}`;
 }
 
+function effectiveOccurrenceStatus(occ, fallback = "upcoming") {
+  const raw = occ?.status || fallback;
+  if (raw === "upcoming" || raw === "scheduled") {
+    const now = Date.now();
+    const start = occ?.scheduled_start_at ? Date.parse(occ.scheduled_start_at) : NaN;
+    const end = occ?.scheduled_end_at ? Date.parse(occ.scheduled_end_at) : NaN;
+    if (Number.isFinite(end) && now > end) return "past_unmonitored";
+    if (Number.isFinite(start) && Number.isFinite(end) && now >= start && now <= end) {
+      return "active_window";
+    }
+  }
+  return raw;
+}
+
 function startOfWeek(d) {
   const copy = new Date(d);
   const day = copy.getDay();
@@ -157,6 +171,17 @@ export function TimetablePage() {
     if (submitting) return;
     setFormError(null);
     setError(null);
+    if (form.end_time <= form.start_time) {
+      setFormError("End time must be after start time.");
+      return;
+    }
+    if (lectureKind === "occurrence") {
+      const endMs = Date.parse(`${form.occurrence_date}T${form.end_time}`);
+      if (Number.isFinite(endMs) && endMs <= Date.now()) {
+        setFormError("Cannot schedule a dated lecture in the past (end time has already passed).");
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       if (lectureKind === "occurrence") {
@@ -389,7 +414,7 @@ export function TimetablePage() {
                         <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
                           {occ.room_code || "Room"} · {formatTime(occ.scheduled_start_at)}
                         </span>
-                        <StatusBadge status={occ.status || "upcoming"} />
+                        <StatusBadge status={effectiveOccurrenceStatus(occ)} />
                       </button>
                     ))
                   )}
@@ -442,7 +467,7 @@ export function TimetablePage() {
                     <td className="mono">{occ.room_code || occ.classroom_id}</td>
                     <td>{occ.assigned_faculty || "—"}</td>
                     <td>
-                      <StatusBadge status={occ.status || "upcoming"} />
+                      <StatusBadge status={effectiveOccurrenceStatus(occ)} />
                     </td>
                   </tr>
                 ))
@@ -530,7 +555,7 @@ export function TimetablePage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 13 }}>
             <div className="metric-row">
               <span style={{ color: "var(--text-secondary)" }}>Status</span>
-              <StatusBadge status={occStatus?.status || selectedOcc.status || "upcoming"} />
+              <StatusBadge status={effectiveOccurrenceStatus(occStatus || selectedOcc)} />
             </div>
             <div className="metric-row">
               <span style={{ color: "var(--text-secondary)" }}>Assigned faculty (metadata)</span>
