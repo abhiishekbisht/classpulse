@@ -35,4 +35,5 @@ ClassPulse is a local-first classroom video analysis, scheduled RTSP monitoring,
 - [Model Card & Evaluation Status](docs/MODEL_CARD.md)
 - [Requirements Traceability](docs/REQUIREMENTS.md)
 - [Viva Preparation](docs/VIVA_PREPARATION.md)
-- [Repository Audit](docs/REPOSITORY_AUDIT.md)
+- [Security Architecture](docs/SECURITY.md)
+- [Repository Audit](docs/AUDIT_20261215.md)
