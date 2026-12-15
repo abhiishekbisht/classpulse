@@ -399,10 +399,10 @@ def resolve_auth_context(
     request: Request,
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> AuthContext:
+    if is_demo_mode_enabled():
+        validate_demo_loopback_request(request)
+        return make_demo_auth_context()
     if not session_cookie:
-        if is_demo_mode_enabled():
-            validate_demo_loopback_request(request)
-            return make_demo_auth_context()
         raise HTTPException(401, "Authentication required.")
     token_hash = _hash_token(session_cookie)
     now = utcnow()
