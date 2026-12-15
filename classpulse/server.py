@@ -729,6 +729,12 @@ async def progressive_websocket(identifier: str, websocket: WebSocket):
         return
     channel = monitor.channels.get(identifier) or live_feed.channels.get(identifier)
     if channel is None:
+        for _ in range(20):
+            await asyncio.sleep(0.05)
+            channel = monitor.channels.get(identifier) or live_feed.channels.get(identifier)
+            if channel is not None:
+                break
+    if channel is None:
         await websocket.close(code=4404)
         return
     await websocket.accept()

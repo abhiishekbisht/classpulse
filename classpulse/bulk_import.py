@@ -41,16 +41,23 @@ def _col_index(ref: str) -> int:
 
 
 def parse_xlsx_rows(data: bytes) -> list[list[str]]:
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        shared: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
-            root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-            for si in root.findall("{*}si"):
-                shared.append("".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")))
-        sheet_names = sorted(n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
-        if not sheet_names:
-            raise ValueError("XLSX workbook contains no worksheet.")
-        s_root = ET.fromstring(zf.read(sheet_names[0]))
+    try:
+        zf_ctx = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Invalid or corrupted XLSX workbook.") from exc
+    with zf_ctx as zf:
+        try:
+            shared: list[str] = []
+            if "xl/sharedStrings.xml" in zf.namelist():
+                root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+                for si in root.findall("{*}si"):
+                    shared.append("".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")))
+            sheet_names = sorted(n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+            if not sheet_names:
+                raise ValueError("XLSX workbook contains no worksheet.")
+            s_root = ET.fromstring(zf.read(sheet_names[0]))
+        except (ET.ParseError, KeyError, UnicodeDecodeError) as exc:
+            raise ValueError("Invalid or corrupted XLSX worksheet XML.") from exc
         rows: list[list[str]] = []
         for row_el in s_root.findall(".//{*}sheetData/{*}row"):
             row_map: dict[int, str] = {}
@@ -82,7 +89,10 @@ def parse_table_bytes(filename: str, data: bytes) -> list[list[str]]:
     if ext == "xlsx":
         return parse_xlsx_rows(data)
     if ext == "csv":
-        text = data.decode("utf-8-sig")
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValueError("CSV file must be UTF-8 encoded text.") from exc
         return [[c.strip() for c in r] for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
     raise ValueError("Unsupported file format. Upload a .csv or .xlsx file.")
 

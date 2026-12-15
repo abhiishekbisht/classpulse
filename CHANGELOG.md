@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.1] — 2026-12-15 (QA Stabilization)
+### Fixed
+- **Corrupted Import Crash (`BUG-01`):** Handled `zipfile.BadZipFile`, `ET.ParseError`, `KeyError`, and `UnicodeDecodeError` in `classpulse/bulk_import.py` to return HTTP `422` instead of `500`.
+- **Exception Review Notes (`BUG-02`):** Fixed `review_notes` → `review_note` payload key in `classpulse/static/js/reports.js` so reviewer notes persist.
+- **WebSocket Monitor Handshake (`BUG-03`):** Installed missing `websockets` into `.venv` and added brief channel-registration wait in `classpulse/server.py` (`/ws/monitor/{identifier}`).
+- **Session Complete Report Fetch (`BUG-04`):** Gated `api.getAnalysisReport()` in `classpulse/static/js/studio.js` on `st?.lifecycle === "COMPLETED"`, eliminating `409 Conflict` errors on live-feed stop.
+- **Consolidated Export Filters & Favicon (`BUG-05`, `BUG-06`):** Synced active filters onto consolidated PDF/CSV links in `reports.js` and added inline SVG favicon in `base.html`.
+- **Added Regression Suite:** `tests/test_qa_stabilization.py` (`148 passed, 10 subtests passed, 0 failed`).
+
 ## [1.1.0] — 2026-12-15
 ### Added & Improved (Teacher Intelligence V2, Calibration & Reports)
 - **Hybrid G2 (`adaptive_v2`) Teacher-Role Intelligence:** Persistent primary teacher track retention (`retention_confidence_floor = 0.22`), controlled role-continuity decay (`role_continuity_hold_seconds = 3.0`), `board_area` / `teacher_desk` / `ignore_regions` / `behavior_hint` / `lecture_context_hint` evidence fusion, and `operator_assisted` confirmation (`classpulse/intelligence.py`, `classpulse/session.py`, `configs/role_intelligence_profiles.json`).

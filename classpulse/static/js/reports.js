@@ -32,6 +32,13 @@ async function loadData() {
       (clsRes.classrooms || []).map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.room_code)}</option>`).join("");
     roomSel.value = prev;
 
+    const qs = new URLSearchParams(f).toString();
+    const qSuffix = qs ? `?${qs}` : "";
+    const pdfBtn = document.querySelector('a[href*="consolidated.pdf"]');
+    const csvBtn = document.querySelector('a[href*="consolidated.csv"]');
+    if (pdfBtn) pdfBtn.href = `/api/lecture-history/consolidated.pdf${qSuffix}`;
+    if (csvBtn) csvBtn.href = `/api/lecture-history/consolidated.csv${qSuffix}`;
+
     reports = repRes.reports || [];
     historyRows = histRes.lectures || [];
     render();
@@ -145,7 +152,7 @@ async function openReport(id) {
         placeholder: "Confirmed / Dismissed — optional notes",
         confirmLabel: "Save Review",
         onSubmit: async (note) => {
-          await api.reviewExceptionReport(id, { review_status: "confirmed", review_notes: note });
+          await api.reviewExceptionReport(id, { review_status: "confirmed", review_note: note });
           showToast("Report review saved.", "success");
           document.getElementById("cp-rep-drawer").style.display = "none";
           await loadData();

@@ -230,10 +230,9 @@ async function onSessionComplete(sid) {
   document.getElementById("cp-start-btn").style.display = "inline-flex";
   document.getElementById("cp-stop-btn").style.display = "none";
   try {
-    const [st, detRes, repRes] = await Promise.all([
+    const [st, detRes] = await Promise.all([
       api.getMonitorStatus(sid).catch(() => null),
       api.getMonitorDetections(sid).catch(() => null),
-      api.getAnalysisReport(sid).catch(() => null),
     ]);
     if (detRes) {
       detectionsTimeline = Array.isArray(detRes) ? detRes : detRes.frames || detRes.observations || [];
@@ -245,13 +244,16 @@ async function onSessionComplete(sid) {
       }
       updateOverview(currentDetections, st);
     }
-    if (repRes?.timeline?.length) {
-      const dur = Number(repRes.recording?.duration || selectedRec?.duration_seconds || 0);
-      if (renderInteractiveTimeline(document.getElementById("cp-tl-track"), document.getElementById("cp-tl-hover"), repRes.timeline, dur)) {
-        document.getElementById("cp-studio-timeline").style.display = "grid";
+    if (st?.lifecycle === "COMPLETED") {
+      const repRes = await api.getAnalysisReport(sid).catch(() => null);
+      if (repRes?.timeline?.length) {
+        const dur = Number(repRes.recording?.duration || selectedRec?.duration_seconds || 0);
+        if (renderInteractiveTimeline(document.getElementById("cp-tl-track"), document.getElementById("cp-tl-hover"), repRes.timeline, dur)) {
+          document.getElementById("cp-studio-timeline").style.display = "grid";
+        }
       }
+      enableExports(sid);
     }
-    enableExports(sid);
     showToast("Analysis completed.", "success");
   } catch {
     // ignore
