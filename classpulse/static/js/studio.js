@@ -386,7 +386,10 @@ async function boot() {
   });
 
   document.getElementById("cp-start-btn").addEventListener("click", async () => {
-    if (!selectedRec) return;
+    const startBtn = document.getElementById("cp-start-btn");
+    if (!selectedRec || startBtn.disabled) return;
+    startBtn.disabled = true;
+    startBtn.textContent = "Starting…";
     try {
       const res = await api.startMonitor({
         recording_id: selectedRec.id,
@@ -396,11 +399,15 @@ async function boot() {
       sessionId = res.session_id || res.id;
       detectionsTimeline = [];
       currentDetections = [];
-      document.getElementById("cp-start-btn").style.display = "none";
+      startBtn.style.display = "none";
+      startBtn.textContent = "Start analysis";
+      startBtn.disabled = false;
       document.getElementById("cp-stop-btn").style.display = "inline-flex";
       connectStream(sessionId);
       if (videoEl.paused) videoEl.play().catch(() => {});
     } catch (err) {
+      startBtn.textContent = "Start analysis";
+      startBtn.disabled = false;
       showToast(err?.message || "Failed to start analysis.", "error");
     }
   });
