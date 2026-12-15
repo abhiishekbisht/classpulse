@@ -6,10 +6,44 @@ let classrooms = [];
 let recordings = [];
 let editingId = null;
 let calRoom = null;
-let activeZone = "teaching";
-let teachingZone = [];
-let entranceZone = [];
+let activeZone = "teaching_zone";
+const ZONE_DEFS = [
+  { key: "teaching_zone", label: "Teaching area", color: "#15803D" },
+  { key: "teacher_desk", label: "Teacher desk", color: "#B45309" },
+  { key: "board_area", label: "Board area", color: "#0F766E" },
+  { key: "seating_zone", label: "Student seating", color: "#475569" },
+  { key: "entry_exit_doorway", label: "Entrance & exit", color: "#2563EB" },
+  { key: "ignore_regions", label: "Ignore region", color: "#BE123C" },
+];
+let zonesState = {};
+let zoneVisible = {};
+let undoStack = [];
+let redoStack = [];
+let calZoom = 1.0;
+let calPanX = 0;
+let calPanY = 0;
+let calPreview = false;
+let draggingVertex = null;
+let panning = false;
+let panStart = null;
 let importToken = null;
+
+function emptyZonesState() {
+  return {
+    teaching_zone: [],
+    teacher_desk: [],
+    board_area: [],
+    seating_zone: [],
+    entry_exit_doorway: [],
+    ignore_regions: [],
+  };
+}
+
+function pushUndo() {
+  undoStack.push(JSON.stringify(zonesState));
+  if (undoStack.length > 60) undoStack.shift();
+  redoStack = [];
+}
 
 async function loadData() {
   try {
@@ -111,21 +145,106 @@ function openCalibration(id) {
   const room = classrooms.find((c) => c.id === id);
   if (!room) return;
   calRoom = room;
-  const tz = room.calibration?.teaching_zone ?? room.teaching_zone;
-  const ez = room.calibration?.entrance_zone ?? room.entrance_zone;
-  teachingZone = Array.isArray(tz) ? tz.map((p) => [...p]) : [];
-  entranceZone = Array.isArray(ez) ? ez.map((p) => [...p]) : [];
-  activeZone = "teaching";
+  const cal = room.calibration || {};
+  zonesState = emptyZonesState();
+  zonesState.teaching_zone = Array.isArray(cal.teaching_zone ?? room.teaching_zone) ? (cal.teaching_zone ?? room.teaching_zone).map((p) => [...p]) : [];
+  zonesState.teacher_desk = Array.isArray(cal.teacher_desk) ? cal.teacher_desk.map((p) => [...p]) : [];
+  zonesState.board_area = Array.isArray(cal.board_area) ? cal.board_area.map((p) => [...p]) : [];
+  zonesState.seating_zone = Array.isArray(cal.seating_zone) ? cal.seating_zone.map((p) => [...p]) : [];
+  const ez = cal.entry_exit_doorway ?? cal.entrance_zone ?? room.entrance_zone;
+  zonesState.entry_exit_doorway = Array.isArray(ez) ? ez.map((p) => [...p]) : [];
+  zonesState.ignore_regions = Array.isArray(cal.ignore_regions?.[0]) ? cal.ignore_regions[0].map((p) => [...p]) : [];
+  ZONE_DEFS.forEach((z) => { if (zoneVisible[z.key] === undefined) zoneVisible[z.key] = true; });
+  undoStack = [];
+  redoStack = [];
+  calZoom = 1.0;
+  calPanX = 0;
+  calPanY = 0;
+  calPreview = false;
+  activeZone = "teaching_zone";
   document.getElementById("cp-cal-title").textContent = `Zone Calibration — ${room.room_code}`;
   const sel = document.getElementById("cp-cal-rec-select");
   sel.innerHTML = recordings.length
     ? recordings.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.original_filename || r.id)}</option>`).join("")
     : `<option value="">No approved recordings available</option>`;
   loadCalVideo(sel.value);
-  const sec = document.getElementById("cp-cal-section");
-  sec.style.display = "block";
-  sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  renderZoneList();
+  applyCalTransform();
+  document.getElementById("cp-cal-section").style.display = "block";
   drawZones();
+}
+
+function renderZoneList() {
+  const box = document.getElementById("cp-cal-zone-list");
+  if (!box) return;
+  box.innerHTML = ZONE_DEFS.map((z) => {
+    const pts = zonesState[z.key] || [];
+    const active = activeZone === z.key;
+    const vis = zoneVisible[z.key] !== false;
+    return `
+      <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:var(--radius-sm);background:${active ? "var(--bg-surface)" : "transparent"};border:1px solid ${active ? z.color : "transparent"};">
+        <input type="checkbox" data-zvis="${z.key}" ${vis ? "checked" : ""} aria-label="Show ${z.label}" />
+        <button type="button" data-zsel="${z.key}" style="flex:1;display:flex;align-items:center;justify-content:space-between;background:none;border:0;cursor:pointer;text-align:left;padding:0;font-size:0.84rem;font-weight:${active ? "600" : "500"};color:var(--text);">
+          <span><span style="display:inline-block;width:9px;height:9px;border-radius:99px;background:${z.color};margin-right:7px;"></span>${z.label}</span>
+          <span class="mono" style="font-size:0.75rem;color:var(--muted);">${pts.length} pts</span>
+        </button>
+      </div>`;
+  }).join("");
+  box.querySelectorAll("[data-zsel]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      activeZone = btn.dataset.zsel;
+      renderZoneList();
+      drawZones();
+    })
+  );
+  box.querySelectorAll("[data-zvis]").forEach((cb) =>
+    cb.addEventListener("change", () => {
+      zoneVisible[cb.dataset.zvis] = cb.checked;
+      drawZones();
+    })
+  );
+}
+
+function calVideoRect(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const video = document.getElementById("cp-cal-video");
+  const natW = video?.videoWidth || rect.width || 640;
+  const natH = video?.videoHeight || rect.height || 360;
+  const scale = Math.min(rect.width / natW, rect.height / natH);
+  const drawW = natW * scale;
+  const drawH = natH * scale;
+  const offsetX = (rect.width - drawW) / 2;
+  const offsetY = (rect.height - drawH) / 2;
+  return { rect, drawW, drawH, offsetX, offsetY };
+}
+
+function applyCalTransform() {
+  const video = document.getElementById("cp-cal-video");
+  const lbl = document.getElementById("cp-cal-zoom-label");
+  if (video) {
+    video.style.transform = `translate(${calPanX}px, ${calPanY}px) scale(${calZoom})`;
+  }
+  if (lbl) lbl.textContent = `${Math.round(calZoom * 100)}%`;
+}
+
+function clientToNorm(e, canvas) {
+  const { rect, drawW, drawH, offsetX, offsetY } = calVideoRect(canvas);
+  const cx = rect.width / 2;
+  const cy = rect.height / 2;
+  const localX = (e.clientX - rect.left - calPanX - cx) / calZoom + cx;
+  const localY = (e.clientY - rect.top - calPanY - cy) / calZoom + cy;
+  const nx = Math.max(0, Math.min(1, (localX - offsetX) / Math.max(1, drawW)));
+  const ny = Math.max(0, Math.min(1, (localY - offsetY) / Math.max(1, drawH)));
+  return [Number(nx.toFixed(4)), Number(ny.toFixed(4))];
+}
+
+function normToCanvas(nx, ny, canvas) {
+  const { rect, drawW, drawH, offsetX, offsetY } = calVideoRect(canvas);
+  const cx = rect.width / 2;
+  const cy = rect.height / 2;
+  const vx = offsetX + nx * drawW;
+  const vy = offsetY + ny * drawH;
+  return [(vx - cx) * calZoom + cx + calPanX, (vy - cy) * calZoom + cy + calPanY];
 }
 
 function loadCalVideo(recId) {
@@ -140,22 +259,33 @@ function loadCalVideo(recId) {
 
 function drawZones() {
   const canvas = document.getElementById("cp-cal-canvas");
+  if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
-  canvas.width = Math.max(320, Math.round(rect.width || 640));
-  canvas.height = Math.max(180, Math.round(rect.height || 360));
+  if (!rect.width || !rect.height) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
   const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rect.width, rect.height);
 
-  const renderPoly = (pts, color, label) => {
+  if (calPreview) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
+    ctx.fillRect(0, 0, rect.width, rect.height);
+  }
+
+  ZONE_DEFS.forEach((z) => {
+    if (zoneVisible[z.key] === false) return;
+    const pts = zonesState[z.key] || [];
     if (!pts.length) return;
+    const isAct = z.key === activeZone;
     ctx.save();
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color + "33";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = z.color;
+    ctx.fillStyle = z.color + (calPreview ? "48" : isAct ? "36" : "22");
+    ctx.lineWidth = isAct ? 2.5 : 1.75;
     ctx.beginPath();
     pts.forEach(([nx, ny], idx) => {
-      const x = nx * canvas.width;
-      const y = ny * canvas.height;
+      const [x, y] = normToCanvas(nx, ny, canvas);
       if (idx === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
@@ -165,20 +295,24 @@ function drawZones() {
     }
     ctx.stroke();
     pts.forEach(([nx, ny]) => {
+      const [x, y] = normToCanvas(nx, ny, canvas);
       ctx.beginPath();
-      ctx.arc(nx * canvas.width, ny * canvas.height, 4, 0, Math.PI * 2);
-      ctx.fillStyle = color;
+      ctx.arc(x, y, isAct ? 5.5 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = "#FFFFFF";
       ctx.fill();
+      ctx.strokeStyle = z.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
     });
-    const [lx, ly] = pts[0];
-    ctx.fillStyle = color;
-    ctx.font = "12px sans-serif";
-    ctx.fillText(label, lx * canvas.width + 6, Math.max(14, ly * canvas.height - 6));
+    const [lx, ly] = normToCanvas(pts[0][0], pts[0][1], canvas);
+    ctx.font = "600 12px Urbanist, sans-serif";
+    const tw = ctx.measureText(z.label).width + 10;
+    ctx.fillStyle = z.color;
+    ctx.fillRect(lx, Math.max(4, ly - 22), tw, 18);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillText(z.label, lx + 5, Math.max(17, ly - 9));
     ctx.restore();
-  };
-
-  renderPoly(teachingZone, "#69d7a1", "Teaching Zone");
-  renderPoly(entranceZone, "#e5bc65", "Entrance Zone");
+  });
 }
 
 async function boot() {
@@ -217,47 +351,181 @@ async function boot() {
     }
   });
 
-  // Calibration canvas handlers
+  // Calibration canvas & workspace handlers
   const calCanvas = document.getElementById("cp-cal-canvas");
-  calCanvas.addEventListener("click", (e) => {
+  const calVideo = document.getElementById("cp-cal-video");
+  const calSeek = document.getElementById("cp-cal-seek");
+  const calTime = document.getElementById("cp-cal-time");
+
+  const hitVertex = (e) => {
     const r = calCanvas.getBoundingClientRect();
-    const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-    const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-    if (activeZone === "teaching") teachingZone.push([Number(nx.toFixed(4)), Number(ny.toFixed(4))]);
-    else entranceZone.push([Number(nx.toFixed(4)), Number(ny.toFixed(4))]);
+    const mx = e.clientX - r.left;
+    const my = e.clientY - r.top;
+    const pts = zonesState[activeZone] || [];
+    for (let i = 0; i < pts.length; i++) {
+      const [vx, vy] = normToCanvas(pts[i][0], pts[i][1], calCanvas);
+      if (Math.hypot(mx - vx, my - vy) <= 10) return i;
+    }
+    return -1;
+  };
+
+  calCanvas.addEventListener("mousedown", (e) => {
+    if (e.shiftKey || e.button === 1) {
+      panning = true;
+      panStart = { x: e.clientX - calPanX, y: e.clientY - calPanY };
+      return;
+    }
+    const idx = hitVertex(e);
+    if (idx >= 0) {
+      pushUndo();
+      draggingVertex = idx;
+      return;
+    }
+    pushUndo();
+    const pt = clientToNorm(e, calCanvas);
+    zonesState[activeZone].push(pt);
+    renderZoneList();
     drawZones();
   });
-  document.getElementById("cp-cal-zone-teaching").addEventListener("click", () => {
-    activeZone = "teaching";
-    document.getElementById("cp-cal-zone-teaching").className = "btn btn-sm btn-primary";
-    document.getElementById("cp-cal-zone-entrance").className = "btn btn-sm btn-ghost";
+
+  window.addEventListener("mousemove", (e) => {
+    if (panning && panStart) {
+      calPanX = e.clientX - panStart.x;
+      calPanY = e.clientY - panStart.y;
+      applyCalTransform();
+      drawZones();
+      return;
+    }
+    if (draggingVertex !== null && calRoom) {
+      zonesState[activeZone][draggingVertex] = clientToNorm(e, calCanvas);
+      drawZones();
+    }
   });
-  document.getElementById("cp-cal-zone-entrance").addEventListener("click", () => {
-    activeZone = "entrance";
-    document.getElementById("cp-cal-zone-teaching").className = "btn btn-sm btn-ghost";
-    document.getElementById("cp-cal-zone-entrance").className = "btn btn-sm btn-primary";
+
+  window.addEventListener("mouseup", () => {
+    draggingVertex = null;
+    panning = false;
+    panStart = null;
   });
-  document.getElementById("cp-cal-undo").addEventListener("click", () => {
-    if (activeZone === "teaching") teachingZone.pop();
-    else entranceZone.pop();
+
+  calCanvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    calZoom = Math.max(1.0, Math.min(4.0, calZoom + (e.deltaY < 0 ? 0.15 : -0.15)));
+    if (calZoom === 1.0) { calPanX = 0; calPanY = 0; }
+    applyCalTransform();
     drawZones();
-  });
+  }, { passive: false });
+
+  const doUndo = () => {
+    if (!undoStack.length) return;
+    redoStack.push(JSON.stringify(zonesState));
+    zonesState = JSON.parse(undoStack.pop());
+    renderZoneList();
+    drawZones();
+  };
+  const doRedo = () => {
+    if (!redoStack.length) return;
+    undoStack.push(JSON.stringify(zonesState));
+    zonesState = JSON.parse(redoStack.pop());
+    renderZoneList();
+    drawZones();
+  };
+
+  document.getElementById("cp-cal-undo").addEventListener("click", doUndo);
+  document.getElementById("cp-cal-redo").addEventListener("click", doRedo);
   document.getElementById("cp-cal-clear").addEventListener("click", () => {
-    if (activeZone === "teaching") teachingZone = [];
-    else entranceZone = [];
+    pushUndo();
+    zonesState[activeZone] = [];
+    renderZoneList();
     drawZones();
+  });
+  document.getElementById("cp-cal-reset-all").addEventListener("click", () => {
+    pushUndo();
+    zonesState = emptyZonesState();
+    renderZoneList();
+    drawZones();
+  });
+  document.getElementById("cp-cal-preview-btn").addEventListener("click", (e) => {
+    calPreview = !calPreview;
+    e.currentTarget.setAttribute("aria-pressed", String(calPreview));
+    e.currentTarget.className = calPreview ? "btn btn-sm btn-primary" : "btn btn-sm btn-ghost";
+    drawZones();
+  });
+  document.getElementById("cp-cal-fullscreen").addEventListener("click", () => {
+    const sec = document.getElementById("cp-cal-section");
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else sec.requestFullscreen?.().catch(() => {});
+  });
+  document.getElementById("cp-cal-zoom-in").addEventListener("click", () => {
+    calZoom = Math.min(4.0, calZoom + 0.25);
+    applyCalTransform();
+    drawZones();
+  });
+  document.getElementById("cp-cal-zoom-out").addEventListener("click", () => {
+    calZoom = Math.max(1.0, calZoom - 0.25);
+    if (calZoom === 1.0) { calPanX = 0; calPanY = 0; }
+    applyCalTransform();
+    drawZones();
+  });
+  document.getElementById("cp-cal-zoom-reset").addEventListener("click", () => {
+    calZoom = 1.0; calPanX = 0; calPanY = 0;
+    applyCalTransform();
+    drawZones();
+  });
+  document.getElementById("cp-cal-play-btn").addEventListener("click", () => {
+    if (calVideo.paused) calVideo.play().catch(() => {});
+    else calVideo.pause();
+  });
+  calVideo.addEventListener("loadedmetadata", () => {
+    calSeek.max = String(calVideo.duration || 100);
+    calTime.textContent = `0.0s / ${(calVideo.duration || 0).toFixed(1)}s`;
+    drawZones();
+  });
+  calVideo.addEventListener("timeupdate", () => {
+    calSeek.value = String(calVideo.currentTime || 0);
+    calTime.textContent = `${(calVideo.currentTime || 0).toFixed(1)}s / ${(calVideo.duration || 0).toFixed(1)}s`;
+  });
+  calSeek.addEventListener("input", () => {
+    if (Number.isFinite(calVideo.duration)) calVideo.currentTime = Number(calSeek.value);
   });
   document.getElementById("cp-cal-rec-select").addEventListener("change", (e) => loadCalVideo(e.target.value));
-  document.getElementById("cp-cal-video").addEventListener("loadedmetadata", drawZones);
   window.addEventListener("resize", () => calRoom && drawZones());
+  document.addEventListener("keydown", (e) => {
+    if (!calRoom) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (e.shiftKey) doRedo(); else doUndo();
+    } else if (e.key === "Escape") {
+      calRoom = null;
+      document.getElementById("cp-cal-section").style.display = "none";
+    }
+  });
   document.getElementById("cp-cal-close").addEventListener("click", () => {
     calRoom = null;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     document.getElementById("cp-cal-section").style.display = "none";
   });
   document.getElementById("cp-cal-save").addEventListener("click", async () => {
     if (!calRoom) return;
+    const payload = {
+      schema_version: 2,
+      camera_id: calRoom.camera_label || calRoom.room_code,
+      calibration_id: `cal-${calRoom.room_code}`,
+      teaching_zone: zonesState.teaching_zone.length >= 3 ? zonesState.teaching_zone : null,
+      teacher_desk: zonesState.teacher_desk.length >= 3 ? zonesState.teacher_desk : null,
+      board_area: zonesState.board_area.length >= 3 ? zonesState.board_area : null,
+      seating_zone: zonesState.seating_zone.length >= 3 ? zonesState.seating_zone : null,
+      entry_exit_doorway: zonesState.entry_exit_doorway.length >= 3 ? zonesState.entry_exit_doorway : null,
+      ignore_regions: zonesState.ignore_regions.length >= 3 ? [zonesState.ignore_regions] : [],
+      overlaps: [
+        ["board_area", "teaching_zone"],
+        ["teacher_desk", "teaching_zone"],
+        ["entry_exit_doorway", "seating_zone"],
+        ["entry_exit_doorway", "teaching_zone"],
+      ],
+    };
     try {
-      await api.saveCalibration(calRoom.id, { teaching_zone: teachingZone, entrance_zone: entranceZone });
+      await api.saveCalibration(calRoom.id, payload);
       showToast(`Saved calibration for ${calRoom.room_code}.`, "success");
       await loadData();
     } catch (err) {

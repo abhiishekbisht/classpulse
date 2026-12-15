@@ -781,7 +781,11 @@ class Session:
                 left, top, right, bottom = observation.box
                 height, width = frame.shape[:2]
                 foot = ((left + right) / (2 * width), bottom / height)
+                if geometry and geometry.in_ignore_region(foot):
+                    continue
                 in_zone = bool(geometry and geometry.in_teaching_zone(foot))
+                in_desk = bool(geometry and geometry.in_teacher_desk(foot))
+                in_board = bool(geometry and geometry.in_board_area(foot))
                 spatial = None
                 if self.spatial_context:
                     spatial_started = perf_counter()
@@ -839,35 +843,45 @@ class Session:
                     doorway_status[track.track_id] = doors[track.track_id].state
                     if event:
                         crossings.setdefault(track.track_id, deque(maxlen=8)).append(event)
-                if self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial"}:
+                if self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial", "adaptive_v2"}:
+                    is_v2 = self.role_intelligence_config.mode == "adaptive_v2"
+                    prev_conf = bool(latest_track is not None and track.track_id == latest_track)
+                    conf_floor = self.role_intelligence_config.retention_confidence_floor if (is_v2 and prev_conf) else min(self.tracking_config.high_confidence_threshold, self.role_confirmation_threshold)
                     reliable_continuity = not (
                         track.first_seen == t and track.transition in {"fragment", "provisional_reset", "discontinuity"}
                     )
                     valid_role_candidate = (
-                        candidate.role_eligible
+                        (candidate.role_eligible or (is_v2 and prev_conf))
                         and not track.ambiguous
-                        and observation.confidence >= self.tracking_config.high_confidence_threshold
-                        and observation.confidence >= self.role_confirmation_threshold
+                        and observation.confidence >= (conf_floor if (is_v2 and prev_conf) else self.tracking_config.high_confidence_threshold)
+                        and observation.confidence >= (conf_floor if (is_v2 and prev_conf) else self.role_confirmation_threshold)
                     )
                     zones = set(spatial.zone_membership) if spatial and spatial.available else set()
                     spatial_hint = 0.0
-                    if "teaching_zone" in zones or "teacher_desk" in zones:
+                    if "teaching_zone" in zones or "teacher_desk" in zones or in_desk or in_board:
                         spatial_hint = .5
                     if any(z.startswith("movement_corridor_") for z in zones):
                         spatial_hint = max(spatial_hint, .25)
                     presenter_ambiguity = bool(spatial and spatial.student_area and "teaching_zone" in zones)
+                    beh_hint = 0.5 if (behavioral and behavioral.available and behavioral.spatial_coverage_cells >= 2) else 0.0
+                    lec_hint = 0.5 if self.metadata.get("lecture_id") else 0.0
                     evidence.append(
                         CandidateEvidence(
                             track.track_id,
                             t,
                             observation.confidence,
-                            teaching_zone=in_zone,
+                            teaching_zone=in_zone or in_desk or in_board,
                             role_hint=1,
                             continuity_reliable=reliable_continuity and not track.ambiguous,
                             spatial_reliability=spatial.reliability if spatial and spatial.available else 1.0,
                             spatial_hint=0.0 if presenter_ambiguity else spatial_hint,
                             contradictory=not valid_role_candidate,
                             competing=track.ambiguous,
+                            teacher_desk=in_desk,
+                            board_area=in_board,
+                            lecture_context_hint=lec_hint,
+                            behavior_hint=beh_hint,
+                            previously_confirmed=prev_conf,
                         )
                     )
                     if not valid_role_candidate:
@@ -879,7 +893,7 @@ class Session:
                     or observation.confidence < self.role_confirmation_threshold
                 ):
                     continue
-                if not (self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial"}):
+                if not (self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial", "adaptive_v2"}):
                     evidence.append(CandidateEvidence(track.track_id, t, observation.confidence, teaching_zone=in_zone, role_hint=1))
                 if observation.confidence < MIN_ROLE_CONFIDENCE:
                     doors.pop(track.track_id, None)
@@ -933,6 +947,9 @@ class Session:
             for expired in last_disputed.keys() - tracker.tracks.keys():
                 del last_disputed[expired]
             selected = next((track for track in tracked if track.track_id == decision.track_id), None)
+            if (selected is None and decision.status == "teacher_selected" and decision.track_id
+                    and self.role_intelligence_config and self.role_intelligence_config.mode == "adaptive_v2"):
+                selected = tracker.tracks.get(decision.track_id)
             if not self.contextual_role:
                 selected = (
                     tracked[0]

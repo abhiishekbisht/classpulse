@@ -27,9 +27,9 @@ export function getConfidencePercent(det) {
 }
 
 export function primaryConfidenceColor(pct) {
-  if (pct >= 90) return "#10B981"; // Strong green (>= 90%)
-  if (pct >= 70) return "#F59E0B"; // Amber / yellow (70-89%)
-  return "#F43F5E"; // Coral / red (< 70%)
+  if (pct >= 90) return "#15803D"; // Official Green (>= 90%)
+  if (pct >= 70) return "#B45309"; // Official Amber/Yellow (70-89%)
+  return "#BE123C"; // Official Red (< 70%)
 }
 
 /**
@@ -182,7 +182,7 @@ export function drawDetectionsOnCanvas(
   canvas,
   mediaEl,
   detections = [],
-  { mirrored = false, sourceWidth = 0, sourceHeight = 0, stickyTrackId = null } = {}
+  { mirrored = false, sourceWidth = 0, sourceHeight = 0, stickyTrackId = null, viewMode = "teacher_only" } = {}
 ) {
   if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
@@ -215,51 +215,56 @@ export function drawDetectionsOnCanvas(
 
   const { primary, secondary } = partitionDetections(detections, stickyTrackId);
 
-  // 1. Draw secondary detections first (muted slate, thin border, small label)
-  for (const det of secondary) {
-    const box = toCanvasRect(det, natW, natH, scale, offsetX, offsetY, mirrored);
-    if (!box) continue;
+  // 1. Draw secondary detections only when not in teacher_only mode (muted grey, reduced opacity, no label unless diagnostic)
+  if (viewMode !== "teacher_only") {
+    for (const det of secondary) {
+      const box = toCanvasRect(det, natW, natH, scale, offsetX, offsetY, mirrored);
+      if (!box) continue;
 
-    ctx.save();
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.65)";
-    ctx.lineWidth = 1.25;
-    if (det.interpolated) ctx.setLineDash([4, 3]);
-    ctx.strokeRect(box.px, box.py, box.pw, box.ph);
-    ctx.restore();
+      ctx.save();
+      ctx.strokeStyle = viewMode === "diagnostic" ? "rgba(100, 116, 139, 0.72)" : "rgba(100, 116, 139, 0.42)";
+      ctx.lineWidth = 1.25;
+      if (det.interpolated) ctx.setLineDash([4, 3]);
+      ctx.strokeRect(box.px, box.py, box.pw, box.ph);
+      ctx.restore();
 
-    const pct = getConfidencePercent(det);
-    const tid = det.track_id !== undefined && det.track_id !== null ? `#${det.track_id} ` : "";
-    const label = `${tid}person ${pct}%`;
-    ctx.font = '500 10px "JetBrains Mono", monospace';
-    ctx.textBaseline = "top";
-    const tw = ctx.measureText(label).width + 8;
-    const th = 15;
-    const ly = box.py - th >= 0 ? box.py - th : box.py;
-    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
-    ctx.fillRect(box.px, ly, tw, th);
-    ctx.fillStyle = "#94A3B8";
-    ctx.fillText(label, box.px + 4, ly + 2);
+      if (viewMode === "diagnostic") {
+        const pct = getConfidencePercent(det);
+        const tid = det.track_id !== undefined && det.track_id !== null ? `#${det.track_id} ` : "";
+        const label = `${tid}person ${pct}%`;
+        ctx.font = '500 10px Urbanist, sans-serif';
+        ctx.textBaseline = "top";
+        const tw = ctx.measureText(label).width + 8;
+        const th = 15;
+        const ly = box.py - th >= 0 ? box.py - th : box.py;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+        ctx.fillRect(box.px, ly, tw, th);
+        ctx.fillStyle = "#CBD5E1";
+        ctx.fillText(label, box.px + 4, ly + 2);
+      }
+    }
   }
 
-  // 2. Draw ONE primary box last (dominant thickness, confidence colour band, prominent label)
+  // 2. Draw ONE primary box last (dominant thickness, official 90/70/red band, dashed if uncertain/provisional)
   if (primary) {
     const box = toCanvasRect(primary, natW, natH, scale, offsetX, offsetY, mirrored);
     if (box) {
       const pct = getConfidencePercent(primary);
       const color = primaryConfidenceColor(pct);
+      const isConfirmed = Boolean(primary.role_confirmed || primary.reviewed_role);
 
       ctx.save();
       ctx.fillStyle =
         pct >= 90
-          ? "rgba(16, 185, 129, 0.08)"
+          ? "rgba(21, 128, 61, 0.10)"
           : pct >= 70
-          ? "rgba(245, 158, 11, 0.08)"
-          : "rgba(244, 63, 94, 0.08)";
+          ? "rgba(180, 83, 9, 0.10)"
+          : "rgba(190, 18, 60, 0.10)";
       ctx.fillRect(box.px, box.py, box.pw, box.ph);
 
       ctx.strokeStyle = color;
-      ctx.lineWidth = 3;
-      if (primary.interpolated) ctx.setLineDash([6, 4]);
+      ctx.lineWidth = isConfirmed ? 3.75 : 3.0;
+      if (!isConfirmed || primary.interpolated) ctx.setLineDash([7, 4]);
       ctx.strokeRect(box.px, box.py, box.pw, box.ph);
       ctx.restore();
 
@@ -267,20 +272,24 @@ export function drawDetectionsOnCanvas(
         ? "Verified teacher"
         : primary.role_confirmed
         ? "Detected teacher"
-        : "Primary candidate";
+        : "Uncertain candidate";
       const tid = primary.track_id !== undefined && primary.track_id !== null ? `#${primary.track_id} ` : "";
       const trackTag = primary.interpolated ? " · tracked" : "";
-      const label = `${tid}${roleText} ${pct}%${trackTag}`;
+      const heurTag =
+        viewMode === "diagnostic" && primary.heuristic_role_score !== undefined && primary.heuristic_role_score !== null
+          ? ` · role ${(Number(primary.heuristic_role_score) * 100).toFixed(0)}`
+          : "";
+      const label = `${tid}${roleText} ${pct}%${trackTag}${heurTag}`;
 
-      ctx.font = '600 12px "JetBrains Mono", monospace';
+      ctx.font = '600 12px Urbanist, sans-serif';
       ctx.textBaseline = "top";
-      const tw = ctx.measureText(label).width + 12;
-      const th = 21;
+      const tw = ctx.measureText(label).width + 14;
+      const th = 22;
       const ly = box.py - th >= 0 ? box.py - th : box.py;
       ctx.fillStyle = color;
       ctx.fillRect(box.px, ly, tw, th);
-      ctx.fillStyle = "#0B0D10";
-      ctx.fillText(label, box.px + 6, ly + 4);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(label, box.px + 7, ly + 4);
     }
   }
 }

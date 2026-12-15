@@ -22,6 +22,7 @@ let wcStream = null;
 let wcTimer = null;
 let stickyTrackId = null;
 let rafId = null;
+let annViewMode = "teacher_only";
 
 const videoEl = document.getElementById("cp-video-el");
 const imgEl = document.getElementById("cp-img-el");
@@ -84,14 +85,14 @@ function renderSyncLoop() {
     const t = videoEl.currentTime || 0;
     const dets = interpolateDetections(detectionsTimeline, t);
     currentDetections = dets;
-    drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId });
+    drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId, viewMode: annViewMode });
     document.getElementById("cp-ov-people").textContent = String(dets.length);
     document.getElementById("cp-ov-cand").textContent = String(dets.filter(isTeacherCandidateDet).length);
     if (selectedRec?.duration_seconds) {
       document.getElementById("cp-ov-time").textContent = `${Math.round(t)}s / ${Math.round(selectedRec.duration_seconds)}s`;
     }
   } else if (sourceMode !== "upload" && imgEl.style.display !== "none") {
-    drawDetectionsOnCanvas(overlayCanvas, imgEl, currentDetections, { stickyTrackId });
+    drawDetectionsOnCanvas(overlayCanvas, imgEl, currentDetections, { stickyTrackId, viewMode: annViewMode });
   }
   rafId = window.requestAnimationFrame(renderSyncLoop);
 }
@@ -184,11 +185,56 @@ function connectSseFallback(sid, onMessageData) {
   });
 }
 
+function renderInteractiveTimeline(trackEl, hoverEl, timeline = [], duration = 0) {
+  if (!trackEl || !Array.isArray(timeline) || !timeline.length || duration <= 0) return false;
+  const colorMap = {
+    model_supported_role: "#15803D",
+    present: "#15803D",
+    uncertain: "#B45309",
+    absent: "#BE123C",
+    no_data: "#CBD5E1",
+  };
+  const labelMap = {
+    model_supported_role: "Teacher present",
+    present: "Teacher present",
+    uncertain: "Uncertain",
+    absent: "Teacher absent",
+    no_data: "No Data",
+  };
+  trackEl.innerHTML = timeline
+    .map((seg) => {
+      const s = Number(seg.start || 0);
+      const e = Number(seg.end || s);
+      const w = Math.max(0.4, ((e - s) / duration) * 100);
+      const st = seg.state || "no_data";
+      const lbl = labelMap[st] || st;
+      return `<button type="button" data-seek="${s.toFixed(2)}" title="${lbl}: ${s.toFixed(1)}s–${e.toFixed(1)}s (${(e - s).toFixed(1)}s)" style="width:${w.toFixed(3)}%;height:100%;border:0;padding:0;margin:0;background:${colorMap[st] || "#94A3B8"};cursor:pointer;flex-shrink:0;" aria-label="${lbl} ${s.toFixed(1)}s to ${e.toFixed(1)}s"></button>`;
+    })
+    .join("");
+  trackEl.querySelectorAll("[data-seek]").forEach((btn) => {
+    btn.addEventListener("mouseenter", () => {
+      if (hoverEl) hoverEl.textContent = btn.title;
+    });
+    btn.addEventListener("click", () => {
+      const t = Number(btn.dataset.seek);
+      if (sourceMode === "upload" && Number.isFinite(t)) {
+        videoEl.currentTime = t;
+        document.getElementById("cp-rep-modal").style.display = "none";
+      }
+    });
+  });
+  return true;
+}
+
 async function onSessionComplete(sid) {
   document.getElementById("cp-start-btn").style.display = "inline-flex";
   document.getElementById("cp-stop-btn").style.display = "none";
   try {
-    const [st, detRes] = await Promise.all([api.getMonitorStatus(sid).catch(() => null), api.getMonitorDetections(sid).catch(() => null)]);
+    const [st, detRes, repRes] = await Promise.all([
+      api.getMonitorStatus(sid).catch(() => null),
+      api.getMonitorDetections(sid).catch(() => null),
+      api.getAnalysisReport(sid).catch(() => null),
+    ]);
     if (detRes) {
       detectionsTimeline = Array.isArray(detRes) ? detRes : detRes.frames || detRes.observations || [];
     }
@@ -198,6 +244,12 @@ async function onSessionComplete(sid) {
         document.getElementById("cp-playback-mode-wrap").style.display = "flex";
       }
       updateOverview(currentDetections, st);
+    }
+    if (repRes?.timeline?.length) {
+      const dur = Number(repRes.recording?.duration || selectedRec?.duration_seconds || 0);
+      if (renderInteractiveTimeline(document.getElementById("cp-tl-track"), document.getElementById("cp-tl-hover"), repRes.timeline, dur)) {
+        document.getElementById("cp-studio-timeline").style.display = "grid";
+      }
     }
     enableExports(sid);
     showToast("Analysis completed.", "success");
@@ -497,6 +549,10 @@ async function boot() {
     document.getElementById("cp-wc-disconnect").disabled = true;
   });
 
+  document.getElementById("cp-ann-view")?.addEventListener("change", (e) => {
+    annViewMode = e.target.value || "teacher_only";
+  });
+
   // Export report & MP4
   document.getElementById("cp-exp-mp4").addEventListener("click", async () => {
     if (!sessionId) return;
@@ -514,12 +570,86 @@ async function boot() {
     if (!sessionId) return;
     try {
       const rep = await api.getAnalysisReport(sessionId);
-      document.getElementById("cp-rm-rep-body").innerHTML = `<pre class="mono" style="white-space:pre-wrap;font-size:0.78rem;margin:0;">${escapeHtml(JSON.stringify(rep.detection_summary || rep, null, 2))}</pre>`;
+      const ds = rep.detection_summary || {};
+      const rec = rep.recording || {};
+      const lp = rep.lecture_punctuality || null;
+      const dur = Number(rec.duration || 0);
+      const obsSec = Number(ds.observed_role_seconds || 0);
+      const pct = dur > 0 ? Math.round((obsSec / dur) * 100) : 0;
+      const covPct = ds.analyzed_frames ? Math.round(((ds.valid_observations || 0) / ds.analyzed_frames) * 100) : 0;
+      const noDataSec = (rep.timeline || []).filter((s) => s.state === "no_data").reduce((a, s) => a + Math.max(0, Number(s.end) - Number(s.start)), 0);
+      const evList = Array.isArray(rep.evidence) ? rep.evidence : [];
+      const bodyEl = document.getElementById("cp-rm-rep-body");
+      bodyEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <div style="font-weight:600;font-size:1rem;">${escapeHtml(rec.filename || rep.session_id || "Session")}</div>
+            <div style="font-size:0.82rem;color:var(--muted);">${escapeHtml(rep.model?.actual_device || "cpu")} · ${escapeHtml(rep.model?.version || "Hybrid G / V2")} · Generated ${escapeHtml((rep.generated_at || "").slice(0, 19).replace("T", " "))} UTC</div>
+          </div>
+          ${lp ? statusBadgeHtml(lp.criterion_status || "PENDING", `75% Criterion: ${lp.criterion_status || "PENDING"}`) : statusBadgeHtml("ready", "Standalone Video Summary")}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;">
+          <div class="metric-tile"><span class="metric-tile__label">Presence ratio</span><span class="metric-tile__value">${pct}%</span></div>
+          <div class="metric-tile"><span class="metric-tile__label">Confirmed presence</span><span class="metric-tile__value">${formatDuration(obsSec)}</span></div>
+          <div class="metric-tile"><span class="metric-tile__label">Source duration</span><span class="metric-tile__value">${formatDuration(dur)}</span></div>
+          <div class="metric-tile"><span class="metric-tile__label">Monitoring coverage</span><span class="metric-tile__value">${covPct}%</span></div>
+          <div class="metric-tile"><span class="metric-tile__label">No Data duration</span><span class="metric-tile__value">${formatDuration(noDataSec)}</span></div>
+        </div>
+        ${lp ? `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;padding:10px 12px;background:var(--bg-inset);border-radius:var(--radius-md);font-size:0.84rem;">
+            <div><strong>Start status:</strong> ${escapeHtml(lp.start_status || "—")}</div>
+            <div><strong>End status:</strong> ${escapeHtml(lp.end_status || "—")}</div>
+            <div><strong>Minutes late:</strong> ${lp.minutes_late ?? 0}</div>
+            <div><strong>Minutes early:</strong> ${lp.minutes_early ?? 0}</div>
+          </div>` : `<div style="font-size:0.82rem;color:var(--muted);padding:8px 12px;background:var(--bg-inset);border-radius:var(--radius-md);">Standalone recording without scheduled lecture boundaries: video-relative metrics only (no late/early punctuality label).</div>`}
+        <div style="display:grid;gap:6px;">
+          <div style="display:flex;justify-content:space-between;font-size:0.82rem;color:var(--muted);">
+            <strong>Interactive Presence Timeline (click to seek)</strong>
+            <span id="cp-rep-tl-hover" class="mono"></span>
+          </div>
+          <div id="cp-rep-tl-track" class="timeline-track"></div>
+        </div>
+        ${evList.length ? `
+          <div style="display:grid;gap:8px;">
+            <strong style="font-size:0.88rem;">Visual Evidence Gallery</strong>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;">
+              ${evList.slice(0, 8).map((ev) => {
+                const srcUrl = `/api/monitor/${encodeURIComponent(sessionId)}/evidence/${encodeURIComponent(ev.path)}`;
+                return `<div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;display:grid;gap:6px;">
+                  <img src="${srcUrl}" alt="Evidence at ${Number(ev.source_timestamp || 0).toFixed(1)}s" data-lb-src="${srcUrl}" data-lb-cap="Timestamp ${Number(ev.source_timestamp || 0).toFixed(2)}s" style="width:100%;height:110px;object-fit:cover;border-radius:4px;cursor:zoom-in;" />
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.75rem;">
+                    <span class="mono">${Number(ev.source_timestamp || 0).toFixed(1)}s</span>
+                    ${sourceMode === "upload" ? `<button type="button" class="btn btn-xs btn-ghost" data-ev-seek="${Number(ev.source_timestamp || 0)}">Seek</button>` : ""}
+                  </div>
+                </div>`;
+              }).join("")}
+            </div>
+          </div>` : ""}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
+          <a class="btn btn-sm btn-primary" href="/api/monitor/${encodeURIComponent(sessionId)}/report.pdf" target="_blank">Download PDF</a>
+          <a class="btn btn-sm" href="/api/monitor/${encodeURIComponent(sessionId)}/report.csv" target="_blank">CSV</a>
+          <a class="btn btn-sm" href="/api/monitor/${encodeURIComponent(sessionId)}/report.json" target="_blank">JSON</a>
+        </div>`;
+      renderInteractiveTimeline(document.getElementById("cp-rep-tl-track"), document.getElementById("cp-rep-tl-hover"), rep.timeline || [], dur);
+      bodyEl.querySelectorAll("[data-ev-seek]").forEach((b) =>
+        b.addEventListener("click", () => {
+          videoEl.currentTime = Number(b.dataset.evSeek);
+          document.getElementById("cp-rep-modal").style.display = "none";
+        })
+      );
+      bodyEl.querySelectorAll("[data-lb-src]").forEach((img) =>
+        img.addEventListener("click", () => {
+          document.getElementById("cp-ev-lb-img").src = img.dataset.lbSrc;
+          document.getElementById("cp-ev-lb-caption").textContent = img.dataset.lbCap || "";
+          document.getElementById("cp-ev-lightbox").style.display = "flex";
+        })
+      );
       document.getElementById("cp-rep-modal").style.display = "flex";
     } catch (err) {
       showToast(err?.message || "Report not available yet.", "error");
     }
   });
+  document.getElementById("cp-ev-lb-close")?.addEventListener("click", () => (document.getElementById("cp-ev-lightbox").style.display = "none"));
   document.getElementById("cp-rm-rep-close").addEventListener("click", () => (document.getElementById("cp-rep-modal").style.display = "none"));
 }
 

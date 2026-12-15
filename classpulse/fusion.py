@@ -95,7 +95,9 @@ class Fusion:
                  configuration: dict | None = None, sampling_period: float = 1.0,
                  model_checksum: str | None = None, preserve_teacher_candidates: bool = False,
                  minimum_containment: float = .85, max_center_distance: float = .08,
-                 max_relative_area: float = 25.0, ambiguity_margin: float = .05):
+                 max_relative_area: float = 25.0, ambiguity_margin: float = .05,
+                 selective_crop_fallback: bool = False,
+                 crop_region: tuple[float, float, float, float] | None = None):
         if (cadence < 1 or not 0 < association <= 1 or not 0 <= role_confirmation_confidence <= 1
                 or nms is not None and not 0 <= nms <= 1
                 or not 0 <= minimum_containment <= 1 or not 0 < max_center_distance <= 1
@@ -114,6 +116,8 @@ class Fusion:
         self.max_center_distance = max_center_distance
         self.max_relative_area = max_relative_area
         self.ambiguity_margin = ambiguity_margin
+        self.selective_crop_fallback = selective_crop_fallback
+        self.crop_region = crop_region
         self.evidence: list[AssociationEvidence] = []
         self.raw_teacher_candidates: list[Prediction] = []
         self.stale_people: list[Prediction] = []
@@ -136,6 +140,11 @@ class Fusion:
             self.primary.request_resolution(max(32,self.resolution//64*32) if self.over_budget else self.resolution)
         teachers = [r for r in self.primary.predict(frame) if r.label == "teacher"
                     and r.frame_id == frame.identifier and r.timestamp == frame.timestamp]
+        if (self.selective_crop_fallback and self.crop_region is not None
+                and not any(r.confidence >= self.role_confirmation_confidence for r in teachers)):
+            from .detectors import selective_crop_predict
+            teachers = [r for r in selective_crop_predict(self.primary, frame, self.crop_region, existing=teachers)
+                        if r.label == "teacher" and r.frame_id == frame.identifier and r.timestamp == frame.timestamp]
         primary_device = getattr(self.primary,"actual_device",None)
         if isinstance(primary_device,str):
             self.actual_devices["teacher"] = primary_device

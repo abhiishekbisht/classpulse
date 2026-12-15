@@ -25,12 +25,18 @@ class CandidateEvidence:
     dwell_seconds: float = 0.0
     contradictory: bool = False
     competing: bool = False
+    teacher_desk: bool = False
+    board_area: bool = False
+    lecture_context_hint: float = 0.0
+    behavior_hint: float = 0.0
+    previously_confirmed: bool = False
 
     def __post_init__(self) -> None:
         if (not self.track_id or not math.isfinite(self.timestamp) or self.timestamp < 0
                 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in
                        (self.detector_confidence, self.role_hint, self.spatial_reliability,
-                        self.spatial_hint, self.posture_hint))):
+                        self.spatial_hint, self.posture_hint, self.lecture_context_hint,
+                        self.behavior_hint))):
             raise ValueError("candidate evidence values must be within [0, 1]")
 
 
@@ -43,6 +49,8 @@ class TeacherDecision:
     candidate_scores: dict[str, float]
     reason: str = "insufficient_teacher_evidence"
     evidence: dict[str, dict] = field(default_factory=dict)
+    ranked_candidates: list[dict] = field(default_factory=list)
+    operator_assisted: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,9 +67,12 @@ class RoleIntelligenceConfig:
     freshness_seconds: float = 2.0
     release_score: float = .35
     history_capacity: int = 256
+    role_continuity_hold_seconds: float = 2.5
+    continuity_decay_per_second: float = .06
+    retention_confidence_floor: float = .22
 
     def __post_init__(self):
-        if (self.mode not in {"baseline", "temporal", "temporal_spatial"}
+        if (self.mode not in {"baseline", "temporal", "temporal_spatial", "adaptive_v2"}
                 or not math.isfinite(self.window_seconds) or self.window_seconds <= 0
                 or not math.isfinite(self.freshness_seconds) or self.freshness_seconds <= 0
                 or not math.isfinite(self.evidence_bin_seconds) or self.evidence_bin_seconds <= 0
@@ -69,6 +80,9 @@ class RoleIntelligenceConfig:
                 or not 0 <= self.release_score <= self.minimum_confidence
                 or not 0 <= self.ambiguity_margin <= 1
                 or not 0 <= self.continuity_bonus <= 1
+                or not 0 <= self.retention_confidence_floor <= 1
+                or not math.isfinite(self.role_continuity_hold_seconds) or self.role_continuity_hold_seconds < 0
+                or not math.isfinite(self.continuity_decay_per_second) or self.continuity_decay_per_second < 0
                 or self.confirmation_observations < 1 or self.release_contradiction_bins < 1
                 or self.history_capacity < 1):
             raise ValueError("invalid role intelligence configuration")
@@ -112,6 +126,19 @@ class TeacherIntelligence:
         self._last_observation: dict[str, float] = {}
         self._contradictions: dict[str, int] = {}
         self._current: str | None = None
+        self._last_confirmed_ts: float | None = None
+        self._last_confirmed_score: float = 0.0
+        self._operator_track: str | None = None
+
+    def confirm_operator_track(self, track_id: str, timestamp: float) -> None:
+        """Record explicit operator-assisted track selection (kept separate from auto eval)."""
+        self._operator_track = track_id
+        self._current = track_id
+        self._last_confirmed_ts = float(timestamp)
+        self._last_confirmed_score = max(self._last_confirmed_score, self.config.minimum_confidence)
+
+    def clear_operator_track(self) -> None:
+        self._operator_track = None
 
     @staticmethod
     def _score(e: CandidateEvidence) -> float:
@@ -120,10 +147,49 @@ class TeacherIntelligence:
                       + 0.12 * e.role_hint + 0.05 * e.posture_hint)
         return min(1.0, 0.72 * e.detector_confidence + contextual)
 
+    @staticmethod
+    def _score_v2(e: CandidateEvidence) -> float:
+        # Heuristic fusion across neural, person, zone, desk/board, posture/behavior, and lecture context.
+        # Avoids double-counting zone signals: teaching_zone/desk/board share a capped spatial envelope.
+        zone_cue = max(
+            0.14 * float(e.teaching_zone),
+            0.12 * float(e.teacher_desk),
+            0.12 * float(e.board_area),
+        ) + 0.04 * float(e.at_front_of_room)
+        contextual = (
+            min(0.18, zone_cue)
+            + 0.10 * e.role_hint
+            + 0.05 * e.posture_hint
+            + 0.05 * e.behavior_hint
+            + 0.04 * e.lecture_context_hint
+            + min(0.06, 0.06 * e.spatial_hint)
+        )
+        return min(1.0, 0.68 * e.detector_confidence + contextual)
+
     @classmethod
     def explain_candidate(cls, e: CandidateEvidence, *, total_score: float | None = None,
                           continuity_bonus: float = 0.0, mode: str = "baseline") -> dict:
         """Return transparent factor contributions (never a calibrated probability)."""
+        if mode == "adaptive_v2":
+            raw_score = cls._score_v2(e) if total_score is None else total_score
+            return {
+                "track_id": e.track_id,
+                "detector_term": round(0.68 * e.detector_confidence, 4),
+                "teaching_zone_term": round(0.14 * float(e.teaching_zone), 4),
+                "teacher_desk_term": round(0.12 * float(e.teacher_desk), 4),
+                "board_area_term": round(0.12 * float(e.board_area), 4),
+                "front_of_room_term": round(0.04 * float(e.at_front_of_room), 4),
+                "role_hint_term": round(0.10 * e.role_hint, 4),
+                "posture_term": round(0.05 * e.posture_hint, 4),
+                "behavior_term": round(0.05 * e.behavior_hint, 4),
+                "lecture_context_term": round(0.04 * e.lecture_context_hint, 4),
+                "posture_label": e.posture_label,
+                "dwell_seconds": round(e.dwell_seconds, 2),
+                "spatial_support_term": round(min(0.06, 0.06 * e.spatial_hint), 4),
+                "continuity_bonus": round(continuity_bonus, 4),
+                "heuristic_score": round(min(1.0, raw_score), 4),
+                "calibrated_probability": False,
+            }
         raw_score = cls._score(e) if total_score is None else total_score
         spatial_support = round(min(0.06, 0.06 * e.spatial_hint), 4) if mode == "temporal_spatial" else 0.0
         return {
@@ -142,6 +208,8 @@ class TeacherIntelligence:
         }
 
     def _temporal_score(self, e: CandidateEvidence) -> float:
+        if self.config.mode == "adaptive_v2":
+            return self._score_v2(e)
         score = self._score(e)
         if self.config.mode == "temporal_spatial":
             # Spatial evidence is capped support; occupancy cannot accumulate without limit.
@@ -149,6 +217,8 @@ class TeacherIntelligence:
         return score
 
     def update(self, timestamp: float, evidence: list[CandidateEvidence]) -> TeacherDecision:
+        if self.config.mode == "adaptive_v2":
+            return self._update_adaptive_v2(timestamp, evidence)
         if self.config.mode in {"temporal", "temporal_spatial"}:
             return self._update_temporal(timestamp, evidence)
         return self._update_baseline(timestamp, evidence)
@@ -347,6 +417,152 @@ class TeacherIntelligence:
         return TeacherDecision(timestamp, leader, score, "teacher_selected",
                                scores, "stable_teacher_evidence", details)
 
+    def _update_adaptive_v2(self, timestamp: float, evidence: list[CandidateEvidence]) -> TeacherDecision:
+        """Adaptive V2 role fusion with persistent primary tracking and controlled decay."""
+        if not math.isfinite(timestamp) or timestamp < 0:
+            raise ValueError("timestamp must be finite and non-negative")
+        if any(e.timestamp > timestamp for e in evidence):
+            raise ValueError("evidence cannot be from the future")
+        current: dict[str, CandidateEvidence] = {e.track_id: e for e in evidence if e.timestamp == timestamp}
+        cfg = self.config
+        for track_id, item in current.items():
+            previous_observation = self._last_observation.get(track_id)
+            if previous_observation is not None and item.timestamp - previous_observation > max(cfg.freshness_seconds, cfg.role_continuity_hold_seconds):
+                self._temporal.get(track_id, deque()).clear()
+                self._contradictions[track_id] = 0
+                self._origins[track_id] = item.timestamp
+                if self._current == track_id:
+                    self._current = None
+                    self._last_confirmed_ts = None
+            self._origins.setdefault(track_id, item.timestamp)
+            self._last_observation[track_id] = item.timestamp
+            bucket = math.floor((item.timestamp - self._origins[track_id]) / cfg.evidence_bin_seconds + 1e-9)
+            history = self._temporal.setdefault(track_id, deque(maxlen=cfg.history_capacity))
+            if history and history[-1].bucket == bucket:
+                continue
+            # Confirmed primary track is retained down to retention_confidence_floor without marking contradictory.
+            is_confirmed_current = (track_id == self._current) or item.previously_confirmed
+            is_contradiction = item.contradictory and not (is_confirmed_current and item.detector_confidence >= cfg.retention_confidence_floor)
+            if is_contradiction:
+                self._contradictions[track_id] = self._contradictions.get(track_id, 0) + 1
+                score = 0.0
+            else:
+                self._contradictions[track_id] = 0
+                score = self._score_v2(item) * item.spatial_reliability
+                if is_confirmed_current:
+                    score = min(1.0, score + cfg.continuity_bonus)
+            history.append(_TemporalObservation(item.timestamp, bucket, score,
+                                                item.detector_confidence, is_contradiction,
+                                                item.competing, item.continuity_reliable,
+                                                item.spatial_reliability))
+            if self._current == track_id and self._contradictions[track_id] >= cfg.release_contradiction_bins:
+                self._current = None
+                self._last_confirmed_ts = None
+                history.clear()
+
+        cutoff = timestamp - cfg.window_seconds
+        retain_limit = max(cfg.freshness_seconds, cfg.role_continuity_hold_seconds)
+        for track_id, history in list(self._temporal.items()):
+            while history and history[0].timestamp < cutoff:
+                history.popleft()
+            last_seen = self._last_observation.get(track_id)
+            max_age = retain_limit if track_id == self._current else cfg.freshness_seconds
+            if last_seen is None or timestamp - last_seen > max_age:
+                if self._current == track_id:
+                    self._current = None
+                    self._last_confirmed_ts = None
+                del self._temporal[track_id]
+                self._last_observation.pop(track_id, None)
+                self._origins.pop(track_id, None)
+                self._contradictions.pop(track_id, None)
+
+        scores: dict[str, float] = {}
+        details: dict[str, dict] = {}
+        for track_id, history in self._temporal.items():
+            positives = [row for row in history if not row.contradictory and row.continuity_reliable]
+            if positives:
+                scores[track_id] = sum(row.score for row in positives) / len(positives)
+            details[track_id] = {
+                "raw_detector_confidence": current[track_id].detector_confidence if track_id in current else None,
+                "positive_time_bins": len(positives),
+                "positive_span_seconds": (positives[-1].timestamp - positives[0].timestamp) if len(positives) > 1 else 0.0,
+                "last_observation_age_seconds": timestamp - self._last_observation[track_id],
+                "missing_observation_seconds": (0.0 if track_id in current else timestamp - self._last_observation[track_id]),
+                "heuristic_role_score": scores.get(track_id),
+                "currently_observed": track_id in current,
+                "factor_breakdown": (
+                    self.explain_candidate(current[track_id], total_score=scores.get(track_id),
+                                           continuity_bonus=cfg.continuity_bonus if track_id == self._current else 0.0,
+                                           mode="adaptive_v2")
+                    if track_id in current else None
+                ),
+            }
+        ranked = [{"track_id": tid, "heuristic_score": round(sc, 4)} for tid, sc in sorted(scores.items(), key=lambda x: x[1], reverse=True)]
+
+        # Operator-assisted track confirmation takes precedence when active on that track.
+        if self._operator_track and self._operator_track in current:
+            sc = max(scores.get(self._operator_track, 0.0), cfg.minimum_confidence)
+            self._current = self._operator_track
+            self._last_confirmed_ts = timestamp
+            self._last_confirmed_score = sc
+            return TeacherDecision(timestamp, self._operator_track, sc, "teacher_selected",
+                                   scores, "operator_assisted_confirmation", details, ranked, operator_assisted=True)
+
+        # Controlled role-continuity decay during brief detector misses for an already-confirmed teacher.
+        if not current:
+            if (self._current is not None and self._last_confirmed_ts is not None
+                    and (timestamp - self._last_confirmed_ts) <= cfg.role_continuity_hold_seconds):
+                age = max(0.0, timestamp - self._last_confirmed_ts)
+                decayed = max(0.0, self._last_confirmed_score - cfg.continuity_decay_per_second * age)
+                if decayed >= cfg.release_score:
+                    return TeacherDecision(timestamp, self._current, decayed, "teacher_selected",
+                                           scores, "role_continuity_hold", details, ranked)
+            if self._current is None and not self._temporal:
+                return TeacherDecision(timestamp, None, 0.0, "role_evidence_expired",
+                                       scores, "role_confirmation_expired", details, ranked)
+            return TeacherDecision(timestamp, None, 0.0, "temporarily_uncertain",
+                                   scores, "missing_candidate_observation", details, ranked)
+
+        eligible = []
+        for track_id, score in scores.items():
+            history = self._temporal[track_id]
+            positives = [row for row in history if not row.contradictory and row.continuity_reliable]
+            span = positives[-1].timestamp - positives[0].timestamp if len(positives) > 1 else 0.0
+            required_span = max(0, cfg.confirmation_observations - 1) * cfg.evidence_bin_seconds
+            is_cur = track_id == self._current
+            threshold = cfg.release_score if is_cur else cfg.minimum_confidence
+            if track_id in current and (is_cur or (len(positives) >= cfg.confirmation_observations and span + 1e-9 >= required_span)) and score >= threshold:
+                eligible.append((track_id, score))
+        eligible.sort(key=lambda row: row[1], reverse=True)
+        if not eligible:
+            # Hold confirmed role briefly if currently occluded/below threshold within hold window.
+            if (self._current is not None and self._last_confirmed_ts is not None
+                    and (timestamp - self._last_confirmed_ts) <= cfg.role_continuity_hold_seconds):
+                age = max(0.0, timestamp - self._last_confirmed_ts)
+                decayed = max(0.0, self._last_confirmed_score - cfg.continuity_decay_per_second * age)
+                if decayed >= cfg.release_score:
+                    return TeacherDecision(timestamp, self._current, decayed, "teacher_selected",
+                                           scores, "role_continuity_hold", details, ranked)
+            return TeacherDecision(timestamp, None, max(scores.values(), default=0.0),
+                                   "candidate_accumulating", scores, "insufficient_teacher_evidence", details, ranked)
+
+        leader, score = eligible[0]
+        if len(eligible) > 1 and (eligible[0][1] - eligible[1][1]) < cfg.ambiguity_margin:
+            # If the existing confirmed primary track is one of the top two, keep it unless clearly overtaken.
+            if self._current in {eligible[0][0], eligible[1][0]} and self._last_confirmed_ts is not None and (timestamp - self._last_confirmed_ts) <= cfg.role_continuity_hold_seconds:
+                self._last_confirmed_ts = timestamp
+                return TeacherDecision(timestamp, self._current, scores.get(self._current, score), "teacher_selected",
+                                       scores, "persistent_primary_retained", details, ranked)
+            self._current = None
+            return TeacherDecision(timestamp, None, score, "unknown_competing_candidates",
+                                   scores, "competing_candidates", details, ranked)
+
+        self._current = leader
+        self._last_confirmed_ts = timestamp
+        self._last_confirmed_score = score
+        return TeacherDecision(timestamp, leader, score, "teacher_selected",
+                               scores, "stable_teacher_evidence", details, ranked)
+
     def invalidate(self, track_id: str) -> None:
         self._history.pop(track_id, None)
         self._temporal.pop(track_id, None)
@@ -355,10 +571,11 @@ class TeacherIntelligence:
         self._contradictions.pop(track_id, None)
         if self._current == track_id:
             self._current = None
+            self._last_confirmed_ts = None
 
     def support_start(self, track_id: str) -> float:
         """Earliest retained direct evidence for the current role decision."""
-        if self.config.mode in {"temporal", "temporal_spatial"}:
+        if self.config.mode in {"temporal", "temporal_spatial", "adaptive_v2"}:
             return next(row.timestamp for row in self._temporal[track_id]
                         if not row.contradictory and not row.competing and row.continuity_reliable)
         return self._history[track_id][0][0]
@@ -371,3 +588,6 @@ class TeacherIntelligence:
         self._last_observation.clear()
         self._contradictions.clear()
         self._current = None
+        self._last_confirmed_ts = None
+        self._last_confirmed_score = 0.0
+        self._operator_track = None

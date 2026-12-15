@@ -178,9 +178,22 @@ class ClassroomVideoAnnotator:
                     pct = float(conf) * 100.0
                 tid = str(det.get("track_id") or "cand")
                 is_role = bool(det.get("role_confirmed"))
-                color = confidence_bgr(float(pct or 0.0)) if is_primary else (184, 163, 148)
-                thickness = 3 if is_primary else 1
-                cv2.rectangle(canvas, (x1, y1), (x2, y2), color, thickness)
+                is_verified = bool(det.get("reviewed_role"))
+                color = confidence_bgr(float(pct or 0.0)) if is_primary else (139, 116, 100)
+                if is_primary:
+                    thickness = 4 if (is_role or is_verified) else 3
+                    if is_role or is_verified:
+                        cv2.rectangle(canvas, (x1, y1), (x2, y2), color, thickness)
+                    else:
+                        # Dashed outline for uncertain primary candidate
+                        for p1, p2 in [((x1, y1), (x2, y1)), ((x2, y1), (x2, y2)), ((x2, y2), (x1, y2)), ((x1, y2), (x1, y1))]:
+                            dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+                            dist = max(1, int(math.hypot(dx, dy)))
+                            for d in range(0, dist, 14):
+                                t0, t1 = d / dist, min(1.0, (d + 8) / dist)
+                                cv2.line(canvas, (int(p1[0] + dx * t0), int(p1[1] + dy * t0)), (int(p1[0] + dx * t1), int(p1[1] + dy * t1)), color, thickness)
+                else:
+                    cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 1)
 
                 if is_primary and self.config.show_trails and tid:
                     cx, cy = (x1 + x2) // 2, y2
@@ -190,22 +203,16 @@ class ClassroomVideoAnnotator:
                     for idx in range(1, len(pts)):
                         cv2.line(canvas, pts[idx - 1], pts[idx], color, 2, cv2.LINE_AA)
 
-                pct_str = f"{pct:.0f}%" if pct is not None else "N/A"
-                posture = det.get("posture_label")
-                if not is_primary:
-                    role_tag = "person"
-                elif det.get("reviewed_role"):
-                    role_tag = "Verified teacher"
-                elif is_role:
-                    role_tag = "Detected teacher"
-                else:
-                    role_tag = "Primary candidate"
-                label = f"#{tid} {role_tag} {pct_str}" + (f" · {posture}" if is_primary and posture and posture != "unknown" else "")
-                (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
-                hud_h = 44 if w < 640 else 52
-                ly = max(hud_h + th + 10, y1)
-                cv2.rectangle(canvas, (x1, ly - th - 8), (x1 + tw + 10, ly), color, -1)
-                cv2.putText(canvas, label, (x1 + 5, ly - 5), cv2.FONT_HERSHEY_SIMPLEX, box_font, (255, 255, 255), 1, cv2.LINE_AA)
+                if is_primary:
+                    pct_str = f"{pct:.0f}%" if pct is not None else "N/A"
+                    posture = det.get("posture_label")
+                    role_tag = "Verified teacher" if is_verified else ("Detected teacher" if is_role else "Uncertain candidate")
+                    label = f"#{tid} {role_tag} {pct_str}" + (f" · {posture}" if posture and posture != "unknown" else "")
+                    (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
+                    hud_h = 44 if w < 640 else 52
+                    ly = max(hud_h + th + 10, y1)
+                    cv2.rectangle(canvas, (x1, ly - th - 8), (x1 + tw + 10, ly), color, -1)
+                    cv2.putText(canvas, label, (x1 + 5, ly - 5), cv2.FONT_HERSHEY_SIMPLEX, box_font, (255, 255, 255), 1, cv2.LINE_AA)
 
         # 5. Top translucent graphite HUD
         self._draw_hud(canvas, state, frame_timestamp=frame_timestamp, fresh=fresh)
@@ -218,6 +225,8 @@ class ClassroomVideoAnnotator:
         overlay = canvas.copy()
         zone_specs = [
             ("teaching_zone", self.geometry.teaching_zone, (112, 122, 11), "TEACHING ZONE"),
+            ("teacher_desk", getattr(self.geometry, "teacher_desk", None), (200, 140, 20), "TEACHER DESK"),
+            ("board_area", getattr(self.geometry, "board_area", None), (60, 175, 110), "BOARD AREA"),
             ("seating_zone", self.geometry.seating_zone, (150, 125, 95), "SEATING ZONE"),
             ("entry_exit_doorway", self.geometry.entry_exit_doorway, (0, 165, 225), "DOORWAY"),
         ]

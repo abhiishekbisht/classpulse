@@ -49,15 +49,16 @@ def run_experiment(
 ) -> dict[str, Any]:
     """Run one named experiment (A..F) on annotated frames without fabricating scores."""
     exp = experiment.upper()
-    if exp not in {"A", "B", "C", "D", "E", "F", "G"}:
-        raise ValueError("experiment must be A, B, C, D, E, F, or G")
+    if exp not in {"A", "B", "C", "D", "E", "F", "G", "G2"}:
+        raise ValueError("experiment must be A, B, C, D, E, F, G, or G2")
 
-    use_person = exp in {"B", "C", "D", "E", "F", "G"}
-    use_bytetrack = exp in {"C", "D", "E", "F", "G"}
-    use_spatial = exp in {"D", "E", "F", "G"} and geometry is not None
-    use_temporal = exp in {"E", "F", "G"}
+    use_person = exp in {"B", "C", "D", "E", "F", "G", "G2"}
+    use_bytetrack = exp in {"C", "D", "E", "F", "G", "G2"}
+    use_spatial = exp in {"D", "E", "F", "G", "G2"} and geometry is not None
+    use_temporal = exp in {"E", "F", "G", "G2"}
     use_posture = exp == "F"
-    use_adaptive = exp == "G"
+    use_adaptive = exp in {"G", "G2"}
+    use_g2 = exp == "G2"
 
     release_threshold = 0.22 if use_adaptive else threshold
     bt_adapter = UltralyticsByteTrackAdapter(
@@ -71,10 +72,14 @@ def run_experiment(
         occlusion_tolerance_seconds=3.0 if use_adaptive else occlusion_seconds,
     ))
     role_cfg = RoleIntelligenceConfig(
-        mode="temporal_spatial" if (use_temporal and use_spatial) else "temporal" if use_temporal else "baseline",
+        mode="adaptive_v2" if use_g2 else ("temporal_spatial" if (use_temporal and use_spatial) else "temporal" if use_temporal else "baseline"),
         window_seconds=6.0 if use_adaptive else temporal_window,
         minimum_confidence=0.45 if use_adaptive else max(0.10, role_threshold - 0.12),
         confirmation_observations=2 if use_temporal else 3,
+        freshness_seconds=3.0 if use_g2 else 2.0,
+        release_score=0.22 if use_g2 else 0.35,
+        role_continuity_hold_seconds=3.0 if use_g2 else 2.5,
+        retention_confidence_floor=0.22,
     )
     intel = TeacherIntelligence(config=role_cfg)
     posture = PostureEstimator() if use_posture else None
@@ -201,6 +206,7 @@ def run_experiment(
                         dwell_seconds=zone_dwell.get(tr.track_id, 0.0),
                         contradictory=bool(use_spatial and in_sz and not in_tz and not is_confirmed_track),
                         competing=tz_ambiguous if use_spatial else (len(tracked) > 1),
+                        previously_confirmed=is_confirmed_track,
                     )
                 )
             role_res = intel.update(ts, ev_list)
@@ -214,7 +220,7 @@ def run_experiment(
                     last_confirmed_ts = ts
                 if first_confirmed_ts is None:
                     first_confirmed_ts = ts
-            elif role_res.status == "unknown_no_candidate" and not dets:
+            elif role_res.status in {"unknown_no_candidate", "role_evidence_expired"} and not dets:
                 decision = False
             elif use_spatial and ev_list and not any(ev.teaching_zone for ev in ev_list):
                 # Reliably teacher-absent: zero candidates inside calibrated teaching_zone

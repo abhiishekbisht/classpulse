@@ -34,7 +34,12 @@
           <strong style="font-size:0.95rem;">Video Workspace</strong>
           <span id="cp-stage-badge"></span>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <select id="cp-ann-view" class="btn btn-xs" aria-label="Annotation focus mode" style="width:auto;padding:4px 10px;">
+            <option value="teacher_only" selected>Teacher Focus: Teacher only</option>
+            <option value="teacher_and_others">Teacher + others</option>
+            <option value="diagnostic">Diagnostic candidates</option>
+          </select>
           <div id="cp-playback-mode-wrap" style="display:none;gap:4px;">
             <button type="button" class="btn btn-xs btn-primary" id="cp-mode-orig">Original</button>
             <button type="button" class="btn btn-xs btn-ghost" id="cp-mode-ann">Annotated</button>
@@ -120,6 +125,19 @@
           <button type="button" class="btn btn-sm btn-ghost" id="cp-wc-disconnect" disabled>Disconnect</button>
         </div>
       </div>
+      <div id="cp-studio-timeline" class="timeline-bar" style="display:none;padding:10px 0 0;border-top:1px solid var(--border-subtle);">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.78rem;color:var(--muted);">
+          <strong>Presence Timeline <span style="font-weight:400;">(click segment to seek)</span></strong>
+          <span id="cp-tl-hover" class="mono"></span>
+        </div>
+        <div id="cp-tl-track" class="timeline-track" role="group" aria-label="Presence timeline"></div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.74rem;color:var(--muted);">
+          <span><span style="color:#15803D;">&#9632;</span> Teacher present</span>
+          <span><span style="color:#B45309;">&#9632;</span> Uncertain</span>
+          <span><span style="color:#BE123C;">&#9632;</span> Absent</span>
+          <span><span style="color:#CBD5E1;">&#9632;</span> No Data</span>
+        </div>
+      </div>
     </section>
 
     <!-- Right Analytical Overview & Exports -->
@@ -182,12 +200,23 @@
 
 <!-- Analysis Report Modal -->
 <div class="modal-backdrop" id="cp-rep-modal" style="display:none;" role="dialog" aria-modal="true">
-  <div class="modal-panel" style="max-width:680px;max-height:85vh;display:flex;flex-direction:column;">
+  <div class="modal-panel" style="max-width:880px;width:94vw;max-height:88vh;display:flex;flex-direction:column;">
     <div class="modal-head">
-      <h2 style="margin:0;font-size:1.05rem;">Session Analysis Report</h2>
+      <h2 style="margin:0;font-size:1.1rem;">Session Analysis &amp; Presence Report</h2>
       <button type="button" class="btn-icon" id="cp-rm-rep-close" aria-label="Close">&times;</button>
     </div>
-    <div class="modal-body" id="cp-rm-rep-body" style="overflow-y:auto;display:grid;gap:10px;"></div>
+    <div class="modal-body" id="cp-rm-rep-body" style="overflow-y:auto;display:grid;gap:14px;"></div>
+  </div>
+</div>
+
+<!-- Fullscreen Evidence Lightbox -->
+<div class="modal-backdrop" id="cp-ev-lightbox" style="display:none;z-index:80;" role="dialog" aria-modal="true">
+  <div class="modal-panel" style="max-width:92vw;max-height:92vh;display:grid;gap:10px;padding:14px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span id="cp-ev-lb-caption" class="mono" style="font-size:0.84rem;"></span>
+      <button type="button" class="btn-icon" id="cp-ev-lb-close" aria-label="Close image">&times;</button>
+    </div>
+    <img id="cp-ev-lb-img" alt="Evidence full preview" style="max-width:88vw;max-height:78vh;object-fit:contain;border-radius:var(--radius-sm);" />
   </div>
 </div>
 {% endblock %}

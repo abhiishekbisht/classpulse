@@ -116,26 +116,95 @@ def generate_report(root, identifier, channel=None):
     json_path=folder/'report.json'
     json_path.write_text(json.dumps(report,indent=2))
     from reportlab.lib import colors
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Image,Table,TableStyle
-    styles=getSampleStyleSheet(); story=[]
-    def paragraph(text,style='BodyText'):
-        story.append(Paragraph(escape(str(text)),styles[style]));story.append(Spacer(1,8))
-    paragraph('ClassPulse Studio — Video Analysis Report','Title')
-    paragraph('Session '+identifier)
-    for title,key in [('Recording information','recording'),('Detection summary','detection_summary'),('Model information','model'),('Performance','performance')]:
-        paragraph(title,'Heading2')
-        for name,value in report[key].items():
-            if name=='person_counts':
-                value=f"min {min(value,default=0)}, max {max(value,default=0)}"
-            paragraph(f'{name}: {value}')
-    paragraph('Accuracy: Not independently evaluated','Heading2')
-    for limitation in report['limitations']:paragraph(limitation)
-    paragraph('Representative evidence','Heading2')
-    for item in evidence:
-        paragraph(f"Source timestamp {item['source_timestamp']:.2f}s | {item['detections']}")
-        image=Image(str(folder/item['path'])); image._restrictSize(480,300);story.append(image)
-    pdf_path=folder/'report.pdf';SimpleDocTemplate(str(pdf_path)).build(story)
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("CPTitle", parent=styles["Title"], fontName="Helvetica-Bold", fontSize=18, textColor=colors.HexColor("#181A1F"), spaceAfter=4)
+    sub_style = ParagraphStyle("CPSub", parent=styles["BodyText"], fontName="Helvetica", fontSize=9, textColor=colors.HexColor("#5B636E"), spaceAfter=10)
+    h2_style = ParagraphStyle("CPH2", parent=styles["Heading2"], fontName="Helvetica-Bold", fontSize=12, textColor=colors.HexColor("#181A1F"), spaceBefore=10, spaceAfter=6)
+    body_style = ParagraphStyle("CPBody", parent=styles["BodyText"], fontName="Helvetica", fontSize=9.5, textColor=colors.HexColor("#1F2329"), leading=13)
+
+    story = []
+    story.append(Paragraph("ClassPulse — Session Analysis &amp; Presence Report", title_style))
+    story.append(Paragraph(f"Session: {escape(identifier)} &nbsp;|&nbsp; Generated: {escape(report['generated_at'][:19].replace('T', ' '))} UTC", sub_style))
+
+    ds = report["detection_summary"]
+    rec = report["recording"]
+    perf = report["performance"]
+    mod = report["model"]
+    obs_s = float(ds.get("observed_role_seconds") or 0.0)
+    dur_s = float(rec.get("duration") or duration or 0.0)
+    pct = (obs_s / dur_s * 100.0) if dur_s > 0 else 0.0
+    cov_pct = (ds.get("valid_observations", 0) / max(1, ds.get("analyzed_frames", 0)) * 100.0) if ds.get("analyzed_frames") else 0.0
+
+    summary_rows = [
+        ["Metric", "Value", "Metric", "Value"],
+        ["Source", str(rec.get("filename") or "—")[:38], "Resolution", f"{rec.get('width') or '?'} x {rec.get('height') or '?'}"],
+        ["Duration", f"{dur_s:.1f}s", "Confirmed Presence", f"{obs_s:.1f}s ({pct:.1f}%)"],
+        ["Valid Samples", f"{ds.get('valid_observations', 0)} / {ds.get('analyzed_frames', 0)}", "Monitoring Coverage", f"{cov_pct:.1f}%"],
+        ["Role Supported", str(ds.get("supported_role_observations", 0)), "Uncertain Samples", str(ds.get("uncertain_observations", 0))],
+        ["Device", str(mod.get("actual_device") or "—"), "Inference Speed", f"{perf.get('inference_fps', '—')} FPS"],
+    ]
+    if isinstance(lecture_punctuality, dict):
+        summary_rows.append(["Start Status", str(lecture_punctuality.get("start_status") or "—"), "75% Criterion", str(lecture_punctuality.get("criterion_status") or "—")])
+
+    tbl = Table(summary_rows, colWidths=[34 * mm, 52 * mm, 36 * mm, 52 * mm])
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#181A1F")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F7F8FA")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
+        ("FONTNAME", (0, 1), (0, -1), "Helvetica-Bold"),
+        ("FONTNAME", (2, 1), (2, -1), "Helvetica-Bold"),
+        ("PADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(tbl)
+    story.append(Spacer(1, 8))
+
+    # Proportional presence timeline bar
+    if timeline and dur_s > 0:
+        story.append(Paragraph("Presence Timeline", h2_style))
+        bar_cols = []
+        bar_styles = []
+        state_colors = {
+            "model_supported_role": "#15803D",
+            "uncertain": "#B45309",
+            "no_data": "#CBD5E1",
+        }
+        total_w = 174 * mm
+        widths = []
+        for idx, seg in enumerate(timeline[:80]):
+            seg_d = max(0.01, float(seg["end"]) - float(seg["start"]))
+            widths.append(max(1.2 * mm, total_w * (seg_d / dur_s)))
+            bar_cols.append("")
+            bar_styles.append(("BACKGROUND", (idx, 0), (idx, 0), colors.HexColor(state_colors.get(seg["state"], "#94A3B8"))))
+        tbar = Table([bar_cols], colWidths=widths, rowHeights=[6 * mm])
+        tbar.setStyle(TableStyle(bar_styles + [("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1"))]))
+        story.append(tbar)
+        story.append(Paragraph("Green: Role supported  |  Amber: Uncertain  |  Slate: No Data", sub_style))
+
+    story.append(Paragraph("Model &amp; Limitations", h2_style))
+    story.append(Paragraph(f"Model: {escape(str(mod.get('version') or 'Hybrid G / V2'))} (SHA-256: {escape(str(mod.get('sha256') or '—')[:12])}) &nbsp;|&nbsp; Tracker: {escape(str(mod.get('tracker') or 'anonymous'))}", body_style))
+    for limitation in report["limitations"]:
+        story.append(Paragraph(f"• {escape(str(limitation))}", body_style))
+
+    if evidence:
+        story.append(Paragraph("Representative Evidence Frames", h2_style))
+        for item in evidence[:6]:
+            dets_txt = f"{len(item.get('detections') or [])} detections"
+            story.append(Paragraph(f"Source timestamp: {item['source_timestamp']:.2f}s ({dets_txt})", sub_style))
+            image = Image(str(folder / item["path"]))
+            image._restrictSize(165 * mm, 95 * mm)
+            story.append(image)
+            story.append(Spacer(1, 6))
+
+    pdf_path = folder / "report.pdf"
+    SimpleDocTemplate(str(pdf_path), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm).build(story)
     for kind,path in [('report_json',json_path),('observations_csv',csv_path),('report_pdf',pdf_path)]:
         repo.add_output(identifier,kind,path)
     return report

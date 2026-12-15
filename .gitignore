@@ -9,6 +9,8 @@ __pycache__/
 /runs/
 /notebooks/
 /docs/SCB5_PERMISSION_REQUEST.md
+/.agents/
+/.codex
 *.pt
 *.onnx
 *.engine

@@ -186,3 +186,60 @@ class SyntheticDetector:
         if any(row.timestamp != frame.timestamp or row.frame_id != frame.identifier for row in rows):
             raise ValueError("Fixture prediction belongs to a different frame")
         return rows
+
+
+def selective_crop_predict(
+    detector: Detector,
+    frame: Frame,
+    crop_norm_xyxy: tuple[float, float, float, float],
+    *,
+    existing: Sequence[Prediction] = (),
+    nms_iou: float = 0.55,
+) -> list[Prediction]:
+    """Run higher-detail crop inference on a normalized region and map boxes back to frame coords."""
+    img = frame.image
+    if img is None or not hasattr(img, "shape") or len(img.shape) < 2:
+        return list(existing)
+    h, w = int(img.shape[0]), int(img.shape[1])
+    if h < 16 or w < 16:
+        return list(existing)
+    nx1, ny1, nx2, ny2 = crop_norm_xyxy
+    cx1 = max(0, min(w - 16, int(round(nx1 * w))))
+    cy1 = max(0, min(h - 16, int(round(ny1 * h))))
+    cx2 = max(cx1 + 16, min(w, int(round(nx2 * w))))
+    cy2 = max(cy1 + 16, min(h, int(round(ny2 * h))))
+    crop_img = img[cy1:cy2, cx1:cx2]
+    crop_frame = Frame(
+        identifier=frame.identifier,
+        timestamp=frame.timestamp,
+        image=crop_img,
+        source_pts_seconds=frame.source_pts_seconds,
+    )
+    preds = detector.predict(crop_frame)
+    mapped: list[Prediction] = list(existing)
+    from dataclasses import replace as _dc_replace
+    for p in preds:
+        bx1, by1, bx2, by2 = p.box
+        box = (bx1 + cx1, by1 + cy1, bx2 + cx1, by2 + cy1)
+        mapped.append(_dc_replace(p, box=box))
+    # Deduplicate overlapping boxes by highest confidence.
+    kept: list[Prediction] = []
+    for cand in sorted(mapped, key=lambda r: r.confidence, reverse=True):
+        ax1, ay1, ax2, ay2 = cand.box
+        a_area = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+        dup = False
+        for k in kept:
+            if k.label != cand.label:
+                continue
+            bx1, by1, bx2, by2 = k.box
+            ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+            ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+            inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+            b_area = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+            union = a_area + b_area - inter
+            if union > 0 and (inter / union) > nms_iou:
+                dup = True
+                break
+        if not dup:
+            kept.append(cand)
+    return kept

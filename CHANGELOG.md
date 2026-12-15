@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.0] — 2026-12-15
+### Added & Improved (Teacher Intelligence V2, Calibration & Reports)
+- **Hybrid G2 (`adaptive_v2`) Teacher-Role Intelligence:** Persistent primary teacher track retention (`retention_confidence_floor = 0.22`), controlled role-continuity decay (`role_continuity_hold_seconds = 3.0`), `board_area` / `teacher_desk` / `ignore_regions` / `behavior_hint` / `lecture_context_hint` evidence fusion, and `operator_assisted` confirmation (`classpulse/intelligence.py`, `classpulse/session.py`, `configs/role_intelligence_profiles.json`).
+- **Selective High-Res Crop Fallback:** Added `selective_crop_predict()` (`classpulse/detectors.py`) and opt-in `Fusion` crop fallback (`classpulse/fusion.py`) with accurate original-frame coordinate mapping and NMS deduplication.
+- **Teacher-First Annotation Hierarchy:** Added `Teacher Focus` mode (`teacher_only` default, `teacher_and_others`, `diagnostic`) in Studio, thick primary box with 90/70/red confidence bands, dashed uncertain candidate outline, muted grey secondary person boxes, and HiDPI DPR canvas scaling (`classpulse/static/js/overlay.js`, `classpulse/static/js/studio.js`, `classpulse/annotator.py`).
+- **Full-Screen 6-Zone Calibration Workspace:** Upgraded `classrooms.html` & `classrooms.js` with near-full-screen/full-screen canvas, zoom & pan, frame seeking, vertex dragging, undo/redo, reset, preview toggle, and normalized `[0..1]` storage for `teaching_zone`, `teacher_desk`, `board_area`, `seating_zone`, `entry_exit_doorway`, and `ignore_regions`.
+- **Premium Session Report, Interactive Timeline & PDF Export:** Added proportional clickable presence timeline (with hover details and click-to-seek), visual evidence gallery with full-screen lightbox (`studio.html`, `studio.js`), and redesigned ReportLab PDF export (`classpulse/analysis_report.py`).
+- **Verification:** `144 passed, 10 subtests passed, 0 failed` (with live MediaMTX/FFmpeg RTSP); unseen 58-frame evaluation (`MIT18_06SC_110526_B2_300k`) improved Recall from `61.90%` to `85.71%` and F1 from `76.47%` to `91.14%`.
+
 ## [1.0.0] — 2026-12-14
 ### Added
 - URL-based SPA routing (`/studio*`, `/classrooms*`, `/timetable*`, `/reports*`, `/lectures/:id`) with `/` → `/studio` redirect and modular FastAPI `APIRouter` architecture (`classpulse/api/`, `classpulse/core/`).

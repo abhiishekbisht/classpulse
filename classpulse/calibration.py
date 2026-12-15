@@ -104,6 +104,9 @@ class CameraCalibration:
     camera_id: str | None = None
     valid_until: str | None = None
     overlaps: tuple[tuple[str, str], ...] = ()
+    board_area: Polygon | None = None
+    ignore_regions: tuple[Polygon, ...] = ()
+    reference_signature: str | None = None
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "CameraCalibration":
@@ -126,7 +129,7 @@ class CameraCalibration:
         teaching = _polygon(value["teaching_zone"], "teaching_zone") if value.get("teaching_zone") is not None else None
         seating = _polygon(value["seating_zone"], "seating_zone") if value.get("seating_zone") is not None else None
         if teaching is None and seating is None and not any(value.get(k) for k in
-                ("teacher_desk", "student_seating_areas", "movement_corridors", "entry_exit_doorway", "classroom_boundary", "occlusion_areas")):
+                ("teacher_desk", "board_area", "student_seating_areas", "movement_corridors", "entry_exit_doorway", "classroom_boundary", "occlusion_areas", "ignore_regions")):
             raise ValueError("calibration must define at least one room region")
         overlaps = value.get("overlaps", [])
         if not isinstance(overlaps, list):
@@ -146,10 +149,12 @@ class CameraCalibration:
             try: date.fromisoformat(valid_until)
             except (TypeError, ValueError) as exc: raise ValueError("valid_until must be an ISO date") from exc
         single={k:v for k,v in (("teaching_zone",teaching),("teacher_desk",optional("teacher_desk")),
+                 ("board_area",optional("board_area")),
                  ("seating_zone",seating),("entry_exit_doorway",optional("entry_exit_doorway")),
                  ("classroom_boundary",optional("classroom_boundary"))) if v is not None}
         multi={"student_seating_areas":multiple("student_seating_areas"),
-               "movement_corridors":multiple("movement_corridors"),"occlusion_areas":multiple("occlusion_areas")}
+               "movement_corridors":multiple("movement_corridors"),"occlusion_areas":multiple("occlusion_areas"),
+               "ignore_regions":multiple("ignore_regions")}
         all_polys={**single,**{f"{name}[{i}]":p for name,items in multi.items() for i,p in enumerate(items)}}
         actual={tuple(sorted((n1,n2))) for i,(n1,p1) in enumerate(all_polys.items())
                 for n2,p2 in list(all_polys.items())[i+1:]
@@ -171,7 +176,9 @@ class CameraCalibration:
         return cls(teaching, seating, line, single.get("teacher_desk"), multi["student_seating_areas"],
                    multi["movement_corridors"], single.get("entry_exit_doorway"),
                    single.get("classroom_boundary"), multi["occlusion_areas"],
-                   calibration_id, camera_id, valid_until, tuple(sorted(allowed)))
+                   calibration_id, camera_id, valid_until, tuple(sorted(allowed)),
+                   board_area=single.get("board_area"), ignore_regions=multi["ignore_regions"],
+                   reference_signature=value.get("reference_signature"))
 
     def to_dict(self) -> dict[str, Any]:
         def serial(poly): return [list(p) for p in poly] if poly else None
@@ -180,12 +187,15 @@ class CameraCalibration:
                  "camera_id":self.camera_id, "valid_until":self.valid_until,
                  "teaching_zone":serial(self.teaching_zone), "seating_zone":serial(self.seating_zone),
                  "teacher_desk":serial(self.teacher_desk),
+                 "board_area":serial(self.board_area),
                  "student_seating_areas":[serial(p) for p in self.student_seating_areas],
                  "movement_corridors":[serial(p) for p in self.movement_corridors],
                  "entry_exit_doorway":serial(self.entry_exit_doorway),
                  "classroom_boundary":serial(self.classroom_boundary),
                  "occlusion_areas":[serial(p) for p in self.occlusion_areas],
-                 "overlaps":[list(p) for p in self.overlaps]}
+                 "ignore_regions":[serial(p) for p in self.ignore_regions],
+                 "overlaps":[list(p) for p in self.overlaps],
+                 "reference_signature":self.reference_signature}
         if self.entrance_exit_line:
             value["entrance_exit_line"] = {"start":list(self.entrance_exit_line.start),
                 "end":list(self.entrance_exit_line.end),"positive_direction":self.entrance_exit_line.positive_direction}
@@ -216,8 +226,47 @@ class CameraCalibration:
         return inside
 
     def in_teaching_zone(self, point: Point) -> bool: return self.contains(self.teaching_zone,point)
+    def in_board_area(self, point: Point) -> bool: return self.contains(self.board_area,point)
+    def in_teacher_desk(self, point: Point) -> bool: return self.contains(self.teacher_desk,point)
+    def in_ignore_region(self, point: Point) -> bool: return any(self.contains(p,point) for p in self.ignore_regions)
     def in_seating_zone(self, point: Point) -> bool:
         return self.contains(self.seating_zone,point) or any(self.contains(p,point) for p in self.student_seating_areas)
+
+    def teaching_crop_region(self) -> tuple[float, float, float, float] | None:
+        """Normalized [x1, y1, x2, y2] bounding box covering teaching/board/desk zones."""
+        polys = [p for p in (self.teaching_zone, self.teacher_desk, self.board_area) if p]
+        if not polys:
+            return None
+        xs = [pt[0] for poly in polys for pt in poly]
+        ys = [pt[1] for poly in polys for pt in poly]
+        return (max(0.0, min(xs) - 0.04), max(0.0, min(ys) - 0.04), min(1.0, max(xs) + 0.04), min(1.0, max(ys) + 0.04))
+
+    @staticmethod
+    def compute_frame_signature(image_bgr: Any) -> str | None:
+        try:
+            import cv2, numpy as np
+            gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY) if len(image_bgr.shape) == 3 else image_bgr
+            small = cv2.resize(gray, (16, 16), interpolation=cv2.INTER_AREA)
+            norm = (small.astype(np.float32) / 255.0).flatten()
+            return ",".join(f"{v:.3f}" for v in norm)
+        except Exception:
+            return None
+
+    def detect_camera_shift(self, image_bgr: Any, threshold: float = 0.24) -> tuple[bool, float]:
+        if not self.reference_signature:
+            return False, 0.0
+        curr = self.compute_frame_signature(image_bgr)
+        if not curr:
+            return False, 0.0
+        try:
+            a = [float(x) for x in self.reference_signature.split(",")]
+            b = [float(x) for x in curr.split(",")]
+            if len(a) != len(b) or not a:
+                return False, 0.0
+            mad = sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+            return mad >= threshold, round(mad, 4)
+        except Exception:
+            return False, 0.0
 
 
 class DoorwayObserver:
