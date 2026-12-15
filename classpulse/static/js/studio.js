@@ -1,0 +1,519 @@
+import { api } from "./api.js";
+import { initShell } from "./auth_shell.js";
+import { drawDetectionsOnCanvas, interpolateDetections, isTeacherCandidateDet, partitionDetections } from "./overlay.js";
+import { escapeHtml, formatDuration, showToast, statusBadgeHtml } from "./ui.js";
+
+let sourceMode = window.location.pathname.includes("/live-feed")
+  ? "live_feed"
+  : window.location.pathname.includes("/webcam")
+  ? "webcam"
+  : "upload";
+
+let recordings = [];
+let occurrences = [];
+let selectedRec = null;
+let sessionId = null;
+let detectionsTimeline = [];
+let currentDetections = [];
+let playbackMode = "original";
+let annotatedReady = false;
+let liveConn = null; // WebSocket or EventSource
+let wcStream = null;
+let wcTimer = null;
+let stickyTrackId = null;
+let rafId = null;
+
+const videoEl = document.getElementById("cp-video-el");
+const imgEl = document.getElementById("cp-img-el");
+const overlayCanvas = document.getElementById("cp-overlay-canvas");
+
+function clearOverlay() {
+  const ctx = overlayCanvas.getContext("2d");
+  ctx?.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+}
+
+function closeLiveConn() {
+  if (liveConn) {
+    try {
+      liveConn.close();
+    } catch {
+      // ignore
+    }
+    liveConn = null;
+  }
+}
+
+function updateOverview(dets = [], snapshot = null) {
+  const { primary } = partitionDetections(dets, stickyTrackId);
+  if (primary?.track_id !== undefined && primary?.track_id !== null) {
+    stickyTrackId = primary.track_id;
+  }
+  const candCount = dets.filter(isTeacherCandidateDet).length;
+  document.getElementById("cp-ov-people").textContent = String(dets.length);
+  document.getElementById("cp-ov-cand").textContent = String(candCount);
+  if (snapshot) {
+    const pct = snapshot.progress !== undefined && snapshot.progress !== null ? `${Math.round(Number(snapshot.progress) * 100)}%` : "—";
+    document.getElementById("cp-ov-prog").textContent = snapshot.lifecycle === "COMPLETED" ? "100%" : pct;
+    const dur = snapshot.duration ?? selectedRec?.duration_seconds;
+    const elapsed = snapshot.elapsed ?? videoEl.currentTime ?? 0;
+    document.getElementById("cp-ov-time").textContent = dur ? `${Math.round(elapsed)}s / ${Math.round(dur)}s` : `${Math.round(elapsed)}s`;
+    const inf = snapshot.performance?.inference_fps;
+    document.getElementById("cp-ov-fps").textContent = inf ? `${Number(inf).toFixed(2)} / native` : "— / native";
+    document.getElementById("cp-ov-health").innerHTML = statusBadgeHtml(snapshot.frame?.camera_health || "healthy");
+    document.getElementById("cp-role-badge").innerHTML = statusBadgeHtml(
+      primary?.role_confirmed ? "confirmed" : candCount > 0 ? "temporarily_uncertain" : "uncertain",
+      primary?.role_confirmed ? "Detected teacher" : candCount > 0 ? "Primary candidate" : "No candidate"
+    );
+  }
+}
+
+function enableExports(sid) {
+  if (!sid) return;
+  document.getElementById("cp-exp-report").disabled = false;
+  document.getElementById("cp-exp-mp4").disabled = sourceMode !== "upload";
+  ["pdf", "csv", "json"].forEach((ext) => {
+    const a = document.getElementById(`cp-dl-${ext}`);
+    a.href = `/api/monitor/${encodeURIComponent(sid)}/report.${ext}`;
+    a.style.pointerEvents = "auto";
+    a.style.opacity = "1";
+  });
+}
+
+function renderSyncLoop() {
+  if (sourceMode === "upload" && videoEl.style.display !== "none" && playbackMode === "original") {
+    const t = videoEl.currentTime || 0;
+    const dets = interpolateDetections(detectionsTimeline, t);
+    currentDetections = dets;
+    drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId });
+    document.getElementById("cp-ov-people").textContent = String(dets.length);
+    document.getElementById("cp-ov-cand").textContent = String(dets.filter(isTeacherCandidateDet).length);
+    if (selectedRec?.duration_seconds) {
+      document.getElementById("cp-ov-time").textContent = `${Math.round(t)}s / ${Math.round(selectedRec.duration_seconds)}s`;
+    }
+  } else if (sourceMode !== "upload" && imgEl.style.display !== "none") {
+    drawDetectionsOnCanvas(overlayCanvas, imgEl, currentDetections, { stickyTrackId });
+  }
+  rafId = window.requestAnimationFrame(renderSyncLoop);
+}
+
+function connectStream(sid) {
+  closeLiveConn();
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${proto}//${window.location.host}/ws/monitor/${encodeURIComponent(sid)}`;
+  let usedFallback = false;
+
+  const onMessageData = (data) => {
+    if (data.event === "unauthorized") {
+      closeLiveConn();
+      showToast("Session expired. Please sign in again.", "warning");
+      window.location.replace("/login");
+      return;
+    }
+    if (data.event === "complete") {
+      closeLiveConn();
+      onSessionComplete(sid);
+      return;
+    }
+    const dets = data.detections || data.frame?.detections || [];
+    const ts = Number(data.source_timestamp ?? data.frame?.source_video_seconds ?? data.elapsed ?? 0);
+    if (sourceMode !== "upload") {
+      currentDetections = dets;
+      if (data.jpeg) {
+        imgEl.src = data.jpeg.startsWith("data:") ? data.jpeg : `data:image/jpeg;base64,${data.jpeg}`;
+        imgEl.style.display = "block";
+        document.getElementById("cp-upload-drop").style.display = "none";
+      }
+    }
+    if (ts >= 0) {
+      if (!detectionsTimeline.length || Number(detectionsTimeline[detectionsTimeline.length - 1].source_video_seconds) !== ts) {
+        detectionsTimeline.push({ source_video_seconds: ts, detections: dets });
+        if (detectionsTimeline.length > 3600) detectionsTimeline = detectionsTimeline.slice(-3600);
+      }
+    }
+    updateOverview(dets, {
+      lifecycle: data.lifecycle || "RUNNING",
+      elapsed: ts,
+      duration: data.duration ?? selectedRec?.duration_seconds,
+      progress: data.progress,
+      frame: { camera_health: data.camera_health || "healthy" },
+      performance: { inference_fps: data.processing_fps },
+    });
+  };
+
+  try {
+    const ws = new WebSocket(wsUrl);
+    liveConn = ws;
+    ws.onmessage = (e) => {
+      try {
+        onMessageData(JSON.parse(e.data));
+      } catch {
+        // ignore
+      }
+    };
+    ws.onerror = () => {
+      if (!usedFallback) {
+        usedFallback = true;
+        connectSseFallback(sid, onMessageData);
+      }
+    };
+  } catch {
+    connectSseFallback(sid, onMessageData);
+  }
+}
+
+function connectSseFallback(sid, onMessageData) {
+  closeLiveConn();
+  const es = new EventSource(api.streamUrl(sid));
+  liveConn = es;
+  es.addEventListener("frame", (e) => {
+    try {
+      onMessageData(JSON.parse(e.data));
+    } catch {
+      // ignore
+    }
+  });
+  es.addEventListener("complete", () => {
+    es.close();
+    onSessionComplete(sid);
+  });
+  es.addEventListener("unauthorized", () => {
+    es.close();
+    showToast("Session expired. Please sign in again.", "warning");
+    window.location.replace("/login");
+  });
+}
+
+async function onSessionComplete(sid) {
+  document.getElementById("cp-start-btn").style.display = "inline-flex";
+  document.getElementById("cp-stop-btn").style.display = "none";
+  try {
+    const [st, detRes] = await Promise.all([api.getMonitorStatus(sid).catch(() => null), api.getMonitorDetections(sid).catch(() => null)]);
+    if (detRes) {
+      detectionsTimeline = Array.isArray(detRes) ? detRes : detRes.frames || detRes.observations || [];
+    }
+    if (st) {
+      if (st.annotated_mp4_ready) {
+        annotatedReady = true;
+        document.getElementById("cp-playback-mode-wrap").style.display = "flex";
+      }
+      updateOverview(currentDetections, st);
+    }
+    enableExports(sid);
+    showToast("Analysis completed.", "success");
+  } catch {
+    // ignore
+  }
+}
+
+function selectRecording(rec) {
+  selectedRec = rec;
+  sessionId = null;
+  detectionsTimeline = [];
+  currentDetections = [];
+  annotatedReady = false;
+  clearOverlay();
+  document.getElementById("cp-playback-mode-wrap").style.display = "none";
+  if (!rec) {
+    videoEl.style.display = "none";
+    document.getElementById("cp-upload-drop").style.display = "grid";
+    document.getElementById("cp-start-btn").disabled = true;
+    document.getElementById("cp-stage-badge").innerHTML = "";
+    return;
+  }
+  document.getElementById("cp-upload-drop").style.display = "none";
+  imgEl.style.display = "none";
+  videoEl.style.display = "block";
+  videoEl.src = api.mediaUrl(rec.id);
+  videoEl.load();
+  document.getElementById("cp-start-btn").disabled = false;
+  document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("ready", "ready");
+  document.getElementById("cp-existing-rec").value = rec.id;
+  document.getElementById("cp-upload-rec-bar").value = rec.id;
+}
+
+function switchSource(mode) {
+  sourceMode = mode;
+  closeLiveConn();
+  clearOverlay();
+  document.querySelectorAll(".source-tab").forEach((t) => {
+    const active = t.dataset.source === mode;
+    t.classList.toggle("active", active);
+    t.setAttribute("aria-selected", String(active));
+  });
+  document.getElementById("cp-controls-upload").style.display = mode === "upload" ? "flex" : "none";
+  document.getElementById("cp-controls-live").style.display = mode === "live_feed" ? "flex" : "none";
+  document.getElementById("cp-controls-webcam").style.display = mode === "webcam" ? "flex" : "none";
+  if (mode === "upload") {
+    imgEl.style.display = "none";
+    if (!selectedRec) {
+      videoEl.style.display = "none";
+      document.getElementById("cp-upload-drop").style.display = "grid";
+    } else {
+      videoEl.style.display = "block";
+      document.getElementById("cp-upload-drop").style.display = "none";
+    }
+  } else {
+    videoEl.style.display = "none";
+    document.getElementById("cp-upload-drop").style.display = "none";
+  }
+}
+
+async function loadMetadata() {
+  try {
+    const [recRes, occRes] = await Promise.all([
+      api.listRecordings().catch(() => ({ recordings: [] })),
+      api.listOccurrences().catch(() => ({ occurrences: [] })),
+    ]);
+    recordings = (recRes.recordings || []).filter((r) => r.authorization_status === "approved");
+    occurrences = occRes.occurrences || [];
+
+    const opts = recordings.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.original_filename || r.id)}</option>`).join("");
+    document.getElementById("cp-existing-rec").innerHTML = `<option value="">Or select existing recording…</option>${opts}`;
+    document.getElementById("cp-upload-rec-bar").innerHTML = `<option value="">Select recording…</option>${opts}`;
+    document.getElementById("cp-occ-select").innerHTML =
+      `<option value="">Standalone (no lecture)</option>` +
+      occurrences.map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.subject)} (${escapeHtml(o.room_code || "")})</option>`).join("");
+  } catch {
+    // ignore
+  }
+}
+
+async function boot() {
+  const user = await initShell();
+  if (!user) return;
+  await loadMetadata();
+  switchSource(sourceMode);
+  rafId = window.requestAnimationFrame(renderSyncLoop);
+
+  document.querySelectorAll(".source-tab").forEach((t) => {
+    t.addEventListener("click", () => switchSource(t.dataset.source));
+  });
+
+  document.getElementById("cp-existing-rec").addEventListener("change", (e) => {
+    selectRecording(recordings.find((r) => r.id === e.target.value) || null);
+  });
+  document.getElementById("cp-upload-rec-bar").addEventListener("change", (e) => {
+    selectRecording(recordings.find((r) => r.id === e.target.value) || null);
+  });
+  document.getElementById("cp-new-upload-btn").addEventListener("click", () => {
+    selectRecording(null);
+  });
+
+  document.getElementById("cp-file-input").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const res = await api.uploadRecording(file);
+      await loadMetadata();
+      const rec = res.recording;
+      selectRecording(rec);
+      showToast(`Uploaded and validated ${rec.original_filename}.`, "success");
+    } catch (err) {
+      showToast(err?.message || "Upload failed.", "error");
+    }
+  });
+
+  document.getElementById("cp-folder-import-btn").addEventListener("click", async () => {
+    const folder_path = document.getElementById("cp-folder-path").value.trim();
+    const fps = Number(document.getElementById("cp-folder-fps").value || 5);
+    if (!folder_path) return;
+    try {
+      const res = await api.importFrameFolder({ folder_path, fps });
+      await loadMetadata();
+      if (res.recording) selectRecording(res.recording);
+      showToast("Frame folder imported.", "success");
+    } catch (err) {
+      showToast(err?.message || "Frame folder import failed.", "error");
+    }
+  });
+
+  document.getElementById("cp-start-btn").addEventListener("click", async () => {
+    if (!selectedRec) return;
+    try {
+      const res = await api.startMonitor({
+        source_id: selectedRec.id,
+        performance_preset: document.getElementById("cp-perf-preset").value,
+        lecture_occurrence_id: document.getElementById("cp-occ-select").value || null,
+      });
+      sessionId = res.session_id || res.id;
+      detectionsTimeline = [];
+      currentDetections = [];
+      document.getElementById("cp-start-btn").style.display = "none";
+      document.getElementById("cp-stop-btn").style.display = "inline-flex";
+      connectStream(sessionId);
+      if (videoEl.paused) videoEl.play().catch(() => {});
+    } catch (err) {
+      showToast(err?.message || "Failed to start analysis.", "error");
+    }
+  });
+
+  document.getElementById("cp-stop-btn").addEventListener("click", async () => {
+    if (!sessionId) return;
+    try {
+      await api.stopMonitor(sessionId);
+      closeLiveConn();
+      document.getElementById("cp-start-btn").style.display = "inline-flex";
+      document.getElementById("cp-stop-btn").style.display = "none";
+    } catch (err) {
+      showToast(err?.message || "Failed to stop analysis.", "error");
+    }
+  });
+
+  document.getElementById("cp-mode-orig").addEventListener("click", () => {
+    if (!selectedRec) return;
+    playbackMode = "original";
+    videoEl.src = api.mediaUrl(selectedRec.id);
+    videoEl.load();
+  });
+  document.getElementById("cp-mode-ann").addEventListener("click", () => {
+    if (!sessionId || !annotatedReady) return;
+    playbackMode = "annotated";
+    clearOverlay();
+    videoEl.src = api.annotatedMp4Url(sessionId);
+    videoEl.load();
+  });
+
+  document.getElementById("cp-fullscreen-btn").addEventListener("click", () => {
+    const box = document.getElementById("cp-stage-box");
+    if (!document.fullscreenElement) box.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.().catch(() => {});
+  });
+
+  // Live Feed controls
+  document.getElementById("cp-lf-connect").addEventListener("click", async () => {
+    const url = document.getElementById("cp-rtsp-url").value.trim();
+    const label = document.getElementById("cp-rtsp-label").value.trim() || "Classroom RTSP";
+    if (!url) return showToast("Enter an RTSP stream URL.", "warning");
+    try {
+      await api.connectLiveFeed({ stream_url: url, camera_label: label });
+      document.getElementById("cp-lf-start").disabled = false;
+      document.getElementById("cp-lf-disconnect").disabled = false;
+      showToast("RTSP feed connected.", "success");
+    } catch (err) {
+      showToast(err?.message || "Failed to connect live feed.", "error");
+    }
+  });
+  document.getElementById("cp-lf-start").addEventListener("click", async () => {
+    try {
+      const res = await api.startLiveFeed({});
+      sessionId = res.session_id || res.id;
+      document.getElementById("cp-lf-stop").disabled = false;
+      connectStream(sessionId);
+    } catch (err) {
+      showToast(err?.message || "Failed to start live detection.", "error");
+    }
+  });
+  document.getElementById("cp-lf-stop").addEventListener("click", async () => {
+    try {
+      await api.stopLiveFeed();
+      closeLiveConn();
+      enableExports(sessionId);
+      document.getElementById("cp-lf-stop").disabled = true;
+    } catch (err) {
+      showToast(err?.message || "Failed to stop live feed.", "error");
+    }
+  });
+  document.getElementById("cp-lf-disconnect").addEventListener("click", async () => {
+    try {
+      await api.disconnectLiveFeed();
+      closeLiveConn();
+      clearOverlay();
+      imgEl.style.display = "none";
+      document.getElementById("cp-lf-start").disabled = true;
+      document.getElementById("cp-lf-stop").disabled = true;
+      document.getElementById("cp-lf-disconnect").disabled = true;
+    } catch (err) {
+      showToast(err?.message || "Disconnect failed.", "error");
+    }
+  });
+
+  // Webcam controls
+  document.getElementById("cp-wc-connect").addEventListener("click", async () => {
+    try {
+      wcStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      videoEl.srcObject = wcStream;
+      videoEl.style.display = "block";
+      videoEl.play().catch(() => {});
+      document.getElementById("cp-wc-start").disabled = false;
+      document.getElementById("cp-wc-disconnect").disabled = false;
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const cams = devs.filter((d) => d.kind === "videoinput");
+      document.getElementById("cp-wc-device").innerHTML = cams
+        .map((c, i) => `<option value="${escapeHtml(c.deviceId)}">${escapeHtml(c.label || `Camera ${i + 1}`)}</option>`)
+        .join("");
+      showToast("Webcam connected.", "success");
+    } catch (err) {
+      showToast(err?.message || "Camera permission denied or unavailable.", "error");
+    }
+  });
+  document.getElementById("cp-wc-start").addEventListener("click", async () => {
+    try {
+      const res = await api.startWebcam({ camera_label: "Local Webcam" });
+      sessionId = res.session_id || res.id;
+      document.getElementById("cp-wc-stop").disabled = false;
+      connectStream(sessionId);
+      const cap = document.createElement("canvas");
+      wcTimer = window.setInterval(() => {
+        if (!wcStream || videoEl.videoWidth <= 0) return;
+        cap.width = videoEl.videoWidth;
+        cap.height = videoEl.videoHeight;
+        cap.getContext("2d").drawImage(videoEl, 0, 0);
+        cap.toBlob((blob) => {
+          if (blob) api.pushWebcamFrame(blob, Date.now() / 1000).catch(() => {});
+        }, "image/jpeg", 0.75);
+      }, 200);
+    } catch (err) {
+      showToast(err?.message || "Failed to start webcam detection.", "error");
+    }
+  });
+  document.getElementById("cp-wc-stop").addEventListener("click", async () => {
+    window.clearInterval(wcTimer);
+    try {
+      await api.stopWebcam();
+      closeLiveConn();
+      enableExports(sessionId);
+      document.getElementById("cp-wc-stop").disabled = true;
+    } catch (err) {
+      showToast(err?.message || "Stop failed.", "error");
+    }
+  });
+  document.getElementById("cp-wc-disconnect").addEventListener("click", () => {
+    window.clearInterval(wcTimer);
+    closeLiveConn();
+    wcStream?.getTracks().forEach((t) => t.stop());
+    wcStream = null;
+    videoEl.srcObject = null;
+    videoEl.style.display = "none";
+    clearOverlay();
+    document.getElementById("cp-wc-start").disabled = true;
+    document.getElementById("cp-wc-stop").disabled = true;
+    document.getElementById("cp-wc-disconnect").disabled = true;
+  });
+
+  // Export report & MP4
+  document.getElementById("cp-exp-mp4").addEventListener("click", async () => {
+    if (!sessionId) return;
+    try {
+      const res = await api.exportAnnotatedMp4(sessionId);
+      annotatedReady = true;
+      document.getElementById("cp-playback-mode-wrap").style.display = "flex";
+      showToast("Annotated MP4 generated.", "success");
+      if (res.url) window.open(res.url, "_blank");
+    } catch (err) {
+      showToast(err?.message || "Export failed.", "error");
+    }
+  });
+  document.getElementById("cp-exp-report").addEventListener("click", async () => {
+    if (!sessionId) return;
+    try {
+      const rep = await api.getAnalysisReport(sessionId);
+      document.getElementById("cp-rm-rep-body").innerHTML = `<pre class="mono" style="white-space:pre-wrap;font-size:0.78rem;margin:0;">${escapeHtml(JSON.stringify(rep.detection_summary || rep, null, 2))}</pre>`;
+      document.getElementById("cp-rep-modal").style.display = "flex";
+    } catch (err) {
+      showToast(err?.message || "Report not available yet.", "error");
+    }
+  });
+  document.getElementById("cp-rm-rep-close").addEventListener("click", () => (document.getElementById("cp-rep-modal").style.display = "none"));
+}
+
+boot();

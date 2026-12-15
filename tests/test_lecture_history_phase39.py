@@ -7,6 +7,7 @@ import unittest
 import uuid
 
 from fastapi.testclient import TestClient
+from tests.auth_test_helper import clear_auth_overrides, make_authenticated_client
 
 from classpulse.classroom_timetable import ClassroomRepository, TimetableRepository
 from classpulse.lecture_history import LectureHistoryRepository
@@ -100,7 +101,8 @@ class LectureHistoryPhase39Tests(unittest.TestCase):
                 orig_root = server.ROOT
                 try:
                     server.ROOT = root
-                    with TestClient(server.app) as client:
+                    self.addCleanup(clear_auth_overrides, server.app)
+                    with make_authenticated_client(server.app) as client:
                         self.assertEqual(client.get("/api/lecture-history?date=2026-12-10").status_code, 200)
                         self.assertEqual(client.get("/api/notifications").status_code, 200)
                         pdf_r = client.get("/api/lecture-history/consolidated.pdf?date=2026-12-10")

@@ -11,6 +11,7 @@ import uuid
 
 import numpy as np
 from fastapi.testclient import TestClient
+from tests.auth_test_helper import clear_auth_overrides, make_authenticated_client
 
 from classpulse.detectors import Frame, Prediction
 from classpulse.live_feed import LiveFeedManager, sanitize_stream_url, validate_stream_url
@@ -149,7 +150,8 @@ class LiveFeedPhase34Tests(unittest.TestCase):
 
                 cap = _FakeCapture(fail_after=50)
                 with patch("classpulse.live_feed._open_capture", return_value=cap):
-                    with TestClient(server.app) as client:
+                    self.addCleanup(clear_auth_overrides, server.app)
+                    with make_authenticated_client(server.app) as client:
                         r_bad = client.post("/api/live-feed/connect", json={"stream_url": "file:///etc/passwd"})
                         self.assertEqual(r_bad.status_code, 422)
 

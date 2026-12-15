@@ -7,6 +7,7 @@ import unittest
 import uuid
 
 from fastapi.testclient import TestClient
+from tests.auth_test_helper import clear_auth_overrides, make_authenticated_client
 
 from classpulse.bulk_import import (
     build_csv_bytes,
@@ -34,11 +35,6 @@ class RoutingAndImportsPhase44Tests(unittest.TestCase):
             root = Path(td)
             (root / "configs").mkdir(parents=True)
             (root / "private-data/runtime").mkdir(parents=True)
-            (root / "frontend/dist").mkdir(parents=True)
-            (root / "frontend/dist/index.html").write_text(
-                (Path(__file__).resolve().parents[1] / "frontend/dist/index.html").read_text(),
-                encoding="utf-8",
-            )
             (root / "configs/inference_profiles.json").write_text(
                 (Path(__file__).resolve().parents[1] / "configs/inference_profiles.json").read_text(),
                 encoding="utf-8",
@@ -46,12 +42,13 @@ class RoutingAndImportsPhase44Tests(unittest.TestCase):
             orig_root = server.ROOT
             try:
                 server.ROOT = root
-                with TestClient(server.app) as client:
+                self.addCleanup(clear_auth_overrides, server.app)
+                with make_authenticated_client(server.app) as client:
                     r_root = client.get("/", follow_redirects=False)
                     self.assertEqual(r_root.status_code, 307)
                     self.assertEqual(r_root.headers["location"], "/studio")
 
-                    for p in ("/studio", "/studio/upload", "/studio/live-feed", "/studio/webcam", "/classrooms", "/classrooms/c1", "/timetable", "/timetable/c1", "/reports", "/reports/history", "/reports/r1", "/lectures/o1"):
+                    for p in ("/login", "/admin/users", "/studio", "/studio/upload", "/studio/live-feed", "/studio/webcam", "/classrooms", "/classrooms/c1", "/timetable", "/timetable/c1", "/reports", "/reports/history", "/reports/r1", "/lectures/o1", "/static/js/studio.js", "/static/css/global.css"):
                         self.assertEqual(client.get(p).status_code, 200, p)
 
                     self.assertEqual(client.get("/legacy").status_code, 404)

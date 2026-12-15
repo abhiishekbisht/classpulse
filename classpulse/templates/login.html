@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Sign in — ClassPulse 1.0.0{% endblock %}
+{% block body %}
+<div class="login-shell">
+  <div class="login-card">
+    <div class="login-brand">
+      <span class="brand-mark" aria-hidden="true">&#9673;</span>
+      <div>
+        <div style="font-weight:600;font-size:1.05rem;color:var(--text);">ClassPulse Administrator</div>
+        <div style="font-size:0.8rem;color:var(--muted);">Authorized classroom monitoring access</div>
+      </div>
+    </div>
+    <div id="cp-login-root">
+      <p style="color:var(--muted);font-size:0.9rem;">Loading sign-in form…</p>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/login.js"></script>
+{% endblock %}

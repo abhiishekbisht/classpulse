@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -135,7 +135,7 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+        "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; "
         "frame-ancestors 'none'; base-uri 'self'",
     )
     if request.url.path.startswith("/api/"):
@@ -697,6 +697,53 @@ async def progressive_stream(identifier: str, request: Request, _auth: AuthConte
                 yield "event: complete\ndata: " + json.dumps(dict(lifecycle=channel.lifecycle,session_id=identifier)) + "\n\n"
                 break
     return StreamingResponse(events(),media_type="text/event-stream",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+
+
+@app.websocket("/ws/monitor/{identifier}")
+async def progressive_websocket(identifier: str, websocket: WebSocket):
+    import asyncio
+    import time
+    session_cookie = websocket.cookies.get(SESSION_COOKIE_NAME)
+    try:
+        ctx = resolve_auth_context(websocket, session_cookie)
+        if not ctx.fully_authenticated:
+            await websocket.close(code=4401)
+            return
+    except HTTPException:
+        await websocket.close(code=4401)
+        return
+    channel = monitor.channels.get(identifier) or live_feed.channels.get(identifier)
+    if channel is None:
+        await websocket.close(code=4404)
+        return
+    await websocket.accept()
+    seq = 0
+    last_recheck = time.monotonic()
+    try:
+        while True:
+            if time.monotonic() - last_recheck >= 2.0:
+                last_recheck = time.monotonic()
+                try:
+                    ctx = resolve_auth_context(websocket, session_cookie)
+                    if not ctx.fully_authenticated:
+                        await websocket.send_json({"event": "unauthorized"})
+                        await websocket.close(code=4401)
+                        return
+                except HTTPException:
+                    await websocket.send_json({"event": "unauthorized"})
+                    await websocket.close(code=4401)
+                    return
+            new_seq, frame, closed = await asyncio.to_thread(channel.next, seq)
+            if new_seq > seq and frame:
+                payload = dict(frame, event="frame", dropped_preview_frames=max(0, new_seq - seq - 1))
+                await websocket.send_json(payload)
+                seq = new_seq
+            if closed:
+                await websocket.send_json({"event": "complete", "lifecycle": channel.lifecycle, "session_id": identifier})
+                await websocket.close(code=1000)
+                return
+    except WebSocketDisconnect:
+        return
 
 
 def report_path(identifier, extension):

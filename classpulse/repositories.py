@@ -156,7 +156,7 @@ class StudioRepository:
                          completed_at=row.completed_at.isoformat() if row.completed_at else None,
                          error_message=row.error_message, created_at=row.created_at.isoformat()) for row in rows]
 
-    def observations(self, session_id: str, *, start: float = 0, end: float | None = None, limit: int = 200, target: float | None = None, tolerance: float = .75) -> list[dict]:
+    def observations(self, session_id: str, *, start: float = 0, end: float | None = None, limit: int = 200, offset: int = 0, target: float | None = None, tolerance: float = .75) -> list[dict]:
         from sqlalchemy import and_, func
         stmt = select(Observation).where(Observation.analysis_session_id == _sid(session_id))
         if target is not None:
@@ -167,7 +167,7 @@ class StudioRepository:
             stmt = stmt.where(Observation.elapsed_seconds >= start)
             if end is not None:
                 stmt = stmt.where(Observation.elapsed_seconds <= end)
-            stmt = stmt.order_by(Observation.elapsed_seconds).limit(max(1, min(limit, 20000)))
+            stmt = stmt.order_by(Observation.elapsed_seconds, Observation.id).offset(max(0, offset)).limit(max(1, min(limit, 20000)))
         with Session(self.engine) as db:
             return [dict(seq=r.source_frame_index, elapsed=r.elapsed_seconds, source_video_seconds=r.source_timestamp_seconds,
                          frame_width=r.width, frame_height=r.height, teacher_present=r.teacher_present,
@@ -175,6 +175,18 @@ class StudioRepository:
                          confidence_color=r.confidence_color, candidate_count=r.candidate_count,
                          role_confirmed=r.role_confirmed, observation_state=r.observation_state,
                          camera_health=r.camera_health, detections=r.detections or []) for r in db.scalars(stmt)]
+
+    def iter_observations(self, session_id: str, *, batch_size: int = 5000):
+        offset = 0
+        size = max(1, min(batch_size, 20000))
+        while True:
+            batch = self.observations(session_id, limit=size, offset=offset)
+            if not batch:
+                break
+            yield batch
+            if len(batch) < size:
+                break
+            offset += len(batch)
 
     def add_output(self, session_id: str, output_type: str, path: Path) -> None:
         checksum = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None

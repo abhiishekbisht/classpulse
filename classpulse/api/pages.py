@@ -1,20 +1,20 @@
-"""SPA page routes and compiled React frontend asset serving."""
+"""Jinja2 page routes and lightweight Vanilla JS static asset serving."""
 from __future__ import annotations
 
 import mimetypes
-from fastapi import APIRouter, HTTPException
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
 
 router = APIRouter()
 
-
-def _root():
-    from .. import server
-    return server.ROOT
+_PKG_DIR = Path(__file__).resolve().parents[1]
+_TEMPLATES = Jinja2Templates(directory=str(_PKG_DIR / "templates"))
 
 
-def _dist_dir():
-    return _root() / "frontend" / "dist"
+def _pkg_dir():
+    return _PKG_DIR
 
 
 @router.get("/")
@@ -23,31 +23,52 @@ def index():
 
 
 @router.get("/login")
+def login_page(request: Request):
+    return _TEMPLATES.TemplateResponse(request, "login.html", {"active_nav": ""})
+
+
 @router.get("/admin/users")
+def admin_users_page(request: Request):
+    return _TEMPLATES.TemplateResponse(request, "admin_users.html", {"active_nav": "admin"})
+
+
 @router.get("/studio")
 @router.get("/studio/upload")
 @router.get("/studio/live-feed")
 @router.get("/studio/webcam")
+def studio_page(request: Request):
+    return _TEMPLATES.TemplateResponse(request, "studio.html", {"active_nav": "studio"})
+
+
 @router.get("/classrooms")
 @router.get("/classrooms/{item_id}")
+def classrooms_page(request: Request, item_id: str | None = None):
+    return _TEMPLATES.TemplateResponse(request, "classrooms.html", {"active_nav": "classrooms", "item_id": item_id})
+
+
 @router.get("/timetable")
 @router.get("/timetable/{item_id}")
+def timetable_page(request: Request, item_id: str | None = None):
+    return _TEMPLATES.TemplateResponse(request, "timetable.html", {"active_nav": "timetable", "item_id": item_id})
+
+
 @router.get("/reports")
 @router.get("/reports/history")
 @router.get("/reports/{item_id}")
 @router.get("/lectures/{item_id}")
-def studio_spa(item_id: str | None = None):
-    dist_index = _dist_dir() / "index.html"
-    if dist_index.is_file():
-        return FileResponse(dist_index)
-    raise HTTPException(503, "Compiled frontend bundle not found. Run `npm run build` in frontend/.")
+def reports_page(request: Request, item_id: str | None = None):
+    return _TEMPLATES.TemplateResponse(request, "reports.html", {"active_nav": "reports", "item_id": item_id})
 
 
-@router.get("/assets/{asset_path:path}")
-def dist_asset(asset_path: str):
-    assets_root = (_dist_dir() / "assets").resolve()
-    target = (assets_root / asset_path).resolve()
-    if not str(target).startswith(str(assets_root)) or not target.is_file():
-        raise HTTPException(404, "Asset not found")
+@router.get("/static/{asset_path:path}")
+def static_asset(asset_path: str):
+    static_root = (_PKG_DIR / "static").resolve()
+    target = (static_root / asset_path).resolve()
+    if not str(target).startswith(str(static_root)) or not target.is_file():
+        raise HTTPException(404, "Static asset not found")
     media_type, _ = mimetypes.guess_type(str(target))
+    if target.suffix == ".js":
+        media_type = "application/javascript"
+    elif target.suffix == ".css":
+        media_type = "text/css"
     return FileResponse(target, media_type=media_type or "application/octet-stream")

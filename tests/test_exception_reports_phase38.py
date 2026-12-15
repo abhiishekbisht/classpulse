@@ -7,6 +7,7 @@ import unittest
 import uuid
 
 from fastapi.testclient import TestClient
+from tests.auth_test_helper import clear_auth_overrides, make_authenticated_client
 
 from classpulse.classroom_timetable import ClassroomRepository, TimetableRepository
 from classpulse.exception_reports import ExceptionReportRepository
@@ -116,7 +117,8 @@ class ExceptionReportsPhase38Tests(unittest.TestCase):
                 orig_root = server.ROOT
                 try:
                     server.ROOT = root
-                    with TestClient(server.app) as client:
+                    self.addCleanup(clear_auth_overrides, server.app)
+                    with make_authenticated_client(server.app) as client:
                         r_list = client.get("/api/exception-reports?violation_code=late_start")
                         self.assertEqual(r_list.status_code, 200)
                         rep_id = next(r["id"] for r in r_list.json()["reports"] if r["lecture_occurrence_id"] == oid)

@@ -1,0 +1,9 @@
+{
+  "baseline_commit": "e0564ee",
+  "tracked_files": 308,
+  "source_files": 131,
+  "source_bytes": 2447866,
+  "source_lines": 28027,
+  "python_requirement_lines": 16,
+  "measurement_rule": "All tracked files; source extensions .py .js .jsx .ts .tsx .css .html; literal bytes and splitlines from Git objects, including tracked bundles. Requirement count is nonblank, noncomment, non-option lines in root requirements*.txt."
+}

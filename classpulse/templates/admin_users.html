@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Administrators — ClassPulse 1.0.0{% endblock %}
+{% block content %}
+<div class="page-wrap" style="display:grid;gap:16px;">
+  <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+    <div>
+      <h1 style="margin:0;font-size:1.25rem;">Administrator Accounts</h1>
+      <p style="margin:4px 0 0;color:var(--muted);font-size:0.875rem;">
+        Manage administrator accounts, roles, MFA status, and security audit history.
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn btn-sm btn-primary" id="cp-tab-accounts">Accounts (<span id="cp-accounts-count">0</span>)</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="cp-tab-audit">Security Audit (<span id="cp-audit-count">0</span>)</button>
+      <button type="button" class="btn btn-sm btn-primary" id="cp-new-admin-btn">+ New Administrator</button>
+    </div>
+  </div>
+  <div id="cp-admin-content" class="panel" style="overflow-x:auto;padding:16px;">Loading…</div>
+</div>
+
+<div class="modal-backdrop" id="cp-create-admin-modal" style="display:none;" role="dialog" aria-modal="true">
+  <form class="modal-panel" id="cp-create-admin-form" style="max-width:460px;">
+    <div class="modal-head">
+      <h2 style="margin:0;font-size:1rem;">Create Administrator</h2>
+      <button type="button" class="btn-icon" id="cp-ca-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body" style="display:grid;gap:12px;">
+      <div class="notice-banner notice-banner--error" id="cp-ca-err" style="display:none;" role="alert"></div>
+      <div class="form-field">
+        <label for="new-admin-id">Administrator ID</label>
+        <input id="new-admin-id" type="text" placeholder="e.g. operator_01" required />
+      </div>
+      <div class="form-field">
+        <label for="new-display-name">Display Name</label>
+        <input id="new-display-name" type="text" placeholder="e.g. Academic Coordinator" required />
+      </div>
+      <div class="form-field">
+        <label for="new-role">Role</label>
+        <select id="new-role">
+          <option value="admin">admin (Operational access)</option>
+          <option value="super_admin">super_admin (Full security &amp; user management)</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="new-temp-pw">Temporary Password (min 15 characters)</label>
+        <input id="new-temp-pw" type="password" minlength="15" maxlength="128" required />
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost" id="cp-ca-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="cp-ca-submit">Create Account</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/admin_users.js"></script>
+{% endblock %}

@@ -202,11 +202,14 @@ class SpatialIntelligenceTests(unittest.TestCase):
         self.assertTrue(cal.in_teaching_zone((.30,.08)))
 
     def test_calibration_api_does_not_serve_example_geometry_as_active(self):
-        from classpulse import server
-        with TemporaryDirectory() as tmp, patch.object(server,"ROOT",Path(tmp)):
-            result=server.get_calibration()
-        self.assertFalse(result["configured"])
-        self.assertNotIn("teaching_zone",result)
+        import uuid
+        from classpulse.classroom_timetable import ClassroomRepository
+        repo = ClassroomRepository()
+        room = repo.create_classroom(room_code=f"CAL-{uuid.uuid4().hex[:6]}", department="Test")
+        try:
+            self.assertIsNone(room["calibration"])
+        finally:
+            repo.delete_classroom(room["id"])
 
     def test_spatial_elapsed_zone_occupancy_transitions_distance_and_occlusion(self):
         cal=CameraCalibration.from_dict(room_config())

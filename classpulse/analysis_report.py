@@ -8,23 +8,67 @@ from xml.sax.saxutils import escape
 from .repositories import StudioRepository
 
 
+def observation_timeline(rows, duration, step):
+    """Credit each sample for at most one sampling interval; preserve missing time."""
+    timeline = []
+    cursor = 0.0
+    for index, row in enumerate(rows):
+        start = min(duration, max(cursor, float(row.get('source_video_seconds') or 0)))
+        if start > cursor:
+            timeline.append(dict(start=cursor, end=start, state='no_data'))
+        next_start = float(rows[index+1].get('source_video_seconds') or 0) if index+1 < len(rows) else duration
+        end = min(duration, max(start, next_start), start + step)
+        state = ('no_data' if row.get('camera_health') == 'no_data' else
+                 'model_supported_role' if row.get('role_confirmed') else 'uncertain')
+        if end > start:
+            timeline.append(dict(start=start, end=end, state=state))
+        cursor = end
+    if cursor < duration:
+        timeline.append(dict(start=cursor, end=duration, state='no_data'))
+    return timeline
+
+
 def generate_report(root, identifier, channel=None):
     repo = StudioRepository()
     snapshot = repo.analysis_snapshot(identifier)
     if not snapshot:
         raise ValueError('Analysis session not found')
     recording = repo.get_recording(snapshot['source_id']) if snapshot.get('source_id') else None
-    rows = repo.observations(identifier,limit=20000)
     total = repo.observation_count(identifier)
-    if total > len(rows):
-        raise ValueError('Report requires pagination for sessions exceeding 20,000 observations')
     duration = float(snapshot.get('duration',0))
     step = 1 / float(snapshot.get('performance',{}).get('configuration',{}).get('sampling_fps',5))
-    supported = sum(bool(r['role_confirmed']) for r in rows)
-    uncertain = sum(not r['role_confirmed'] and r.get('camera_health') != 'no_data' for r in rows)
-    gaps = [max(0, min(duration, float(rows[i+1].get("source_video_seconds") or 0) if i+1<len(rows) else duration)-float(r.get("source_video_seconds") or 0)) for i,r in enumerate(rows)]
-    observed_seconds = sum(g for g,r in zip(gaps,rows) if r["role_confirmed"])
-    uncertain_seconds = sum(g for g,r in zip(gaps,rows) if not r["role_confirmed"])
+    folder=Path(root)/'private-data/outputs'/identifier
+    folder.mkdir(parents=True,exist_ok=True)
+    csv_path=folder/'observations.csv'
+    rows_for_json = []
+    timeline_inputs = []
+    supported = 0
+    uncertain = 0
+    valid_observations = 0
+    person_counts = []
+    with csv_path.open('w',newline='') as out:
+        writer=csv.DictWriter(out,fieldnames=['seq','source_video_seconds','confidence','candidate_count','role_confirmed','observation_state','camera_health','detections'])
+        writer.writeheader()
+        for batch in repo.iter_observations(identifier, batch_size=5000):
+            for r in batch:
+                writer.writerow({k:json.dumps(r[k]) if k=='detections' else r.get(k) for k in writer.fieldnames})
+                if len(rows_for_json) < 20000:
+                    rows_for_json.append(r)
+                timeline_inputs.append(dict(
+                    source_video_seconds=r.get('source_video_seconds'),
+                    role_confirmed=r.get('role_confirmed'),
+                    camera_health=r.get('camera_health'),
+                ))
+                if r.get('role_confirmed'):
+                    supported += 1
+                elif r.get('camera_health') != 'no_data':
+                    uncertain += 1
+                if r.get('camera_health') != 'no_data':
+                    valid_observations += 1
+                person_counts.append(len(r.get('detections') or []))
+    timeline = observation_timeline(timeline_inputs, duration, step)
+    observed_seconds = sum(i['end']-i['start'] for i in timeline if i['state'] == 'model_supported_role')
+    uncertain_seconds = sum(i['end']-i['start'] for i in timeline if i['state'] != 'model_supported_role')
     recording_meta = (
         dict(filename=recording.original_filename, duration=recording.duration_seconds,
              width=recording.width, height=recording.height, source_fps=recording.source_fps)
@@ -50,19 +94,17 @@ def generate_report(root, identifier, channel=None):
         recording=recording_meta,
         lecture_context=snapshot.get('lecture_context'),
         lecture_punctuality=lecture_punctuality,
-        detection_summary=dict(analyzed_frames=total,valid_observations=sum(r.get('camera_health')!='no_data' for r in rows),
-            person_counts=[len(r['detections']) for r in rows],supported_role_observations=supported,
+        detection_summary=dict(analyzed_frames=total,valid_observations=valid_observations,
+            person_counts=person_counts[:20000],supported_role_observations=supported,
             uncertain_observations=uncertain,observed_role_seconds=min(duration,observed_seconds),
             role_duration_bounds_seconds=[min(duration,observed_seconds),min(duration,observed_seconds+uncertain_seconds)]),
-        timeline=[dict(start=r.get('source_video_seconds'),end=min(duration,(r.get('source_video_seconds') or 0)+gaps[i]),
-            state='no_data' if r.get('camera_health')=='no_data' else 'model_supported_role' if r['role_confirmed'] else 'uncertain') for i,r in enumerate(rows)],
+        timeline=timeline,
         model=dict(version=snapshot.get('model_version'),sha256=snapshot.get('model_sha256'),
             configuration=snapshot.get('performance',{}).get('configuration'),actual_device=snapshot.get('performance',{}).get('actual_device'),tracker=snapshot.get('tracker','anonymous temporal tracker')),
         performance=snapshot.get('performance',{}),accuracy='Not independently evaluated',
         limitations=['Model role support is not a human-reviewed teacher identity.','No timetable or attendance judgment is made.',
-            'Unknown observations are not confirmed absence.','Accuracy: Not independently evaluated.'],observations=rows)
-    folder=Path(root)/'private-data/outputs'/identifier
-    folder.mkdir(parents=True,exist_ok=True)
+            'Unknown observations are not confirmed absence.','Accuracy: Not independently evaluated.'],observations=rows_for_json,
+        observations_truncated=(total > len(rows_for_json)))
     evidence=[]
     if channel:
         for i,frame in enumerate(channel.evidence):
@@ -73,12 +115,6 @@ def generate_report(root, identifier, channel=None):
     report['evidence']=evidence
     json_path=folder/'report.json'
     json_path.write_text(json.dumps(report,indent=2))
-    csv_path=folder/'observations.csv'
-    with csv_path.open('w',newline='') as out:
-        writer=csv.DictWriter(out,fieldnames=['seq','source_video_seconds','confidence','candidate_count','role_confirmed','observation_state','camera_health','detections'])
-        writer.writeheader()
-        for r in rows:
-            writer.writerow({k:json.dumps(r[k]) if k=='detections' else r.get(k) for k in writer.fieldnames})
     from reportlab.lib import colors
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Image,Table,TableStyle

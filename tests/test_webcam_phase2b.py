@@ -4,6 +4,7 @@ import unittest
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from tests.auth_test_helper import clear_auth_overrides, make_authenticated_client
 
 from classpulse.detectors import Prediction
 from classpulse import server
@@ -63,7 +64,8 @@ class WebcamPhase2BTests(unittest.TestCase):
         self.assertEqual(st2["camera_label"], "OtherCam")
 
     def test_webcam_api_endpoints_and_single_worker_lock(self):
-        client = TestClient(server.app)
+        self.addCleanup(clear_auth_overrides, server.app)
+        client = make_authenticated_client(server.app)
         t_det = _FakeDetector(lambda f: [Prediction(f.identifier, f.timestamp, (80, 40, 200, 300), "E02", "1", "teacher", 0.88, "fake")])
         p_det = _FakeDetector(lambda f: [Prediction(f.identifier, f.timestamp, (80, 40, 200, 300), "yolo11n", "1", "person", 0.94, "fake")])
         server.webcam_manager._teacher_detector = t_det

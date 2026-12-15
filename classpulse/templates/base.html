@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}ClassPulse 1.0.0 — Classroom Monitoring{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/tokens.css" />
+  <link rel="stylesheet" href="/static/css/global.css" />
+  {% block head_extra %}{% endblock %}
+</head>
+<body>
+  {% block body %}
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" id="cp-mobile-menu-btn" class="btn btn-ghost btn-icon mobile-menu-btn" aria-label="Open navigation menu">
+          &#9776;
+        </button>
+        <a href="/studio" class="brand-link">
+          <span class="brand-mark" aria-hidden="true">&#9673;</span>
+          <span>ClassPulse</span>
+          <span class="brand-version" id="cp-version-tag">1.0.0</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a href="/studio" class="nav-link {% if active_nav == 'studio' %}active{% endif %}">Studio</a>
+          <a href="/classrooms" class="nav-link {% if active_nav == 'classrooms' %}active{% endif %}">Classrooms</a>
+          <a href="/timetable" class="nav-link {% if active_nav == 'timetable' %}active{% endif %}">Timetable</a>
+          <a href="/reports" class="nav-link {% if active_nav == 'reports' %}active{% endif %}">Reports</a>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <span class="badge hide-sm" id="cp-engine-badge">
+          <span class="badge-dot"></span>
+          <span class="mono" id="cp-engine-label">Connecting…</span>
+        </span>
+        <button type="button" class="btn btn-sm" id="cp-alerts-btn" aria-label="Notifications">
+          <span class="hide-sm">Alerts</span>
+          <span class="mono" id="cp-alerts-count">0</span>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" id="cp-about-btn" aria-label="About ClassPulse" title="System information">
+          &#9432;
+        </button>
+        <div class="profile-menu-wrap" id="cp-profile-wrap" style="display:none;">
+          <button type="button" class="btn btn-sm" id="cp-profile-btn" aria-haspopup="menu" aria-expanded="false">
+            <span class="mono" id="cp-profile-id">admin</span>
+            <span>&#9662;</span>
+          </button>
+          <div class="profile-dropdown" id="cp-profile-dropdown" role="menu" style="display:none;">
+            <div style="padding:8px 10px;border-bottom:1px solid var(--border);">
+              <div style="font-weight:600;font-size:0.85rem;" id="cp-profile-name">Administrator</div>
+              <div class="mono" style="font-size:0.75rem;color:var(--muted);" id="cp-profile-role">admin</div>
+            </div>
+            <a href="/admin/users" class="profile-menu-item" id="cp-manage-admins-link" role="menuitem" style="display:none;">
+              Manage Administrators
+            </a>
+            <button type="button" class="profile-menu-item" id="cp-open-pw-btn" role="menuitem">
+              Change Password
+            </button>
+            <button type="button" class="profile-menu-item" id="cp-open-mfa-btn" role="menuitem">
+              Security &amp; MFA (<span id="cp-mfa-state">Off</span>)
+            </button>
+            <button type="button" class="profile-menu-item profile-menu-item--danger" id="cp-signout-btn" role="menuitem">
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-container" id="cp-main">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <!-- Mobile Navigation Drawer -->
+  <div class="modal-backdrop" id="cp-mobile-drawer" style="display:none;justify-content:flex-start;">
+    <div class="modal-panel" style="width:min(300px,85vw);height:100%;border-radius:0;display:flex;flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <h2 style="margin:0;font-size:1rem;">Navigation</h2>
+          <div style="font-size:0.78rem;color:var(--muted);">ClassPulse 1.0.0</div>
+        </div>
+        <button type="button" class="btn-icon" id="cp-mobile-close" aria-label="Close navigation">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:8px;flex:1;">
+        <a href="/studio" class="nav-link {% if active_nav == 'studio' %}active{% endif %}">Studio</a>
+        <a href="/classrooms" class="nav-link {% if active_nav == 'classrooms' %}active{% endif %}">Classrooms</a>
+        <a href="/timetable" class="nav-link {% if active_nav == 'timetable' %}active{% endif %}">Timetable</a>
+        <a href="/reports" class="nav-link {% if active_nav == 'reports' %}active{% endif %}">Reports</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alerts Drawer -->
+  <div class="modal-backdrop" id="cp-alerts-drawer" style="display:none;justify-content:flex-end;">
+    <div class="modal-panel" style="width:min(420px,92vw);height:100%;border-radius:0;display:flex;flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <h2 style="margin:0;font-size:1rem;">Notifications</h2>
+          <div style="font-size:0.78rem;color:var(--muted);">Provisional exceptions, camera interruptions, and system events</div>
+        </div>
+        <button type="button" class="btn-icon" id="cp-alerts-close" aria-label="Close notifications">&times;</button>
+      </div>
+      <div class="modal-body" id="cp-alerts-body" style="overflow-y:auto;flex:1;"></div>
+    </div>
+  </div>
+
+  <!-- About Dialog -->
+  <div class="modal-backdrop" id="cp-about-modal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-panel" style="max-width:480px;">
+      <div class="modal-head">
+        <div>
+          <h2 style="margin:0;font-size:1rem;">ClassPulse 1.0.0</h2>
+          <div style="font-size:0.78rem;color:var(--muted);">Classroom Computer-Vision Monitoring &amp; Punctuality Intelligence</div>
+        </div>
+        <button type="button" class="btn-icon" id="cp-about-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="cp-about-body" style="display:grid;gap:10px;font-size:13px;"></div>
+    </div>
+  </div>
+
+  <!-- Change Password Dialog -->
+  <div class="modal-backdrop" id="cp-pw-modal" style="display:none;" role="dialog" aria-modal="true">
+    <form class="modal-panel" id="cp-pw-form" style="max-width:440px;">
+      <div class="modal-head">
+        <h2 style="margin:0;font-size:1rem;">Change Password</h2>
+        <button type="button" class="btn-icon" id="cp-pw-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" style="display:grid;gap:12px;">
+        <div class="notice-banner notice-banner--error" id="cp-pw-err" style="display:none;" role="alert"></div>
+        <div class="form-field">
+          <label for="cp-cur-pw">Current password</label>
+          <input id="cp-cur-pw" type="password" required />
+        </div>
+        <div class="form-field">
+          <label for="cp-new-pw">New password (15–128 characters)</label>
+          <input id="cp-new-pw" type="password" minlength="15" maxlength="128" required />
+        </div>
+        <div class="form-field">
+          <label for="cp-conf-pw">Confirm new password</label>
+          <input id="cp-conf-pw" type="password" minlength="15" maxlength="128" required />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="cp-pw-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="cp-pw-submit">Update Password</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- MFA Dialog -->
+  <div class="modal-backdrop" id="cp-mfa-modal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-panel" style="max-width:460px;">
+      <div class="modal-head">
+        <h2 style="margin:0;font-size:1rem;">Two-Factor Authentication (TOTP)</h2>
+        <button type="button" class="btn-icon" id="cp-mfa-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="cp-mfa-body" style="display:grid;gap:12px;"></div>
+    </div>
+  </div>
+  {% endblock %}
+
+  <div id="cp-toast-stack" class="toast-stack" role="region" aria-label="Notifications"></div>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Classrooms — ClassPulse 1.0.0{% endblock %}
+{% block content %}
+<div class="page-wrap" style="display:grid;gap:16px;">
+  <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+    <div>
+      <h1 style="margin:0;font-size:1.25rem;">Classrooms &amp; Zone Calibration</h1>
+      <p style="margin:4px 0 0;color:var(--muted);font-size:0.875rem;">
+        Configure rooms, camera feeds, bulk CSV/XLSX imports, and normalized teaching/entrance zones.
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn btn-sm btn-ghost" id="cp-room-import-btn">Import CSV / XLSX</button>
+      <button type="button" class="btn btn-sm btn-primary" id="cp-room-add-btn">+ Add Classroom</button>
+    </div>
+  </div>
+
+  <div class="panel" style="padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+    <input id="cp-room-search" type="search" placeholder="Search room code, department, or camera…" style="flex:1;min-width:220px;" />
+    <span class="mono" style="font-size:0.8rem;color:var(--muted);" id="cp-room-count">0 rooms</span>
+  </div>
+
+  <div class="panel" style="overflow-x:auto;padding:12px;" id="cp-rooms-table-wrap">Loading classrooms…</div>
+
+  <div class="panel" id="cp-cal-section" style="display:none;padding:16px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+      <div>
+        <h2 style="margin:0;font-size:1.05rem;" id="cp-cal-title">Zone Calibration</h2>
+        <p style="margin:2px 0 0;color:var(--muted);font-size:0.82rem;">Click on the video frame to place polygon vertices (min 3 points).</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-primary" id="cp-cal-zone-teaching">Teaching Zone</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="cp-cal-zone-entrance">Entrance Zone</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="cp-cal-undo">Undo Point</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="cp-cal-clear">Clear Zone</button>
+        <button type="button" class="btn btn-sm btn-primary" id="cp-cal-save">Save Calibration</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="cp-cal-close">Close</button>
+      </div>
+    </div>
+    <div style="display:grid;gap:12px;">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <label style="font-size:0.82rem;color:var(--muted);">Reference Recording:</label>
+        <select id="cp-cal-rec-select" style="min-width:240px;"></select>
+      </div>
+      <div style="position:relative;max-width:860px;background:#090b0e;border:1px solid var(--border);border-radius:8px;overflow:hidden;">
+        <video id="cp-cal-video" style="width:100%;display:block;" muted playsinline></video>
+        <canvas id="cp-cal-canvas" style="position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Classroom Form Modal -->
+<div class="modal-backdrop" id="cp-room-modal" style="display:none;" role="dialog" aria-modal="true">
+  <form class="modal-panel" id="cp-room-form" style="max-width:480px;">
+    <div class="modal-head">
+      <h2 id="cp-room-modal-title" style="margin:0;font-size:1rem;">Add Classroom</h2>
+      <button type="button" class="btn-icon" id="cp-rm-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body" style="display:grid;gap:12px;">
+      <div class="notice-banner notice-banner--error" id="cp-rm-err" style="display:none;" role="alert"></div>
+      <div class="form-field"><label for="rm-code">Room Code</label><input id="rm-code" type="text" required placeholder="e.g. B101" /></div>
+      <div class="form-field"><label for="rm-dept">Department</label><input id="rm-dept" type="text" placeholder="e.g. Computer Science" /></div>
+      <div class="form-field"><label for="rm-cam">Camera Label</label><input id="rm-cam" type="text" placeholder="e.g. Front Ceiling Cam" /></div>
+      <div class="form-field"><label for="rm-url">RTSP Stream URL (optional)</label><input id="rm-url" type="text" placeholder="rtsp://127.0.0.1:8554/classroom" /></div>
+      <div class="form-field"><label for="rm-cred">Credential Reference (optional)</label><input id="rm-cred" type="text" placeholder="e.g. env:CAM_B101" /></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost" id="cp-rm-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="cp-rm-submit">Save Classroom</button>
+    </div>
+  </form>
+</div>
+
+<!-- Bulk Import Modal -->
+<div class="modal-backdrop" id="cp-room-imp-modal" style="display:none;" role="dialog" aria-modal="true">
+  <div class="modal-panel" style="max-width:560px;">
+    <div class="modal-head">
+      <h2 style="margin:0;font-size:1rem;">Import Classrooms (CSV / XLSX)</h2>
+      <button type="button" class="btn-icon" id="cp-ri-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body" style="display:grid;gap:12px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="/api/classrooms/import/template.csv" class="btn btn-xs btn-ghost">Download CSV Template</a>
+        <a href="/api/classrooms/import/template.xlsx" class="btn btn-xs btn-ghost">Download XLSX Template</a>
+      </div>
+      <input type="file" id="cp-ri-file" accept=".csv,.xlsx" />
+      <div id="cp-ri-preview" style="font-size:0.82rem;color:var(--muted);"></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost" id="cp-ri-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="cp-ri-commit" disabled>Commit Import</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/classrooms.js"></script>
+{% endblock %}
