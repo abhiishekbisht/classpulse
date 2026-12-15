@@ -197,6 +197,7 @@ def logout(
 @router.get("/api/auth/me")
 def get_me(auth: AuthContext = Depends(resolve_auth_context)):
     return {
+        "demo_mode": auth.user.role == "demo",
         "user": serialize_user(auth.user),
         "csrf_token": auth.session.csrf_token,
         "needs_mfa_setup": auth.needs_mfa_setup,

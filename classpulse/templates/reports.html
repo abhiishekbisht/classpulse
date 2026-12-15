@@ -1,19 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Reports &amp; History — ClassPulse 1.0.0{% endblock %}
 {% block content %}
-<div class="page-wrap" style="display:grid;gap:16px;">
-  <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+<div class="page-wrap">
+  <div class="page-header">
     <div>
-      <h1 style="margin:0;font-size:1.25rem;">Exception Reports &amp; Lecture History</h1>
-      <p style="margin:4px 0 0;color:var(--muted);font-size:0.875rem;">
-        Provisional Class Start Reports, Early End Reports, lecture summaries, evidence frames, and human review.
-      </p>
+      <h1>Exception Reports &amp; Lecture History</h1>
+      <p>Provisional Class Start Reports, Early End Reports, lecture summaries, evidence frames, and human review.</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <button type="button" class="btn btn-sm btn-primary" id="cp-rep-tab-exc">Exception Reports</button>
-      <button type="button" class="btn btn-sm btn-ghost" id="cp-rep-tab-hist">Lecture History</button>
-      <a href="/api/lecture-history/consolidated.pdf" class="btn btn-sm btn-ghost">Consolidated PDF</a>
-      <a href="/api/lecture-history/consolidated.csv" class="btn btn-sm btn-ghost">Consolidated CSV</a>
+      <button type="button" class="btn btn-sm" id="cp-rep-tab-hist">Lecture History</button>
+      <a href="/api/lecture-history/consolidated.pdf" class="btn btn-sm">Consolidated PDF</a>
+      <a href="/api/lecture-history/consolidated.csv" class="btn btn-sm">Consolidated CSV</a>
     </div>
   </div>
 

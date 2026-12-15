@@ -21,7 +21,7 @@ from .api.classrooms import router as classrooms_router
 from .api.pages import router as pages_router
 from .api.reports import router as reports_router
 from .api.timetable import router as timetable_router
-from .auth import AuthContext, require_admin, resolve_auth_context
+from .auth import AuthContext, is_demo_mode_enabled, require_admin, resolve_auth_context
 from .core.config import (
     ALLOWED_HOSTS,
     APP_NAME,
@@ -80,8 +80,23 @@ def _model_health():
         return {"status": "degraded", "issues": [str(exc)], "profile": "hybrid_g"}
 
 
+def _verify_demo_loopback_bind() -> None:
+    if not is_demo_mode_enabled():
+        return
+    import sys
+    for i, arg in enumerate(sys.argv):
+        host = None
+        if arg == "--host" and i + 1 < len(sys.argv):
+            host = sys.argv[i + 1]
+        elif arg.startswith("--host="):
+            host = arg.split("=", 1)[1]
+        if host and host.strip().lower() not in {"127.0.0.1", "localhost", "::1", "[::1]"}:
+            raise RuntimeError(f"CLASSPULSE_DEMO_MODE refuses non-loopback host binding: {host}")
+
+
 @asynccontextmanager
 async def lifespan(app):
+    _verify_demo_loopback_bind()
     runtime = ROOT / "private-data/runtime"
     runtime.mkdir(parents=True, exist_ok=True)
     with (runtime / "studio.lock").open("a") as lease:

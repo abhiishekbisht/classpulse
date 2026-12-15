@@ -2,6 +2,7 @@ import { api } from "./api.js";
 import { escapeHtml, formatDateTime, showToast, statusBadgeHtml } from "./ui.js";
 
 let currentUser = null;
+let isDemoMode = false;
 let currentHealth = null;
 let currentNotifications = [];
 
@@ -9,6 +10,7 @@ export async function initShell() {
   try {
     await api.ensureCsrf();
     const me = await api.me();
+    isDemoMode = Boolean(me?.demo_mode || me?.user?.role === "demo");
     if (!me?.fully_authenticated || !me?.user) {
       const next = encodeURIComponent(window.location.pathname + window.location.search);
       window.location.replace(`/login?next=${next}`);
@@ -22,7 +24,9 @@ export async function initShell() {
   }
 
   bindTopbarEvents();
-  renderProfile();
+  if (!isDemoMode) {
+    renderProfile();
+  }
   await refreshSystemStatus();
   window.setInterval(refreshSystemStatus, 15000);
   return currentUser;
@@ -34,7 +38,7 @@ export function getCurrentUser() {
 
 function renderProfile() {
   const wrap = document.getElementById("cp-profile-wrap");
-  if (!wrap || !currentUser) return;
+  if (!wrap || !currentUser || isDemoMode) return;
   wrap.style.display = "block";
   document.getElementById("cp-profile-id").textContent = currentUser.admin_id;
   document.getElementById("cp-profile-name").textContent = currentUser.display_name;
@@ -59,7 +63,7 @@ export async function refreshSystemStatus() {
     if (badge && label) {
       if (health) {
         badge.className = `badge hide-sm ${health.status === "ready" ? "badge-success" : ""}`;
-        label.textContent = `${health.status === "ready" ? "Engine ready" : health.status} (${health.requested_device || "mps"})`;
+        label.textContent = `${health.status === "ready" ? "Engine ready" : health.status} · ${(health.requested_device || "mps").toUpperCase()}`;
       } else {
         badge.className = "badge hide-sm badge-danger";
         label.textContent = "Backend offline";
@@ -94,13 +98,13 @@ function bindTopbarEvents() {
       body.innerHTML = currentNotifications
         .map(
           (n) => `
-          <div style="padding:12px;border-radius:var(--radius-sm);border:1px solid var(--border-subtle);background:var(--bg-inset);margin-bottom:10px;display:grid;gap:6px;">
+          <div style="padding:12px;border-radius:var(--radius-md);border:1px solid var(--border-subtle);background:var(--bg-inset);margin-bottom:10px;display:grid;gap:6px;">
             <div style="display:flex;justify-content:space-between;gap:8px;">
-              <strong style="font-size:13px;">${escapeHtml(n.title || n.event_type || "Alert")}</strong>
+              <strong style="font-size:0.88rem;">${escapeHtml(n.title || n.event_type || "Alert")}</strong>
               ${statusBadgeHtml(n.severity || n.status || "warning")}
             </div>
-            <p style="font-size:12px;color:var(--text-secondary);margin:0;">${escapeHtml(n.message || n.summary || "Review required in Reports.")}</p>
-            <span class="mono" style="font-size:11px;color:var(--text-muted);">${escapeHtml(formatDateTime(n.created_at || n.timestamp))}</span>
+            <p style="font-size:0.82rem;color:var(--text-secondary);margin:0;">${escapeHtml(n.message || n.summary || "Review required in Reports.")}</p>
+            <span class="num" style="font-size:0.75rem;color:var(--muted);">${escapeHtml(formatDateTime(n.created_at || n.timestamp))}</span>
           </div>`
         )
         .join("");
@@ -118,11 +122,11 @@ function bindTopbarEvents() {
   document.getElementById("cp-about-btn")?.addEventListener("click", () => {
     const h = currentHealth || {};
     document.getElementById("cp-about-body").innerHTML = `
-      <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Vision Pipeline</span><span class="mono">${escapeHtml(h.profile || "hybrid_g")} · E02 + YOLO11n + ByteTrack</span></div>
-      <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Selected Model</span><span class="mono">${escapeHtml(h.selected_model || "teacher_yolo11n_E02_recovered_v1")}</span></div>
-      <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Database</span><span class="mono">${escapeHtml(h.database || "PostgreSQL")} (${escapeHtml(h.database_status || "unknown")})</span></div>
-      <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-secondary);">Compute Device</span><span class="mono">${escapeHtml(h.requested_device || "mps")}</span></div>
-      <p style="font-size:12px;color:var(--text-secondary);margin-top:6px;line-height:1.5;">
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Vision Pipeline</span><span class="mono">${escapeHtml(h.profile || "hybrid_g")} · E02 + YOLO11n + ByteTrack</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Selected Model</span><span class="mono">${escapeHtml(h.selected_model || "teacher_yolo11n_E02_recovered_v1")}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Database</span><span class="mono">${escapeHtml(h.database || "PostgreSQL")} (${escapeHtml(h.database_status || "unknown")})</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Compute Device</span><span class="mono">${escapeHtml(h.requested_device || "mps")}</span></div>
+      <p style="font-size:0.82rem;color:var(--muted);margin-top:6px;line-height:1.5;">
         Model detections and punctuality flags are provisional observations requiring authorized human review. Timetable faculty names are metadata only and do not represent biometric or facial identity verification.
       </p>
     `;
@@ -131,6 +135,8 @@ function bindTopbarEvents() {
   document.getElementById("cp-about-close")?.addEventListener("click", () => {
     aboutModal.style.display = "none";
   });
+
+  if (isDemoMode) return;
 
   const profileBtn = document.getElementById("cp-profile-btn");
   const profileDrop = document.getElementById("cp-profile-dropdown");
@@ -200,7 +206,7 @@ function bindTopbarEvents() {
     mfaModal.style.display = "flex";
     if (currentUser?.mfa_enabled) {
       body.innerHTML = `
-        <p style="margin:0;font-size:13px;">TOTP MFA is enabled for <span class="mono">${escapeHtml(currentUser.admin_id)}</span>.</p>
+        <p style="margin:0;font-size:0.88rem;">TOTP MFA is enabled for <span class="mono">${escapeHtml(currentUser.admin_id)}</span>.</p>
         <div style="display:flex;justify-content:flex-end;">
           <button type="button" class="btn btn-primary" id="cp-mfa-done">Close</button>
         </div>
@@ -211,16 +217,13 @@ function bindTopbarEvents() {
     try {
       const enroll = await api.mfaEnroll();
       body.innerHTML = `
-        <div style="padding:10px;border-radius:8px;border:1px solid var(--border);font-size:12px;">
+        <div style="padding:10px;border-radius:var(--radius-md);border:1px solid var(--border);font-size:0.8rem;">
           <div style="color:var(--muted);margin-bottom:4px;">Base32 Secret</div>
           <div class="mono" style="word-break:break-all;">${escapeHtml(enroll.secret)}</div>
         </div>
         <form id="cp-mfa-enroll-form" style="display:grid;gap:12px;">
           <div class="notice-banner notice-banner--error" id="cp-mfa-err" style="display:none;" role="alert"></div>
-          <div class="form-field">
-            <label for="cp-mfa-code-in">6-digit authenticator code</label>
-            <input id="cp-mfa-code-in" type="text" inputmode="numeric" placeholder="123456" required />
-          </div>
+          <div class="form-field"><label for="cp-mfa-code-in">6-digit authenticator code</label><input id="cp-mfa-code-in" type="text" inputmode="numeric" placeholder="123456" required /></div>
           <div style="display:flex;justify-content:flex-end;gap:8px;">
             <button type="button" class="btn btn-ghost" id="cp-mfa-cancel">Cancel</button>
             <button type="submit" class="btn btn-primary">Enable MFA</button>
@@ -239,8 +242,8 @@ function bindTopbarEvents() {
           showToast("Two-factor authentication verified.", "success");
           if (Array.isArray(res.recovery_codes)) {
             body.innerHTML = `
-              <p style="margin:0;font-size:13px;color:var(--text-secondary);">Save these single-use recovery codes securely. They will not be shown again.</p>
-              <div class="mono" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px;">
+              <p style="margin:0;font-size:0.86rem;color:var(--muted);">Save these single-use recovery codes securely. They will not be shown again.</p>
+              <div class="mono" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                 ${res.recovery_codes.map((c) => `<div>${escapeHtml(c)}</div>`).join("")}
               </div>
               <button type="button" class="btn btn-primary" id="cp-mfa-done">Done</button>

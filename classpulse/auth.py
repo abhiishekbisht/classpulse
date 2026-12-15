@@ -15,12 +15,14 @@ import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from cryptography.fernet import Fernet
+from urllib.parse import urlparse
 from fastapi import Cookie, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import func, select
 
 from .core.config import (
     CSRF_COOKIE_NAME,
     DEV_HTTP_COOKIES,
+    LOOPBACK_HOSTS,
     RECENT_AUTH_MINUTES,
     ROOT,
     SESSION_ABSOLUTE_HOURS,
@@ -341,11 +343,66 @@ class AuthContext:
         return not self.needs_mfa_setup and not self.needs_mfa_verify and not self.needs_password_change
 
 
+def is_demo_mode_enabled() -> bool:
+    return (
+        os.environ.get("CLASSPULSE_DEMO_MODE", "0").strip() == "1"
+        and os.environ.get("CLASSPULSE_ENV", "development").lower() != "production"
+    )
+
+
+def _extract_host(raw_host: str | None) -> str:
+    if not raw_host:
+        return ""
+    host = raw_host.strip().lower()
+    if host.startswith("["):
+        end = host.find("]")
+        return host[: end + 1] if end != -1 else host
+    return host.split(":", 1)[0]
+
+
+def validate_demo_loopback_request(request: Request) -> None:
+    host = _extract_host(request.headers.get("host"))
+    if host not in LOOPBACK_HOSTS:
+        raise HTTPException(403, "Local demonstration mode is restricted to loopback hosts.")
+    origin = request.headers.get("origin")
+    if origin:
+        parsed = urlparse(origin)
+        if (parsed.hostname or "").lower() not in {"127.0.0.1", "localhost", "::1", "testserver"}:
+            raise HTTPException(403, "Cross-origin requests are blocked in demonstration mode.")
+    client_host = getattr(getattr(request, "client", None), "host", None)
+    if client_host and client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        raise HTTPException(403, "Demonstration mode accepts loopback connections only.")
+
+
+def make_demo_auth_context() -> AuthContext:
+    demo_user = AdminUser(
+        id=0,
+        admin_id="local_demo",
+        display_name="Local Demonstration",
+        role="demo",
+        password_hash="demo-disabled",
+        is_active=True,
+        must_change_password=False,
+        mfa_enabled=False,
+    )
+    demo_sess = AdminSession(
+        id="local-demo-session",
+        admin_user_id=0,
+        token_hash="local-demo",
+        csrf_token="local-demo-csrf",
+        mfa_verified=True,
+    )
+    return AuthContext(user=demo_user, session=demo_sess)
+
+
 def resolve_auth_context(
     request: Request,
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> AuthContext:
     if not session_cookie:
+        if is_demo_mode_enabled():
+            validate_demo_loopback_request(request)
+            return make_demo_auth_context()
         raise HTTPException(401, "Authentication required.")
     token_hash = _hash_token(session_cookie)
     now = utcnow()
@@ -372,6 +429,8 @@ def require_csrf(
     auth: AuthContext = Depends(resolve_auth_context),
     csrf_header: str | None = Header(default=None, alias="X-CSRF-Token"),
 ) -> AuthContext:
+    if auth.user.role == "demo":
+        return auth
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         if not csrf_header or not hmac.compare_digest(csrf_header, auth.session.csrf_token):
             raise HTTPException(403, "Invalid or missing CSRF token.")

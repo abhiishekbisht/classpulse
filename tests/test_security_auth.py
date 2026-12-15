@@ -227,6 +227,40 @@ class SecurityAuthTests(unittest.TestCase):
         )
         self.assertEqual(blocked.status_code, 429)
 
+    def test_demo_mode_loopback_restrictions_and_admin_lockdown(self) -> None:
+        from unittest.mock import patch
+        import sys
+
+        with patch.dict(os.environ, {"CLASSPULSE_DEMO_MODE": "1", "CLASSPULSE_ENV": "development"}):
+            # /login redirects straight to /studio
+            r_login = self.client.get("/login", follow_redirects=False)
+            self.assertEqual(r_login.status_code, 307)
+            self.assertEqual(r_login.headers["location"], "/studio")
+
+            # Operational access works with restricted demo principal
+            me = self.client.get("/api/auth/me")
+            self.assertEqual(me.status_code, 200)
+            self.assertTrue(me.json()["demo_mode"])
+            self.assertEqual(me.json()["user"]["role"], "demo")
+            self.assertEqual(self.client.get("/api/classrooms").status_code, 200)
+
+            # Admin account management remains strictly 403 in demo mode
+            self.assertEqual(self.client.get("/api/admin/users").status_code, 403)
+            self.assertEqual(self.client.get("/api/admin/audit-logs").status_code, 403)
+
+            # Non-loopback Origin is blocked
+            bad_origin = self.client.get("/api/classrooms", headers={"Origin": "https://evil.example.com"})
+            self.assertEqual(bad_origin.status_code, 403)
+
+            # Non-loopback bind host refuses startup
+            with patch.object(sys, "argv", ["uvicorn", "--host", "0.0.0.0"]):
+                with self.assertRaises(RuntimeError):
+                    server._verify_demo_loopback_bind()
+
+        # Production mode ignores CLASSPULSE_DEMO_MODE
+        with patch.dict(os.environ, {"CLASSPULSE_DEMO_MODE": "1", "CLASSPULSE_ENV": "production"}):
+            self.assertEqual(self.client.get("/api/classrooms").status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

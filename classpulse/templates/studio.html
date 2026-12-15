@@ -1,33 +1,37 @@
 {% extends "base.html" %}
-{% block title %}Studio — ClassPulse 1.0.0{% endblock %}
+{% block title %}Studio — ClassPulse{% endblock %}
 {% block head_extra %}
 <link rel="stylesheet" href="/static/css/studio.css" />
 {% endblock %}
 {% block content %}
-<div class="studio-wrap" style="display:grid;gap:14px;">
-  <!-- Source Selector -->
-  <div class="source-tabs" role="tablist" aria-label="Video source">
-    <button type="button" class="source-tab active" data-source="upload" role="tab" aria-selected="true">
-      <strong>Upload video</strong>
-      <span>MP4, MOV, AVI, MKV or frame folder</span>
-    </button>
-    <button type="button" class="source-tab" data-source="live_feed" role="tab" aria-selected="false">
-      <strong>Live feed</strong>
-      <span>RTSP classroom CCTV stream</span>
-    </button>
-    <button type="button" class="source-tab" data-source="webcam" role="tab" aria-selected="false">
-      <strong>Webcam</strong>
-      <span>Local MacBook camera</span>
-    </button>
+<div class="page-wrap studio-wrap">
+  <div class="page-header">
+    <div>
+      <h1>Monitoring Studio</h1>
+      <p>Analyze recorded classroom footage, live RTSP feeds, or local webcam streams with Hybrid G role intelligence.</p>
+    </div>
+    <div class="source-tabs" role="tablist" aria-label="Video source">
+      <button type="button" class="source-tab active" data-source="upload" role="tab" aria-selected="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <div><strong>Upload video</strong><span>MP4, MOV, AVI, MKV</span></div>
+      </button>
+      <button type="button" class="source-tab" data-source="live_feed" role="tab" aria-selected="false">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+        <div><strong>Live feed</strong><span>RTSP stream</span></div>
+      </button>
+      <button type="button" class="source-tab" data-source="webcam" role="tab" aria-selected="false">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <div><strong>Webcam</strong><span>Local camera</span></div>
+      </button>
+    </div>
   </div>
 
-  <!-- Main Workspace Grid -->
+  <!-- Primary Studio Grid -->
   <div class="studio-grid">
-    <!-- Video Stage -->
-    <section class="panel stage-panel" style="display:grid;gap:10px;padding:12px;">
+    <section class="panel stage-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <strong style="font-size:0.9rem;">Video preview</strong>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <strong style="font-size:0.95rem;">Video Workspace</strong>
           <span id="cp-stage-badge"></span>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
@@ -39,47 +43,57 @@
         </div>
       </div>
 
-      <div id="cp-stage-box" style="position:relative;background:#07090b;border-radius:8px;overflow:hidden;min-height:380px;display:flex;align-items:center;justify-content:center;">
-        <video id="cp-video-el" controls playsinline style="width:100%;max-height:540px;display:none;"></video>
-        <img id="cp-img-el" alt="Live stream preview" style="width:100%;max-height:540px;display:none;object-fit:contain;" />
+      <div id="cp-stage-box" class="stage-box stage-empty">
+        <video id="cp-video-el" controls playsinline style="width:100%;max-height:520px;display:none;"></video>
+        <img id="cp-img-el" alt="Live stream preview" style="width:100%;max-height:520px;display:none;object-fit:contain;" />
         <canvas id="cp-overlay-canvas" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
 
-        <div id="cp-upload-drop" style="padding:28px;text-align:center;display:grid;gap:12px;max-width:460px;">
-          <div style="font-weight:600;font-size:1rem;">Drop classroom video here</div>
-          <div style="font-size:0.82rem;color:var(--muted);">MP4, MOV, AVI, or MKV · automatically validated before inference</div>
-          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-            <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+        <div id="cp-upload-drop" class="upload-drop">
+          <div class="upload-icon-ring" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </div>
+          <div>
+            <div style="font-weight:600;font-size:1.08rem;">Drop classroom video here</div>
+            <div style="font-size:0.84rem;color:var(--muted);margin-top:4px;">Supports MP4, MOV, AVI, and MKV · validated before inference</div>
+          </div>
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;width:100%;">
+            <label class="btn btn-primary" style="cursor:pointer;">
               Choose video
               <input id="cp-file-input" type="file" accept="video/*" style="display:none;" />
             </label>
-            <select id="cp-existing-rec" style="max-width:220px;"><option value="">Or select existing recording…</option></select>
-          </div>
-          <div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap;">
-            <input id="cp-folder-path" type="text" placeholder="Local frame folder path…" style="flex:1;min-width:180px;" />
-            <input id="cp-folder-fps" type="number" value="5" min="1" max="30" style="width:64px;" />
-            <button type="button" class="btn btn-xs btn-ghost" id="cp-folder-import-btn">Import</button>
+            <select id="cp-existing-rec" style="max-width:220px;"><option value="">Select existing recording…</option></select>
           </div>
         </div>
       </div>
 
-      <!-- Bottom Source Controls -->
-      <div id="cp-controls-upload" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <select id="cp-upload-rec-bar" style="max-width:200px;"><option value="">Select recording…</option></select>
-          <button type="button" class="btn btn-sm btn-ghost" id="cp-new-upload-btn">New upload</button>
-          <select id="cp-perf-preset">
-            <option value="adaptive">Adaptive (10 FPS)</option>
-            <option value="performance">Performance (5 FPS)</option>
-            <option value="balanced">Balanced (10 FPS)</option>
-            <option value="detailed">Detailed (15 FPS)</option>
-            <option value="maximum">Maximum (30 FPS)</option>
-          </select>
-          <select id="cp-occ-select" style="max-width:200px;"><option value="">Standalone (no lecture)</option></select>
+      <!-- Source Controls -->
+      <div id="cp-controls-upload" style="display:grid;gap:10px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;flex:1;min-width:0;">
+            <select id="cp-upload-rec-bar" style="max-width:140px;"><option value="">Recording…</option></select>
+            <button type="button" class="btn btn-sm" id="cp-new-upload-btn" style="white-space:nowrap;">New upload</button>
+            <select id="cp-perf-preset" style="max-width:145px;">
+              <option value="adaptive">Adaptive (10 FPS)</option>
+              <option value="performance">Performance (5 FPS)</option>
+              <option value="balanced">Balanced (10 FPS)</option>
+              <option value="detailed">Detailed (15 FPS)</option>
+              <option value="maximum">Maximum (30 FPS)</option>
+            </select>
+            <select id="cp-occ-select" style="max-width:145px;"><option value="">Standalone (no lecture)</option></select>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+            <button type="button" class="btn btn-primary" id="cp-start-btn" disabled>Start analysis</button>
+            <button type="button" class="btn btn-danger" id="cp-stop-btn" style="display:none;">Stop</button>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;">
-          <button type="button" class="btn btn-sm btn-primary" id="cp-start-btn" disabled>Start analysis</button>
-          <button type="button" class="btn btn-sm btn-danger" id="cp-stop-btn" style="display:none;">Stop</button>
-        </div>
+        <details style="font-size:0.82rem;color:var(--muted);">
+          <summary style="cursor:pointer;font-weight:500;white-space:nowrap;">Import extracted frame folder</summary>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <input id="cp-folder-path" type="text" placeholder="Local frame folder path…" style="flex:1;min-width:200px;" />
+            <input id="cp-folder-fps" type="number" value="5" min="1" max="30" style="width:72px;" />
+            <button type="button" class="btn btn-sm" id="cp-folder-import-btn">Import frames</button>
+          </div>
+        </details>
       </div>
 
       <div id="cp-controls-live" style="display:none;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
@@ -88,7 +102,7 @@
           <input id="cp-rtsp-label" type="text" placeholder="Camera label" value="Classroom RTSP" style="width:150px;" />
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm btn-ghost" id="cp-lf-connect">Connect</button>
+          <button type="button" class="btn btn-sm" id="cp-lf-connect">Connect</button>
           <button type="button" class="btn btn-sm btn-primary" id="cp-lf-start" disabled>Start detection</button>
           <button type="button" class="btn btn-sm btn-danger" id="cp-lf-stop" disabled>Stop</button>
           <button type="button" class="btn btn-sm btn-ghost" id="cp-lf-disconnect" disabled>Disconnect</button>
@@ -98,7 +112,7 @@
       <div id="cp-controls-webcam" style="display:none;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
         <div style="display:flex;gap:8px;align-items:center;">
           <select id="cp-wc-device" style="min-width:200px;"><option value="">Default camera</option></select>
-          <button type="button" class="btn btn-sm btn-ghost" id="cp-wc-connect">Connect camera</button>
+          <button type="button" class="btn btn-sm" id="cp-wc-connect">Connect camera</button>
         </div>
         <div style="display:flex;gap:6px;">
           <button type="button" class="btn btn-sm btn-primary" id="cp-wc-start" disabled>Start detection</button>
@@ -108,42 +122,59 @@
       </div>
     </section>
 
-    <!-- Right Overview & Export Sidebar -->
-    <aside style="display:grid;gap:12px;align-content:start;">
-      <div class="panel" style="padding:14px;display:grid;gap:10px;">
+    <!-- Right Analytical Overview & Exports -->
+    <aside style="display:grid;gap:14px;align-content:start;">
+      <div class="panel" style="padding:16px;display:grid;gap:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong style="font-size:0.95rem;">Detection overview</strong>
+          <h2 style="margin:0;font-size:1.05rem;">Detection Overview</h2>
           <span id="cp-role-badge"></span>
         </div>
-        <div style="display:grid;gap:6px;font-size:0.85rem;">
-          <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">People detected</span><span class="mono" id="cp-ov-people">0</span></div>
-          <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Teacher candidates</span><span class="mono" id="cp-ov-cand">0</span></div>
-          <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Analysis progress</span><span class="mono" id="cp-ov-prog">—</span></div>
-          <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Playback time</span><span class="mono" id="cp-ov-time">—</span></div>
-          <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Inference / Preview FPS</span><span class="mono" id="cp-ov-fps">—</span></div>
+
+        <div class="metric-grid">
+          <div class="metric-tile">
+            <span class="metric-tile__label">People detected</span>
+            <span class="metric-tile__value" id="cp-ov-people">0</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-tile__label">Teacher candidates</span>
+            <span class="metric-tile__value" id="cp-ov-cand">0</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-tile__label">Analysis progress</span>
+            <span class="metric-tile__value" id="cp-ov-prog">—</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-tile__label">Processing FPS</span>
+            <span class="metric-tile__value" id="cp-ov-fps" style="font-size:1.15rem;padding-top:4px;">—</span>
+          </div>
+        </div>
+
+        <div style="display:grid;gap:8px;font-size:0.86rem;padding-top:4px;">
+          <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Playback time</span><span class="num" id="cp-ov-time">—</span></div>
           <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Camera health</span><span id="cp-ov-health"></span></div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:0.75rem;color:var(--muted);border-top:1px solid var(--border-subtle);padding-top:8px;">
-          <div><span style="color:#10B981;">&#9632;</span> Teacher &ge; 90%</div>
-          <div><span style="color:#F59E0B;">&#9632;</span> Teacher 70–89%</div>
-          <div><span style="color:#F43F5E;">&#9632;</span> Teacher &lt; 70%</div>
-          <div><span style="color:#64748B;">&#9632;</span> Secondary person</div>
+
+        <div class="legend-grid">
+          <div><span style="color:#15803D;">&#9679;</span> Teacher &ge; 90%</div>
+          <div><span style="color:#B45309;">&#9679;</span> Teacher 70–89%</div>
+          <div><span style="color:#BE123C;">&#9679;</span> Teacher &lt; 70%</div>
+          <div><span style="color:#64748B;">&#9679;</span> Secondary person</div>
         </div>
       </div>
 
-      <div class="panel" style="padding:14px;display:grid;gap:8px;">
-        <button type="button" class="btn btn-sm btn-ghost" id="cp-exp-report" disabled>View analysis report</button>
+      <div class="panel" style="padding:16px;display:grid;gap:8px;">
+        <button type="button" class="btn btn-sm" id="cp-exp-report" disabled>View analysis report</button>
         <button type="button" class="btn btn-sm btn-primary" id="cp-exp-mp4" disabled>Export annotated MP4</button>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
-          <a id="cp-dl-pdf" class="btn btn-xs btn-ghost" style="pointer-events:none;opacity:0.5;">PDF</a>
-          <a id="cp-dl-csv" class="btn btn-xs btn-ghost" style="pointer-events:none;opacity:0.5;">CSV</a>
-          <a id="cp-dl-json" class="btn btn-xs btn-ghost" style="pointer-events:none;opacity:0.5;">JSON</a>
+          <a id="cp-dl-pdf" class="btn btn-xs" style="pointer-events:none;opacity:0.45;">PDF</a>
+          <a id="cp-dl-csv" class="btn btn-xs" style="pointer-events:none;opacity:0.45;">CSV</a>
+          <a id="cp-dl-json" class="btn btn-xs" style="pointer-events:none;opacity:0.45;">JSON</a>
         </div>
       </div>
 
-      <div class="panel" id="cp-lecture-panel" style="display:none;padding:14px;gap:8px;">
-        <strong style="font-size:0.9rem;">Lecture Status</strong>
-        <div id="cp-lecture-body" style="display:grid;gap:6px;font-size:0.82rem;"></div>
+      <div class="panel" id="cp-lecture-panel" style="display:none;padding:16px;gap:8px;">
+        <h2 style="margin:0;font-size:1rem;">Lecture Status</h2>
+        <div id="cp-lecture-body" style="display:grid;gap:6px;font-size:0.84rem;"></div>
       </div>
     </aside>
   </div>
@@ -153,10 +184,10 @@
 <div class="modal-backdrop" id="cp-rep-modal" style="display:none;" role="dialog" aria-modal="true">
   <div class="modal-panel" style="max-width:680px;max-height:85vh;display:flex;flex-direction:column;">
     <div class="modal-head">
-      <h2 style="margin:0;font-size:1rem;">Session Analysis Report</h2>
+      <h2 style="margin:0;font-size:1.05rem;">Session Analysis Report</h2>
       <button type="button" class="btn-icon" id="cp-rm-rep-close" aria-label="Close">&times;</button>
     </div>
-    <div class="modal-body" id="cp-rm-rep-body" style="overflow-y:auto;display:grid;gap:10px;font-size:0.85rem;"></div>
+    <div class="modal-body" id="cp-rm-rep-body" style="overflow-y:auto;display:grid;gap:10px;"></div>
   </div>
 </div>
 {% endblock %}

@@ -122,6 +122,7 @@ function connectStream(sid) {
         imgEl.src = data.jpeg.startsWith("data:") ? data.jpeg : `data:image/jpeg;base64,${data.jpeg}`;
         imgEl.style.display = "block";
         document.getElementById("cp-upload-drop").style.display = "none";
+        document.getElementById("cp-stage-box")?.classList.remove("stage-empty");
       }
     }
     if (ts >= 0) {
@@ -216,11 +217,13 @@ function selectRecording(rec) {
   if (!rec) {
     videoEl.style.display = "none";
     document.getElementById("cp-upload-drop").style.display = "grid";
+    document.getElementById("cp-stage-box")?.classList.add("stage-empty");
     document.getElementById("cp-start-btn").disabled = true;
     document.getElementById("cp-stage-badge").innerHTML = "";
     return;
   }
   document.getElementById("cp-upload-drop").style.display = "none";
+  document.getElementById("cp-stage-box")?.classList.remove("stage-empty");
   imgEl.style.display = "none";
   videoEl.style.display = "block";
   videoEl.src = api.recordingMediaUrl(rec.id);
@@ -248,13 +251,16 @@ function switchSource(mode) {
     if (!selectedRec) {
       videoEl.style.display = "none";
       document.getElementById("cp-upload-drop").style.display = "grid";
+      document.getElementById("cp-stage-box")?.classList.add("stage-empty");
     } else {
       videoEl.style.display = "block";
       document.getElementById("cp-upload-drop").style.display = "none";
+      document.getElementById("cp-stage-box")?.classList.remove("stage-empty");
     }
   } else {
     videoEl.style.display = "none";
     document.getElementById("cp-upload-drop").style.display = "none";
+    document.getElementById("cp-stage-box")?.classList.remove("stage-empty");
   }
 }
 

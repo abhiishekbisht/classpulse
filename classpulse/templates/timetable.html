@@ -1,16 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Timetable — ClassPulse 1.0.0{% endblock %}
 {% block content %}
-<div class="page-wrap" style="display:grid;gap:16px;">
-  <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+<div class="page-wrap">
+  <div class="page-header">
     <div>
-      <h1 style="margin:0;font-size:1.25rem;">Timetable &amp; Scheduled Monitoring</h1>
-      <p style="margin:4px 0 0;color:var(--muted);font-size:0.875rem;">
-        Schedule dated lectures and recurring timetables with overlap checks and automatic monitoring.
-      </p>
+      <h1>Timetable &amp; Scheduled Monitoring</h1>
+      <p>Schedule dated lectures and recurring timetables with overlap checks and automatic monitoring.</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button type="button" class="btn btn-sm btn-ghost" id="cp-tt-import-btn">Import CSV / XLSX</button>
+      <button type="button" class="btn btn-sm" id="cp-tt-import-btn">Import CSV / XLSX</button>
       <button type="button" class="btn btn-sm btn-primary" id="cp-tt-add-btn">+ Schedule Lecture</button>
     </div>
   </div>

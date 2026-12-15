@@ -1,16 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Classrooms — ClassPulse 1.0.0{% endblock %}
 {% block content %}
-<div class="page-wrap" style="display:grid;gap:16px;">
-  <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+<div class="page-wrap">
+  <div class="page-header">
     <div>
-      <h1 style="margin:0;font-size:1.25rem;">Classrooms &amp; Zone Calibration</h1>
-      <p style="margin:4px 0 0;color:var(--muted);font-size:0.875rem;">
-        Configure rooms, camera feeds, bulk CSV/XLSX imports, and normalized teaching/entrance zones.
-      </p>
+      <h1>Classrooms &amp; Zone Calibration</h1>
+      <p>Configure rooms, camera feeds, bulk CSV/XLSX imports, and normalized teaching/entrance zones.</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button type="button" class="btn btn-sm btn-ghost" id="cp-room-import-btn">Import CSV / XLSX</button>
+      <button type="button" class="btn btn-sm" id="cp-room-import-btn">Import CSV / XLSX</button>
       <button type="button" class="btn btn-sm btn-primary" id="cp-room-add-btn">+ Add Classroom</button>
     </div>
   </div>

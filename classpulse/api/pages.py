@@ -7,6 +7,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from ..auth import is_demo_mode_enabled
+
 router = APIRouter()
 
 _PKG_DIR = Path(__file__).resolve().parents[1]
@@ -24,12 +26,16 @@ def index():
 
 @router.get("/login")
 def login_page(request: Request):
-    return _TEMPLATES.TemplateResponse(request, "login.html", {"active_nav": ""})
+    if is_demo_mode_enabled():
+        return RedirectResponse("/studio", status_code=307)
+    return _TEMPLATES.TemplateResponse(request, "login.html", {"active_nav": "", "demo_mode": False})
 
 
 @router.get("/admin/users")
 def admin_users_page(request: Request):
-    return _TEMPLATES.TemplateResponse(request, "admin_users.html", {"active_nav": "admin"})
+    if is_demo_mode_enabled():
+        return RedirectResponse("/studio", status_code=307)
+    return _TEMPLATES.TemplateResponse(request, "admin_users.html", {"active_nav": "admin", "demo_mode": False})
 
 
 @router.get("/studio")
@@ -37,19 +43,19 @@ def admin_users_page(request: Request):
 @router.get("/studio/live-feed")
 @router.get("/studio/webcam")
 def studio_page(request: Request):
-    return _TEMPLATES.TemplateResponse(request, "studio.html", {"active_nav": "studio"})
+    return _TEMPLATES.TemplateResponse(request, "studio.html", {"active_nav": "studio", "demo_mode": is_demo_mode_enabled()})
 
 
 @router.get("/classrooms")
 @router.get("/classrooms/{item_id}")
 def classrooms_page(request: Request, item_id: str | None = None):
-    return _TEMPLATES.TemplateResponse(request, "classrooms.html", {"active_nav": "classrooms", "item_id": item_id})
+    return _TEMPLATES.TemplateResponse(request, "classrooms.html", {"active_nav": "classrooms", "item_id": item_id, "demo_mode": is_demo_mode_enabled()})
 
 
 @router.get("/timetable")
 @router.get("/timetable/{item_id}")
 def timetable_page(request: Request, item_id: str | None = None):
-    return _TEMPLATES.TemplateResponse(request, "timetable.html", {"active_nav": "timetable", "item_id": item_id})
+    return _TEMPLATES.TemplateResponse(request, "timetable.html", {"active_nav": "timetable", "item_id": item_id, "demo_mode": is_demo_mode_enabled()})
 
 
 @router.get("/reports")
@@ -57,7 +63,7 @@ def timetable_page(request: Request, item_id: str | None = None):
 @router.get("/reports/{item_id}")
 @router.get("/lectures/{item_id}")
 def reports_page(request: Request, item_id: str | None = None):
-    return _TEMPLATES.TemplateResponse(request, "reports.html", {"active_nav": "reports", "item_id": item_id})
+    return _TEMPLATES.TemplateResponse(request, "reports.html", {"active_nav": "reports", "item_id": item_id, "demo_mode": is_demo_mode_enabled()})
 
 
 @router.get("/static/{asset_path:path}")
