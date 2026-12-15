@@ -184,7 +184,7 @@ export function drawDetectionsOnCanvas(
   detections = [],
   { mirrored = false, sourceWidth = 0, sourceHeight = 0, stickyTrackId = null } = {}
 ) {
-  if (!canvas || !mediaEl) return;
+  if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
 
@@ -201,7 +201,7 @@ export function drawDetectionsOnCanvas(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, rect.width, rect.height);
 
-  if (!detections || detections.length === 0) return;
+  if (!mediaEl || !detections || detections.length === 0) return;
 
   const natW = sourceWidth || mediaEl.videoWidth || mediaEl.naturalWidth || rect.width;
   const natH = sourceHeight || mediaEl.videoHeight || mediaEl.naturalHeight || rect.height;

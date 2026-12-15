@@ -166,7 +166,7 @@ export function StudioPage() {
       });
       return;
     }
-    if (sourceMode === "upload" && playbackMode === "annotated") {
+    if (sourceMode === "upload" && (!mediaSrc || playbackMode === "annotated")) {
       drawDetectionsOnCanvas(canvas, videoRef.current, []);
       return;
     }
@@ -899,6 +899,11 @@ export function StudioPage() {
                       setDetectionsTimeline([]);
                       setSnapshot(null);
                       setSessionId(null);
+                      setAnnotatedReady(false);
+                      setPlaybackMode("original");
+                      setPlaybackTime(0);
+                      setVideoDuration(0);
+                      stickyPrimaryTrackRef.current = null;
                     }}
                   >
                     <option value="">Select recording…</option>
