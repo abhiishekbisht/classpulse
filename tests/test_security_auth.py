@@ -68,9 +68,17 @@ class SecurityAuthTests(unittest.TestCase):
             "/api/notifications",
             "/api/admin/users",
             "/api/monitor/missing-session/stream",
+            "/api/monitor/00000000-0000-0000-0000-000000000001/evidence/evidence-00.jpg",
+            "/api/exception-reports/00000000-0000-0000-0000-000000000001/download.pdf",
         ]:
             res = self.client.get(path)
             self.assertEqual(res.status_code, 401, f"Expected 401 for {path}, got {res.status_code}")
+
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect) as ws_err:
+            with self.client.websocket_connect("/ws/monitor/00000000-0000-0000-0000-000000000001"):
+                pass
+        self.assertEqual(ws_err.exception.code, 4401)
 
         health = self.client.get("/api/health")
         self.assertEqual(health.status_code, 200)
@@ -186,6 +194,20 @@ class SecurityAuthTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/classrooms").status_code, 200)
         self.assertEqual(self.client.get("/api/admin/users").status_code, 403)
         self.assertEqual(self.client.get("/api/admin/audit-logs").status_code, 403)
+
+        # Upload validation rejects invalid extension and path traversal
+        bad_ext = self.client.post(
+            "/api/recordings/upload",
+            headers={"X-CSRF-Token": csrf},
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+        )
+        self.assertEqual(bad_ext.status_code, 422)
+        bad_path = self.client.post(
+            "/api/recordings/upload",
+            headers={"X-CSRF-Token": csrf},
+            files={"file": ("../escape.mp4", b"hello", "video/mp4")},
+        )
+        self.assertEqual(bad_path.status_code, 422)
 
     def test_login_rate_limiting(self) -> None:
         self._create_user("rate_admin", "ValidStrongPassword!1234", role="admin")

@@ -1,0 +1,319 @@
+"""Localhost-only human annotation tool for ClassPulse unseen-classroom evaluation.
+
+Startup:
+    .venv/bin/python -m ml.annotate_unseen
+Open:
+    http://127.0.0.1:8765
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel
+import uvicorn
+
+DEFAULT_MANIFEST = Path(
+    "private-data/external-testing/annotations/unseen_pending_review/"
+    "MIT18_06SC_110526_B2_300k_annotation_template.json"
+)
+
+app = FastAPI(title="ClassPulse Unseen Frame Annotator", docs_url=None, redoc_url=None)
+_MANIFEST_PATH = DEFAULT_MANIFEST
+
+
+class FrameAnnotationUpdate(BaseModel):
+    annotator: str
+    status: str  # "present" | "absent" | "uncertain" | "unreviewed"
+    teacher_boxes: list[list[float]] | None = None
+    scenario_tags: list[str] = []
+    notes: str = ""
+
+
+def _load_manifest() -> dict[str, Any]:
+    if not _MANIFEST_PATH.is_file():
+        raise HTTPException(404, f"Manifest not found: {_MANIFEST_PATH}")
+    return json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
+
+
+def _save_manifest(data: dict[str, Any]) -> None:
+    _MANIFEST_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ClassPulse — Unseen Frame Annotator</title>
+  <style>
+    body { margin:0; font-family: system-ui, sans-serif; background:#101113; color:#eef1f4; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+    .bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#17191c; padding:12px 16px; border:1px solid #292c31; border-radius:8px; }
+    .main { display:grid; grid-template-columns: 1fr 320px; gap: 14px; }
+    @media (max-width: 900px) { .main { grid-template-columns: 1fr; } }
+    .stage { position:relative; background:#07090b; border:1px solid #292c31; border-radius:8px; overflow:hidden; }
+    canvas { display:block; width:100%; cursor:crosshair; }
+    .panel { background:#17191c; border:1px solid #292c31; border-radius:8px; padding:14px; display:grid; gap:10px; align-content:start; }
+    button { background:#23272e; color:#eef1f4; border:1px solid #353a44; border-radius:6px; padding:7px 12px; cursor:pointer; font-size:13px; }
+    button.primary { background:#c0ef80; color:#101113; border-color:#c0ef80; font-weight:600; }
+    button.danger { background:#5c1d27; border-color:#8a2c3b; }
+    input, select { background:#101113; color:#eef1f4; border:1px solid #353a44; border-radius:6px; padding:6px 8px; }
+    .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <div>
+      <strong>ClassPulse Localhost Annotator</strong>
+      <span id="counter" class="mono" style="margin-left:12px;color:#c0ef80;">0 / 0 reviewed</span>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <label class="mono">Annotator: <input id="annotator" value="human_reviewer" style="width:140px;" /></label>
+      <button id="prev-btn">&lt; Prev</button>
+      <select id="frame-sel"></select>
+      <button id="next-btn">Next &gt;</button>
+      <button id="next-unrev-btn" class="primary">Next Unreviewed</button>
+      <a href="/api/export" class="mono" style="color:#78a9e8;text-decoration:none;padding:6px 10px;border:1px solid #353a44;border-radius:6px;">Export JSON</a>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="stage">
+      <canvas id="canvas"></canvas>
+    </div>
+    <div class="panel">
+      <div class="mono" id="frame-meta"></div>
+      <div style="display:grid;gap:6px;">
+        <button id="mark-present" class="primary">Mark Teacher Present (save boxes)</button>
+        <button id="mark-absent">Mark Verified Teacher Absent</button>
+        <button id="mark-uncertain">Mark Uncertain</button>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button id="undo-box">Undo Box</button>
+        <button id="clear-boxes" class="danger">Clear Boxes</button>
+      </div>
+      <div style="font-size:12px;color:#9299a3;">
+        Tags:
+        <label><input type="checkbox" class="tag" value="seated" /> seated</label>
+        <label><input type="checkbox" class="tag" value="occlusion" /> occlusion</label>
+        <label><input type="checkbox" class="tag" value="students_only" /> students_only</label>
+        <label><input type="checkbox" class="tag" value="standing_students" /> standing_students</label>
+      </div>
+      <input id="notes" placeholder="Optional frame notes…" />
+      <div id="boxes-list" class="mono" style="color:#9299a3;"></div>
+      <div id="save-msg" class="mono" style="color:#69d7a1;"></div>
+    </div>
+  </div>
+</div>
+<script>
+let manifest = null;
+let idx = 0;
+let boxes = [];
+let img = new Image();
+let dragStart = null;
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+async function load() {
+  const res = await fetch("/api/manifest");
+  manifest = await res.json();
+  const sel = document.getElementById("frame-sel");
+  sel.innerHTML = manifest.frames.map((f, i) => `<option value="${i}">${i + 1}: ${f.id} ${f.reviewed ? "✓" : ""}</option>`).join("");
+  updateCounter();
+  const firstUnrev = manifest.frames.findIndex(f => !f.reviewed);
+  selectFrame(firstUnrev >= 0 ? firstUnrev : 0);
+}
+
+function updateCounter() {
+  const rev = manifest.frames.filter(f => f.reviewed).length;
+  document.getElementById("counter").textContent = `${rev} / ${manifest.frames.length} reviewed`;
+  const sel = document.getElementById("frame-sel");
+  Array.from(sel.options).forEach((o, i) => {
+    const f = manifest.frames[i];
+    o.textContent = `${i + 1}: ${f.id} ${f.reviewed ? "✓" : ""}`;
+  });
+}
+
+function selectFrame(i) {
+  idx = Math.max(0, Math.min(manifest.frames.length - 1, i));
+  document.getElementById("frame-sel").value = String(idx);
+  const f = manifest.frames[idx];
+  boxes = Array.isArray(f.teacher_boxes) ? f.teacher_boxes.map(b => [...b]) : [];
+  document.getElementById("notes").value = f.notes || "";
+  document.querySelectorAll(".tag").forEach(cb => { cb.checked = (f.scenario_tags || []).includes(cb.value); });
+  document.getElementById("frame-meta").textContent = `${f.id} | t=${f.timestamp_s}s | ${f.width}x${f.height} | reviewed=${f.reviewed}`;
+  document.getElementById("save-msg").textContent = "";
+  img = new Image();
+  img.onload = () => draw();
+  img.src = `/api/frame/${idx}/image`;
+  renderBoxes();
+}
+
+function draw(previewBox = null) {
+  const f = manifest.frames[idx];
+  canvas.width = f.width;
+  canvas.height = f.height;
+  ctx.drawImage(img, 0, 0, f.width, f.height);
+  ctx.lineWidth = 2;
+  boxes.forEach(([x1, y1, x2, y2], i) => {
+    ctx.strokeStyle = "#10B981";
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.fillStyle = "#10B981";
+    ctx.fillText(`Teacher #${i + 1}`, x1 + 4, Math.max(12, y1 - 4));
+  });
+  if (previewBox) {
+    const [x1, y1, x2, y2] = previewBox;
+    ctx.strokeStyle = "#c0ef80";
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+  }
+}
+
+function renderBoxes() {
+  document.getElementById("boxes-list").textContent = boxes.length ? boxes.map(b => `[${b.map(v => Math.round(v)).join(", ")}]`).join(" | ") : "No boxes drawn";
+}
+
+function canvasCoords(e) {
+  const r = canvas.getBoundingClientRect();
+  return [
+    Math.max(0, Math.min(canvas.width, (e.clientX - r.left) * (canvas.width / r.width))),
+    Math.max(0, Math.min(canvas.height, (e.clientY - r.top) * (canvas.height / r.height))),
+  ];
+}
+
+canvas.addEventListener("mousedown", (e) => { dragStart = canvasCoords(e); });
+canvas.addEventListener("mousemove", (e) => {
+  if (!dragStart) return;
+  const [x, y] = canvasCoords(e);
+  draw([Math.min(dragStart[0], x), Math.min(dragStart[1], y), Math.max(dragStart[0], x), Math.max(dragStart[1], y)]);
+});
+canvas.addEventListener("mouseup", (e) => {
+  if (!dragStart) return;
+  const [x, y] = canvasCoords(e);
+  const b = [Math.round(Math.min(dragStart[0], x)), Math.round(Math.min(dragStart[1], y)), Math.round(Math.max(dragStart[0], x)), Math.round(Math.max(dragStart[1], y))];
+  dragStart = null;
+  if (b[2] - b[0] >= 6 && b[3] - b[1] >= 6) {
+    boxes.push(b);
+    renderBoxes();
+  }
+  draw();
+});
+
+async function saveFrame(status) {
+  const annotator = document.getElementById("annotator").value.trim() || "human_reviewer";
+  const tags = Array.from(document.querySelectorAll(".tag:checked")).map(c => c.value);
+  const notes = document.getElementById("notes").value;
+  const res = await fetch(`/api/frame/${idx}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ annotator, status, teacher_boxes: boxes, scenario_tags: tags, notes }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    document.getElementById("save-msg").textContent = data.detail || "Save failed";
+    return;
+  }
+  manifest.frames[idx] = data.frame;
+  updateCounter();
+  document.getElementById("save-msg").textContent = `Saved (${status})`;
+}
+
+document.getElementById("mark-present").onclick = () => saveFrame("present");
+document.getElementById("mark-absent").onclick = () => { boxes = []; renderBoxes(); draw(); saveFrame("absent"); };
+document.getElementById("mark-uncertain").onclick = () => saveFrame("uncertain");
+document.getElementById("undo-box").onclick = () => { boxes.pop(); renderBoxes(); draw(); };
+document.getElementById("clear-boxes").onclick = () => { boxes = []; renderBoxes(); draw(); };
+document.getElementById("prev-btn").onclick = () => selectFrame(idx - 1);
+document.getElementById("next-btn").onclick = () => selectFrame(idx + 1);
+document.getElementById("frame-sel").onchange = (e) => selectFrame(Number(e.target.value));
+document.getElementById("next-unrev-btn").onclick = () => {
+  const nxt = manifest.frames.findIndex((f, i) => i > idx && !f.reviewed);
+  if (nxt >= 0) selectFrame(nxt);
+};
+
+load();
+</script>
+</body>
+</html>"""
+
+
+@app.get("/api/manifest")
+def get_manifest():
+    return _load_manifest()
+
+
+@app.get("/api/frame/{frame_idx}/image")
+def get_frame_image(frame_idx: int):
+    data = _load_manifest()
+    frames = data.get("frames", [])
+    if frame_idx < 0 or frame_idx >= len(frames):
+        raise HTTPException(404, "Frame index out of range")
+    img_path = Path(frames[frame_idx]["frame_file"])
+    if not img_path.is_file():
+        raise HTTPException(404, "Frame image not found")
+    return FileResponse(img_path, media_type="image/jpeg")
+
+
+@app.post("/api/frame/{frame_idx}")
+def update_frame(frame_idx: int, payload: FrameAnnotationUpdate):
+    data = _load_manifest()
+    frames = data.get("frames", [])
+    if frame_idx < 0 or frame_idx >= len(frames):
+        raise HTTPException(404, "Frame index out of range")
+    frame = frames[frame_idx]
+    w = int(frame["width"])
+    h = int(frame["height"])
+    boxes = payload.teacher_boxes or []
+    for b in boxes:
+        if len(b) != 4 or not (0 <= b[0] < b[2] <= w and 0 <= b[1] < b[3] <= h):
+            raise HTTPException(422, f"Invalid bounding box {b} for {w}x{h} frame")
+    if payload.status == "present":
+        if not boxes:
+            raise HTTPException(422, "At least one teacher bounding box is required for 'present'")
+        frame["teacher_boxes"] = boxes
+        frame["verified_absent"] = False
+        frame["uncertain"] = False
+        frame["reviewed"] = True
+    elif payload.status == "absent":
+        frame["teacher_boxes"] = []
+        frame["verified_absent"] = True
+        frame["uncertain"] = False
+        frame["reviewed"] = True
+    elif payload.status == "uncertain":
+        frame["teacher_boxes"] = boxes or None
+        frame["verified_absent"] = None
+        frame["uncertain"] = True
+        frame["reviewed"] = True
+    else:
+        raise HTTPException(422, "status must be present, absent, or uncertain")
+    frame["annotator"] = payload.annotator.strip() or "human_reviewer"
+    frame["scenario_tags"] = payload.scenario_tags
+    frame["notes"] = payload.notes
+    _save_manifest(data)
+    return {"frame": frame}
+
+
+@app.get("/api/export")
+def export_manifest():
+    return FileResponse(_MANIFEST_PATH, filename=_MANIFEST_PATH.name, media_type="application/json")
+
+
+def main() -> None:
+    global _MANIFEST_PATH
+    parser = argparse.ArgumentParser(description="Localhost-only human annotation server for ClassPulse.")
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    _MANIFEST_PATH = args.manifest
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
+
+
+if __name__ == "__main__":
+    main()
