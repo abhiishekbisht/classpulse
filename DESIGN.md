@@ -5,7 +5,7 @@ ClassPulse AI is an institutional classroom monitoring and punctuality intellige
 
 ## 2. Typography System
 - **Primary Typeface:** `Urbanist` (weights `300–700`, self-hosted variable WOFF2 under `classpulse/static/fonts/` with SIL Open Font License 1.1).
-- **Body Base:** `font-family: 'Urbanist', sans-serif; font-weight: 400; letter-spacing: -0.03em; font-size: 15px; line-height: 1.5;`
+- **Body Base:** `font-family: 'Urbanist', sans-serif; font-weight: 400; letter-spacing: -0.01em; font-size: 15px; line-height: 1.5;` (`h1`: `-0.025em`, small labels/buttons/tables: `0`).
 - **Scale:**
   - Page heading (`h1`): `28px–34px`, weight `600`, tracking `-0.03em`
   - Section heading (`h2`): `18px–20px`, weight `600`, tracking `-0.025em`
@@ -30,7 +30,7 @@ ClassPulse AI is an institutional classroom monitoring and punctuality intellige
   - `No Data`: `#64748B` / `#F1F5F9`
 
 ## 4. Layout & Shell Architecture
-- **Desktop (`>= 1024px`):** Fixed `236px` left architectural sidebar (ClassPulse wordmark, primary nav: Studio, Classrooms, Timetable, Reports, plus System Info) + fluid main workspace (`max-width: 1480px`) with a clean content header (title, contextual subtitle, engine pill, alerts trigger).
+- **Desktop (`>= 1024px`):** Fixed `84px` compact architectural navigation rail (ClassPulse mark, primary nav: Studio, Classrooms, Timetable, Reports, plus System Info) + fluid main workspace (`max-width: 1480px`) with a clean content header (engine pill, alerts trigger).
 - **Tablet & Mobile (`< 1024px`):** Sidebar collapses into a slide-over navigation drawer with Escape/backdrop dismissal; grids stack cleanly at `320px`, `375px`, `390px`, `768px` without horizontal overflow.
 - **Studio Workspace:** Asymmetric `1.9fr / 1fr` CSS Grid on desktop (`1440×900` fits source tabs, video stage, detection overview, and export actions above the fold), with a structured session timeline below.
 

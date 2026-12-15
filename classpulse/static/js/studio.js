@@ -243,7 +243,7 @@ function switchSource(mode) {
     t.classList.toggle("active", active);
     t.setAttribute("aria-selected", String(active));
   });
-  document.getElementById("cp-controls-upload").style.display = mode === "upload" ? "flex" : "none";
+  document.getElementById("cp-controls-upload").style.display = mode === "upload" ? "grid" : "none";
   document.getElementById("cp-controls-live").style.display = mode === "live_feed" ? "flex" : "none";
   document.getElementById("cp-controls-webcam").style.display = mode === "webcam" ? "flex" : "none";
   if (mode === "upload") {

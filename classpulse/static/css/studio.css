@@ -1,6 +1,8 @@
 .studio-wrap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  min-width: 0;
 }
 
 .source-tabs {
@@ -58,10 +60,20 @@
   align-items: start;
 }
 
+.studio-grid > * {
+  min-width: 0;
+}
+
 .stage-panel {
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  min-width: 0;
+}
+
+.stage-panel > * {
+  min-width: 0;
 }
 
 .stage-box {
@@ -84,9 +96,17 @@
   padding: 36px 24px;
   text-align: center;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+  width: 100%;
   max-width: 440px;
   justify-items: center;
+  min-width: 0;
+}
+
+.upload-drop > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .upload-icon-ring {
@@ -153,7 +173,7 @@
 
 @media (max-width: 1100px) {
   .studio-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -165,5 +185,14 @@
   }
   .stage-box {
     min-height: 260px;
+  }
+  .upload-drop {
+    padding: 20px 12px;
+    max-width: 100%;
+  }
+  .stage-panel select,
+  .stage-panel input[type="text"] {
+    max-width: 100% !important;
+    min-width: 0 !important;
   }
 }
