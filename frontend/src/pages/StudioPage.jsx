@@ -330,7 +330,9 @@ export function StudioPage() {
             if (st.annotated_mp4_ready) setAnnotatedReady(true);
           }
           if (detRes) {
-            const list = Array.isArray(detRes) ? detRes : detRes?.observations || detRes?.detections || [];
+            const list = Array.isArray(detRes)
+              ? detRes
+              : detRes?.frames || detRes?.observations || detRes?.detections || [];
             setDetectionsTimeline(list);
           }
           loadMetadata();
@@ -403,6 +405,9 @@ export function StudioPage() {
       return;
     }
     setError(null);
+    if (videoRef.current && videoRef.current.paused) {
+      videoRef.current.play().catch(() => {});
+    }
     try {
       const res = await api.startMonitor({
         recording_id: selectedRecordingId,
@@ -494,7 +499,7 @@ export function StudioPage() {
       setSessionId(s.session_id || s.id);
       if (st?.source_id) setSelectedRecordingId(st.source_id);
       setDetectionsTimeline(
-        Array.isArray(dets) ? dets : dets?.observations || dets?.detections || []
+        Array.isArray(dets) ? dets : dets?.frames || dets?.observations || dets?.detections || []
       );
       setAnnotatedReady(Boolean(st?.annotated_mp4_ready));
       navigate("/studio/upload");
@@ -820,6 +825,7 @@ export function StudioPage() {
                 className="video-stage-media"
                 src={mediaSrc}
                 controls
+                muted
                 playsInline
                 preload="auto"
                 onTimeUpdate={handleVideoTimeUpdate}
