@@ -22,6 +22,8 @@ def index():
     return RedirectResponse("/studio", status_code=307)
 
 
+@router.get("/login")
+@router.get("/admin/users")
 @router.get("/studio")
 @router.get("/studio/upload")
 @router.get("/studio/live-feed")

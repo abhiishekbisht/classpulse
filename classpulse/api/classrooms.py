@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
+
+from ..auth import AuthContext, record_audit, require_admin
 
 from ..bulk_import import (
     CLASSROOM_TEMPLATE_HEADERS,
@@ -16,7 +18,7 @@ from ..bulk_import import (
 )
 from ..classroom_timetable import ClassroomRepository
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 class ClassroomCreateRequest(BaseModel):
@@ -74,9 +76,16 @@ def update_classroom(classroom_id: str, request: ClassroomUpdateRequest):
 
 
 @router.delete("/api/classrooms/{classroom_id}")
-def delete_classroom(classroom_id: str):
+def delete_classroom(classroom_id: str, auth: AuthContext = Depends(require_admin)):
     try:
         ClassroomRepository().delete_classroom(classroom_id)
+        record_audit(
+            "classroom_deleted",
+            "success",
+            actor_admin_id=auth.user.admin_id,
+            resource_type="classroom",
+            resource_id=classroom_id,
+        )
         return {"deleted": True}
     except KeyError as exc:
         raise HTTPException(404, "Classroom not found") from exc

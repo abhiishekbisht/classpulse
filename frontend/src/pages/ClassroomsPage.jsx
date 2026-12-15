@@ -3,11 +3,13 @@ import { useNavigate, useParams } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { Dialog, Drawer } from "../components/Drawer";
 import { StatusBadge } from "../components/StatusBadge";
+import { useFeedback } from "../components/FeedbackProvider";
 import { api } from "../services/api";
 
 export function ClassroomsPage() {
   const { id: routeClassroomId } = useParams();
   const navigate = useNavigate();
+  const { confirm, toast } = useFeedback();
 
   const [classrooms, setClassrooms] = useState([]);
   const [recordings, setRecordings] = useState([]);
@@ -122,16 +124,21 @@ export function ClassroomsPage() {
   };
 
   const handleDeleteClassroom = async (room) => {
-    if (!window.confirm(`Delete classroom ${room.room_code}?`)) return;
-    setError(null);
-    try {
-      await api.deleteClassroom(room.id);
-      if (calRoom?.id === room.id) setCalRoom(null);
-      setNotice(`Deleted ${room.room_code}.`);
-      await loadData();
-    } catch (err) {
-      setError(err.message || "Failed to delete classroom.");
-    }
+    await confirm({
+      title: `Delete classroom ${room.room_code}?`,
+      description: `Are you sure you want to remove ${room.room_code} (${room.department || "No department"})?`,
+      impact:
+        "Associated scheduled timetable occurrences may become orphaned or blocked if historical reports reference this room. Historical reports and saved evidence will not be silently cascade-deleted.",
+      confirmLabel: "Delete Classroom",
+      danger: true,
+      onConfirm: async () => {
+        setError(null);
+        await api.deleteClassroom(room.id);
+        if (calRoom?.id === room.id) setCalRoom(null);
+        toast(`Deleted classroom ${room.room_code}.`, "success");
+        await loadData();
+      },
+    });
   };
 
   const openCalibration = (room) => {

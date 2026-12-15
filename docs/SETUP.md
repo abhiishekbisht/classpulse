@@ -23,10 +23,13 @@
 # Optional: rebuild React frontend if frontend/src was modified
 cd frontend && npm install && npm run build && cd ..
 
-# Start ClassPulse 1.0.0 on port 8000
-.venv/bin/uvicorn classpulse.server:app --host 127.0.0.1 --port 8000
+# Provision initial Super Admin (hidden password prompt)
+.venv/bin/python -m classpulse.cli create-super-admin
+
+# Start ClassPulse 1.0.0 on port 8000 (use CLASSPULSE_DEV_HTTP_COOKIES=1 for local HTTP only)
+CLASSPULSE_DEV_HTTP_COOKIES=1 .venv/bin/uvicorn classpulse.server:app --host 127.0.0.1 --port 8000
 ```
-Open `http://127.0.0.1:8000` (redirects to `/studio`).
+Open `http://127.0.0.1:8000` (unauthenticated requests redirect to `/login`). See [SECURITY.md](SECURITY.md) for MFA recovery and production hardening (`CLASSPULSE_ENV=production`).
 
 ## 4. Frontend Development Mode
 Run FastAPI on port `8000` and Vite dev server on `5173` (proxies `/api/*` to `127.0.0.1:8000`):

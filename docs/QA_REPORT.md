@@ -35,3 +35,13 @@
 ## 3. Remaining Limitations
 - MacBook M2 (640px MPS) sustains `26.60 FPS` on the `30 FPS` preset, so `Adaptive` (initially `10 FPS`) remains the recommended default.
 - Independent institutional classroom accuracy remains unmeasured pending human-annotated ground truth.
+
+## Secure Admin Authentication & Dialog System QA (Dec 15, 2026)
+
+| Check | Scope | Result | Evidence |
+| --- | --- | --- | --- |
+| Backend Security Suite (`tests/test_security_auth.py`) | Unauthenticated `401`, CSRF `403`, Super Admin mandatory TOTP MFA + replay rejection, `admin` `403` RBAC on `/api/admin/*`, last Super Admin `409` guard, logout revocation, login rate limit `429` | **PASS** (4/4) | `CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test .venv/bin/python -m unittest tests/test_security_auth.py -v` |
+| Native Browser Dialog Removal | Grep across `frontend/src/` for `window.alert`, `window.confirm`, `window.prompt` | **PASS** | Replaced all 3 `window.confirm` calls in `ClassroomsPage.jsx` & `TimetablePage.jsx` with `ConfirmDialog` + `Toast` |
+| React Production Build | `frontend/` Vite bundle with `/login`, `/admin/users`, `FeedbackProvider`, `AuthProvider` | **PASS** | `cd frontend && npm run build` (0 errors) |
+| Chrome E2E Auth & Dialog Flow | Headless Chrome via Playwright against `http://127.0.0.1:8000`: unauth redirect `/studio` -> `/login`, TOTP MFA sign-in, `/admin/users` + Security Audit tab, `/classrooms`, sign-out | **PASS** | Zero page errors, zero native dialogs; ephemeral QA `super_admin` cleaned from primary DB after test |
+| Interactive Chrome DevTools Subagent | Live attached Chrome tab check | **BLOCKED** | `DevToolsActivePort` unavailable; verified via headless Chrome Playwright instead |

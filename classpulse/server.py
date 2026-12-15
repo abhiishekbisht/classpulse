@@ -16,10 +16,12 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .api.auth import router as auth_router
 from .api.classrooms import router as classrooms_router
 from .api.pages import router as pages_router
 from .api.reports import router as reports_router
 from .api.timetable import router as timetable_router
+from .auth import AuthContext, require_admin, resolve_auth_context
 from .core.config import (
     ALLOWED_HOSTS,
     APP_NAME,
@@ -30,7 +32,9 @@ from .core.config import (
     MAX_CONCURRENT_UPLOADS,
     MAX_RECORDING_BYTES,
     MIN_FREE_BYTES,
+    PRODUCTION_MODE,
     ROOT,
+    SESSION_COOKIE_NAME,
 )
 from .classroom_timetable import ClassroomRepository, TimetableRepository
 from .database import db_error, get_engine
@@ -106,12 +110,37 @@ async def lifespan(app):
                     monitor.worker.join()
 
 
-app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+app = FastAPI(
+    title=APP_NAME,
+    version=APP_VERSION,
+    lifespan=lifespan,
+    docs_url=None if PRODUCTION_MODE else "/docs",
+    redoc_url=None if PRODUCTION_MODE else "/redoc",
+    openapi_url=None if PRODUCTION_MODE else "/openapi.json",
+)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 app.include_router(pages_router)
+app.include_router(auth_router)
 app.include_router(classrooms_router)
 app.include_router(timetable_router)
 app.include_router(reports_router)
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'self'",
+    )
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _allowed_upload_origin(request: Request) -> bool:
@@ -165,12 +194,12 @@ async def application_error(request, exc):
 
 
 @app.get("/api/recordings")
-def list_recordings():
+def list_recordings(_auth: AuthContext = Depends(require_admin)):
     return {"recordings": recording_catalog().list()}
 
 
 @app.get("/api/recordings/{recording_id}")
-def recording_details(recording_id: str):
+def recording_details(recording_id: str, _auth: AuthContext = Depends(require_admin)):
     item = recording_catalog().get(recording_id)
     if not item:
         raise HTTPException(404, "Recording not found")
@@ -178,7 +207,7 @@ def recording_details(recording_id: str):
 
 
 @app.post("/api/recordings/upload")
-async def upload_recording(request: Request, file: UploadFile = File(...)):
+async def upload_recording(request: Request, file: UploadFile = File(...), _auth: AuthContext = Depends(require_admin)):
     if not _allowed_upload_origin(request):
         raise HTTPException(403, "Upload origin is not permitted")
     name = file.filename or ""
@@ -234,7 +263,7 @@ async def upload_recording(request: Request, file: UploadFile = File(...)):
 
 
 @app.post("/api/recordings/{recording_id}/validate")
-def validate_recording(recording_id: str, request: Request):
+def validate_recording(recording_id: str, request: Request, _auth: AuthContext = Depends(require_admin)):
     origin = request.headers.get("origin")
     if request.headers.get("sec-fetch-site") == "cross-site" or (origin and origin != str(request.base_url).rstrip("/")):
         raise HTTPException(403, "Validate recordings from the local dashboard.")
@@ -265,7 +294,7 @@ def recording_range(value: str, size: int):
 
 
 @app.api_route("/api/recordings/{recording_id}/media", methods=["GET", "HEAD"])
-def recording_media(request: Request, media=Depends(open_recording_media)):
+def recording_media(request: Request, media=Depends(open_recording_media), _auth: AuthContext = Depends(require_admin)):
     stream, result = media
     size = result["fingerprint"][2]
     etag = '"' + result["checksum"] + '"'
@@ -298,7 +327,7 @@ class FrameFolderImportRequest(BaseModel):
 
 
 @app.post("/api/recordings/import-folder", status_code=201)
-def import_recording_folder(request: FrameFolderImportRequest):
+def import_recording_folder(request: FrameFolderImportRequest, _auth: AuthContext = Depends(require_admin)):
     try:
         return import_frame_folder(
             ROOT,
@@ -322,7 +351,7 @@ class StartRequest(BaseModel):
 
 
 @app.post("/api/monitor", status_code=202)
-def start_monitor(request: StartRequest):
+def start_monitor(request: StartRequest, _auth: AuthContext = Depends(require_admin)):
     try:
         with webcam_lock:
             if webcam.active or live_feed.active:
@@ -350,7 +379,7 @@ class WebcamStartRequest(BaseModel):
 
 
 @app.post("/api/webcam/start", status_code=202)
-def start_webcam(request: WebcamStartRequest):
+def start_webcam(request: WebcamStartRequest, _auth: AuthContext = Depends(require_admin)):
     global webcam_session_id, webcam_snapshot
     with webcam_lock:
         if webcam.active or live_feed.active or (monitor.worker and monitor.worker.is_alive()):
@@ -402,7 +431,7 @@ def start_webcam(request: WebcamStartRequest):
 
 
 @app.post("/api/webcam/{identifier}/frame")
-async def webcam_frame(identifier: str, request: Request, seq: int, client_ts: float):
+async def webcam_frame(identifier: str, request: Request, seq: int, client_ts: float, _auth: AuthContext = Depends(require_admin)):
     from starlette.concurrency import run_in_threadpool
     if identifier != webcam_session_id or not webcam.active:
         raise HTTPException(404, "Webcam session is not active")
@@ -444,7 +473,7 @@ async def webcam_frame(identifier: str, request: Request, seq: int, client_ts: f
 
 
 @app.post("/api/webcam/{identifier}/stop")
-def stop_webcam(identifier: str):
+def stop_webcam(identifier: str, _auth: AuthContext = Depends(require_admin)):
     global webcam_session_id, webcam_snapshot
     with webcam_lock:
         if identifier != webcam_session_id or not webcam.active:
@@ -471,7 +500,7 @@ class LiveFeedStartRequest(BaseModel):
 
 
 @app.post("/api/live-feed/connect")
-def connect_live_feed(request: LiveFeedConnectRequest):
+def connect_live_feed(request: LiveFeedConnectRequest, _auth: AuthContext = Depends(require_admin)):
     if live_feed.active or webcam.active or (monitor.worker and monitor.worker.is_alive()):
         raise HTTPException(409, "Stop active inference before connecting a live stream.")
     try:
@@ -483,7 +512,7 @@ def connect_live_feed(request: LiveFeedConnectRequest):
 
 
 @app.post("/api/live-feed/start", status_code=202)
-def start_live_feed(request: LiveFeedStartRequest):
+def start_live_feed(request: LiveFeedStartRequest, _auth: AuthContext = Depends(require_admin)):
     with webcam_lock:
         if live_feed.active or webcam.active or (monitor.worker and monitor.worker.is_alive()):
             raise HTTPException(409, "Another inference session is running.")
@@ -502,7 +531,7 @@ def start_live_feed(request: LiveFeedStartRequest):
 
 
 @app.post("/api/live-feed/{identifier}/stop")
-def stop_live_feed(identifier: str):
+def stop_live_feed(identifier: str, _auth: AuthContext = Depends(require_admin)):
     try:
         snapshot = live_feed.stop(identifier)
     except KeyError as exc:
@@ -511,29 +540,29 @@ def stop_live_feed(identifier: str):
 
 
 @app.post("/api/live-feed/disconnect")
-def disconnect_live_feed():
+def disconnect_live_feed(_auth: AuthContext = Depends(require_admin)):
     return live_feed.disconnect()
 
 
 @app.get("/api/live-feed/status")
-def live_feed_status():
+def live_feed_status(_auth: AuthContext = Depends(require_admin)):
     return live_feed.status()
 
 
 @app.post("/api/monitor/stop")
-def stop_active_monitor():
+def stop_active_monitor(_auth: AuthContext = Depends(require_admin)):
     if not monitor.active:
         raise HTTPException(404, "No active analysis session")
     return stop_monitor(monitor.active.id)
 
 
 @app.get("/api/monitor")
-def monitor_status():
+def monitor_status(_auth: AuthContext = Depends(require_admin)):
     return monitor.status()
 
 
 @app.post("/api/monitor/{identifier}/stop")
-def stop_monitor(identifier: str):
+def stop_monitor(identifier: str, _auth: AuthContext = Depends(require_admin)):
     try:
         return monitor.stop(identifier)
     except KeyError as exc:
@@ -541,13 +570,14 @@ def stop_monitor(identifier: str):
 
 
 @app.get("/api/sessions")
-def list_sessions():
+def list_sessions(_auth: AuthContext = Depends(require_admin)):
     return {"sessions": StudioRepository().list_analyses()}
 
 
 @app.get("/api/monitor/{identifier}/detections")
 def monitor_detections(identifier: str, t: float | None = None, tolerance: float = .75,
-                       start: float = 0.0, end: float | None = None, limit: int = 200):
+                       start: float = 0.0, end: float | None = None, limit: int = 200,
+                       _auth: AuthContext = Depends(require_admin)):
     repo = StudioRepository()
     active = monitor.active
     known = bool(active and active.id == identifier) or repo.analysis_snapshot(identifier) is not None
@@ -564,7 +594,7 @@ def monitor_detections(identifier: str, t: float | None = None, tolerance: float
 
 
 @app.post("/api/monitor/{identifier}/export-annotated-mp4")
-def export_annotated_mp4(identifier: str):
+def export_annotated_mp4(identifier: str, _auth: AuthContext = Depends(require_admin)):
     from .annotator import FrameAnnotationState, annotate_video_from_states
     repo = StudioRepository()
     sess = (monitor.active.snapshot if monitor.active and monitor.active.id == identifier else repo.analysis_snapshot(identifier))
@@ -606,7 +636,7 @@ def export_annotated_mp4(identifier: str):
 
 
 @app.get("/api/monitor/{identifier}/annotated-mp4")
-def get_annotated_mp4(identifier: str):
+def get_annotated_mp4(identifier: str, _auth: AuthContext = Depends(require_admin)):
     try:
         uuid.UUID(identifier)
     except ValueError as exc:
@@ -618,7 +648,7 @@ def get_annotated_mp4(identifier: str):
 
 
 @app.get("/api/monitor/{identifier}")
-def persisted_status(identifier: str):
+def persisted_status(identifier: str, _auth: AuthContext = Depends(require_admin)):
     try:
         uuid.UUID(identifier)
     except ValueError:
@@ -635,14 +665,27 @@ def persisted_status(identifier: str):
 
 
 @app.get("/api/monitor/{identifier}/stream")
-async def progressive_stream(identifier: str, request: Request):
+async def progressive_stream(identifier: str, request: Request, _auth: AuthContext = Depends(require_admin)):
     import asyncio
+    import time
     channel = monitor.channels.get(identifier) or live_feed.channels.get(identifier)
     if channel is None:
         raise HTTPException(404, "No active preview for this session; use saved playback")
+    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
     async def events():
         seq = 0
+        last_recheck = time.monotonic()
         while not await request.is_disconnected():
+            if time.monotonic() - last_recheck >= 2.0:
+                last_recheck = time.monotonic()
+                try:
+                    ctx = resolve_auth_context(request, session_cookie)
+                    if not ctx.fully_authenticated:
+                        yield "event: unauthorized\ndata: {}\n\n"
+                        break
+                except HTTPException:
+                    yield "event: unauthorized\ndata: {}\n\n"
+                    break
             new_seq, frame, closed = await asyncio.to_thread(channel.next, seq)
             if new_seq > seq and frame:
                 payload = dict(frame, dropped_preview_frames=max(0,new_seq-seq-1))
@@ -671,18 +714,18 @@ def report_path(identifier, extension):
 
 
 @app.get("/api/monitor/{identifier}/report")
-def analysis_report(identifier: str):
+def analysis_report(identifier: str, _auth: AuthContext = Depends(require_admin)):
     return json.loads(report_path(identifier,"json").read_text())
 
 
 @app.get("/api/monitor/{identifier}/report.{extension}")
-def download_analysis_report(identifier: str, extension: str):
+def download_analysis_report(identifier: str, extension: str, _auth: AuthContext = Depends(require_admin)):
     path = report_path(identifier,extension)
     return FileResponse(path,filename=path.name,media_type={"json":"application/json","csv":"text/csv","pdf":"application/pdf"}[extension])
 
 
 @app.get("/api/monitor/{identifier}/evidence/{filename}")
-def report_evidence(identifier: str, filename: str):
+def report_evidence(identifier: str, filename: str, _auth: AuthContext = Depends(require_admin)):
     folder = report_path(identifier,"json").parent
     if not re.fullmatch(r"evidence-[0-9]{2}\.jpg",filename):
         raise HTTPException(404,"Evidence not found")

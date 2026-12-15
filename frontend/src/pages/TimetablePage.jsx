@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { Dialog, Drawer } from "../components/Drawer";
 import { StatusBadge, formatDuration, formatTime } from "../components/StatusBadge";
+import { useFeedback } from "../components/FeedbackProvider";
 import { api } from "../services/api";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -40,6 +41,7 @@ function startOfWeek(d) {
 export function TimetablePage() {
   const { classroomId: routeClassroomId } = useParams();
   const navigate = useNavigate();
+  const { confirm, toast } = useFeedback();
 
   const [classrooms, setClassrooms] = useState([]);
   const [selectedClassroom, setSelectedClassroom] = useState(routeClassroomId || "");
@@ -144,26 +146,36 @@ export function TimetablePage() {
   };
 
   const handleDeleteOcc = async (id) => {
-    if (!window.confirm("Delete this lecture occurrence?")) return;
-    try {
-      await api.deleteOccurrence(id);
-      setSelectedOcc(null);
-      setNotice("Lecture occurrence deleted.");
-      await loadData();
-    } catch (err) {
-      setError(err.message || "Delete failed.");
-    }
+    await confirm({
+      title: "Delete lecture occurrence?",
+      description: "This removes the scheduled lecture occurrence from the active timetable.",
+      impact:
+        "If this occurrence already has generated exception reports or saved evidence, deletion may be blocked or preserved separately without cascade-deleting historical reports.",
+      confirmLabel: "Delete Occurrence",
+      danger: true,
+      onConfirm: async () => {
+        await api.deleteOccurrence(id);
+        setSelectedOcc(null);
+        toast("Lecture occurrence deleted.", "success");
+        await loadData();
+      },
+    });
   };
 
   const handleDeleteSchedule = async (id) => {
-    if (!window.confirm("Delete this recurring schedule?")) return;
-    try {
-      await api.deleteSchedule(id);
-      setNotice("Recurring schedule deleted.");
-      await loadData();
-    } catch (err) {
-      setError(err.message || "Delete schedule failed.");
-    }
+    await confirm({
+      title: "Delete recurring schedule?",
+      description: "This removes the recurring weekly schedule rule from the timetable.",
+      impact:
+        "Future automatic occurrence generation for this rule will stop. Completed historical reports and evidence remain preserved.",
+      confirmLabel: "Delete Schedule",
+      danger: true,
+      onConfirm: async () => {
+        await api.deleteSchedule(id);
+        toast("Recurring schedule deleted.", "success");
+        await loadData();
+      },
+    });
   };
 
   const handleCreateLecture = async (e) => {

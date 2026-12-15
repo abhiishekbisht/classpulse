@@ -1,14 +1,16 @@
 """Exception reports, human review, lecture history, consolidated exports, and notifications."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+
+from ..auth import AuthContext, record_audit, require_admin
 
 from ..exception_reports import ExceptionReportRepository
 from ..lecture_history import LectureHistoryRepository
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 class ExceptionReviewRequest(BaseModel):
@@ -35,9 +37,24 @@ def get_exception_report(report_id: str):
 
 
 @router.post("/api/exception-reports/{report_id}/review")
-def review_exception_report(report_id: str, request: ExceptionReviewRequest):
+def review_exception_report(
+    report_id: str,
+    request: ExceptionReviewRequest,
+    auth: AuthContext = Depends(require_admin),
+):
     try:
-        return ExceptionReportRepository().review_report(report_id, request.review_status, request.review_note)
+        updated = ExceptionReportRepository().review_report(
+            report_id, request.review_status, request.review_note
+        )
+        record_audit(
+            "report_reviewed",
+            "success",
+            actor_admin_id=auth.user.admin_id,
+            resource_type="exception_report",
+            resource_id=report_id,
+            detail={"review_status": request.review_status},
+        )
+        return updated
     except KeyError as exc:
         raise HTTPException(404, "Exception report not found") from exc
     except ValueError as exc:

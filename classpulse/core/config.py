@@ -18,3 +18,13 @@ MIN_FREE_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MIN_FREE_BYTES", str(10 *
 MAX_CONCURRENT_UPLOADS = int(os.environ.get("CLASSPULSE_MAX_CONCURRENT_UPLOADS", "2"))
 
 ALLOWED_HOSTS = ["127.0.0.1", "localhost", "[::1]", "testserver"]
+
+PRODUCTION_MODE = os.environ.get("CLASSPULSE_ENV", "development").lower() == "production"
+DEV_HTTP_COOKIES = (
+    os.environ.get("CLASSPULSE_DEV_HTTP_COOKIES", "0" if PRODUCTION_MODE else "1") == "1"
+)
+SESSION_COOKIE_NAME = "classpulse_session"
+CSRF_COOKIE_NAME = "classpulse_csrf"
+SESSION_IDLE_MINUTES = int(os.environ.get("CLASSPULSE_SESSION_IDLE_MINUTES", "30"))
+SESSION_ABSOLUTE_HOURS = int(os.environ.get("CLASSPULSE_SESSION_ABSOLUTE_HOURS", "8"))
+RECENT_AUTH_MINUTES = int(os.environ.get("CLASSPULSE_RECENT_AUTH_MINUTES", "15"))

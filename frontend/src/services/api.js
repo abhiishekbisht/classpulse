@@ -12,8 +12,23 @@ export class ApiError extends Error {
   }
 }
 
+let memoryCsrfToken = "";
+
+function readCsrfCookie() {
+  if (typeof document === "undefined") return memoryCsrfToken;
+  const match = document.cookie
+    .split("; ")
+    .find((row) => row.startsWith("classpulse_csrf="));
+  return match ? decodeURIComponent(match.split("=")[1] || "") : memoryCsrfToken;
+}
+
+export function setCsrfToken(token) {
+  if (token) memoryCsrfToken = token;
+}
+
 async function request(url, options = {}) {
   const { body, headers = {}, ...rest } = options;
+  const method = String(rest.method || "GET").toUpperCase();
   const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
   const isBlob = typeof Blob !== "undefined" && body instanceof Blob;
 
@@ -21,8 +36,13 @@ async function request(url, options = {}) {
   if (body && !isFormData && !isBlob && !finalHeaders["Content-Type"]) {
     finalHeaders["Content-Type"] = "application/json";
   }
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !finalHeaders["X-CSRF-Token"]) {
+    const csrf = readCsrfCookie();
+    if (csrf) finalHeaders["X-CSRF-Token"] = csrf;
+  }
 
   const response = await fetch(url, {
+    credentials: "same-origin",
     ...rest,
     headers: finalHeaders,
     body:
@@ -73,6 +93,74 @@ async function request(url, options = {}) {
 export const api = {
   // Health
   health: () => request("/api/health"),
+
+  // Auth & MFA
+  ensureCsrf: async () => {
+    const res = await request("/api/auth/csrf");
+    if (res?.csrf_token) setCsrfToken(res.csrf_token);
+    return res?.csrf_token || "";
+  },
+  me: async () => {
+    const res = await request("/api/auth/me");
+    if (res?.csrf_token) setCsrfToken(res.csrf_token);
+    return res;
+  },
+  login: async (admin_id, password) => {
+    await api.ensureCsrf();
+    const res = await request("/api/auth/login", {
+      method: "POST",
+      body: { admin_id, password },
+    });
+    if (res?.csrf_token) setCsrfToken(res.csrf_token);
+    return res;
+  },
+  logout: () => request("/api/auth/logout", { method: "POST" }),
+  reauth: async (password, mfa_code = null) => {
+    const res = await request("/api/auth/reauth", {
+      method: "POST",
+      body: { password, mfa_code },
+    });
+    if (res?.csrf_token) setCsrfToken(res.csrf_token);
+    return res;
+  },
+  changePassword: async (current_password, new_password) => {
+    const res = await request("/api/auth/change-password", {
+      method: "POST",
+      body: { current_password, new_password },
+    });
+    if (res?.csrf_token) setCsrfToken(res.csrf_token);
+    return res;
+  },
+  mfaEnroll: () => request("/api/auth/mfa/enroll", { method: "POST" }),
+  mfaVerify: async (code) => {
+    const res = await request("/api/auth/mfa/verify", {
+      method: "POST",
+      body: { code },
+    });
+    if (res?.csrf_token) setCsrfToken(res.csrf_token);
+    return res;
+  },
+
+  // Super Admin Users & Audit Logs
+  listAdminUsers: () => request("/api/admin/users"),
+  createAdminUser: (payload) =>
+    request("/api/admin/users", { method: "POST", body: payload }),
+  updateAdminUser: (id, payload) =>
+    request(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: payload,
+    }),
+  resetAdminPassword: (id, temporary_password) =>
+    request(`/api/admin/users/${encodeURIComponent(id)}/reset-password`, {
+      method: "POST",
+      body: { temporary_password },
+    }),
+  revokeAdminSessions: (id) =>
+    request(`/api/admin/users/${encodeURIComponent(id)}/revoke-sessions`, {
+      method: "POST",
+    }),
+  listAuditLogs: (limit = 100) =>
+    request(`/api/admin/audit-logs?limit=${encodeURIComponent(limit)}`),
 
   // Recordings
   listRecordings: () => request("/api/recordings"),

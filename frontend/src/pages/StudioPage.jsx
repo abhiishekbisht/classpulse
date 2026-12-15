@@ -11,6 +11,8 @@ import {
   partitionDetections,
 } from "../hooks/useOverlayCanvas";
 import { useWebcamStream } from "../hooks/useWebcamStream";
+import { useAuth } from "../hooks/useAuth";
+import { useFeedback } from "../components/FeedbackProvider";
 import { api } from "../services/api";
 import "../styles/studio.css";
 
@@ -47,6 +49,8 @@ function sourceFromPath(pathname) {
 export function StudioPage() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { logout } = useAuth();
+  const { toast } = useFeedback();
   const sourceMode = sourceFromPath(location.pathname);
 
   const stageRef = useRef(null);
@@ -343,6 +347,12 @@ export function StudioPage() {
       es.addEventListener("snapshot", (e) => handleFrameEvent(e.data));
       es.onmessage = (e) => handleFrameEvent(e.data);
       es.addEventListener("complete", handleCompleteEvent);
+      es.addEventListener("unauthorized", () => {
+        es.close();
+        sseRef.current = null;
+        toast("Session expired. Please sign in again.", "warning");
+        logout().then(() => navigate("/login", { replace: true }));
+      });
       es.onerror = () => {
         api
           .getMonitorStatus(sid)

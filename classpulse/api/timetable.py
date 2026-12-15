@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+
+from ..auth import AuthContext, record_audit, require_admin
 
 from ..bulk_import import (
     TIMETABLE_TEMPLATE_HEADERS,
@@ -16,7 +18,7 @@ from ..bulk_import import (
 )
 from ..classroom_timetable import TimetableRepository
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 def _punctuality():
@@ -68,9 +70,16 @@ def create_schedule(request: ScheduleCreateRequest):
 
 
 @router.delete("/api/timetable/schedules/{schedule_id}")
-def delete_schedule(schedule_id: str):
+def delete_schedule(schedule_id: str, auth: AuthContext = Depends(require_admin)):
     try:
         TimetableRepository().delete_schedule(schedule_id)
+        record_audit(
+            "schedule_deleted",
+            "success",
+            actor_admin_id=auth.user.admin_id,
+            resource_type="timetable_schedule",
+            resource_id=schedule_id,
+        )
         return {"deleted": True}
     except KeyError as exc:
         raise HTTPException(404, "Schedule not found") from exc
@@ -93,9 +102,16 @@ def create_occurrence(request: OccurrenceCreateRequest):
 
 
 @router.delete("/api/timetable/occurrences/{occurrence_id}")
-def delete_occurrence(occurrence_id: str):
+def delete_occurrence(occurrence_id: str, auth: AuthContext = Depends(require_admin)):
     try:
         TimetableRepository().delete_occurrence(occurrence_id)
+        record_audit(
+            "occurrence_deleted",
+            "success",
+            actor_admin_id=auth.user.admin_id,
+            resource_type="lecture_occurrence",
+            resource_id=occurrence_id,
+        )
         return {"deleted": True}
     except KeyError as exc:
         raise HTTPException(404, "Lecture occurrence not found") from exc

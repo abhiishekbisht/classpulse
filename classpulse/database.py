@@ -1,14 +1,16 @@
 """PostgreSQL connection and declarative schema for ClassPulse Studio."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import sys
 from pathlib import Path
+from typing import Iterator
 from urllib.parse import quote_plus
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,6 +72,21 @@ def get_engine() -> Engine:
             raise RuntimeError(f"ClassPulse PostgreSQL configuration error: {exc}") from exc
         SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
+
+
+@contextmanager
+def session_scope() -> Iterator[Session]:
+    get_engine()
+    assert SessionLocal is not None
+    session = SessionLocal()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
 
 def db_error(exc: Exception) -> str:
