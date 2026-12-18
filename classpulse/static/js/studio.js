@@ -69,7 +69,7 @@ function updateOverview(dets = [], snapshot = null) {
   if (snapshot) {
     const pct = snapshot.progress !== undefined && snapshot.progress !== null ? `${Math.round(Number(snapshot.progress) * 100)}%` : "—";
     document.getElementById("cp-ov-prog").textContent = snapshot.lifecycle === "COMPLETED" ? "100%" : pct;
-    const dur = snapshot.duration ?? selectedRec?.duration_seconds;
+    const dur = snapshot.duration ?? selectedRec?.duration_seconds ?? selectedRec?.duration;
     const elapsed = snapshot.elapsed ?? videoEl.currentTime ?? 0;
     document.getElementById("cp-ov-time").textContent = dur ? `${Math.round(elapsed)}s / ${Math.round(dur)}s` : `${Math.round(elapsed)}s`;
     const inf = snapshot.performance?.inference_fps;
@@ -102,8 +102,8 @@ function renderSyncLoop() {
     drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId, viewMode: annViewMode });
     document.getElementById("cp-ov-people").textContent = String(dets.length);
     document.getElementById("cp-ov-cand").textContent = String(dets.filter(isTeacherCandidateDet).length);
-    if (selectedRec?.duration_seconds) {
-      document.getElementById("cp-ov-time").textContent = `${Math.round(t)}s / ${Math.round(selectedRec.duration_seconds)}s`;
+    if (selectedRec?.duration_seconds || selectedRec?.duration) {
+      document.getElementById("cp-ov-time").textContent = `${Math.round(t)}s / ${Math.round(selectedRec.duration_seconds ?? selectedRec.duration)}s`;
     }
   } else if (sourceMode !== "upload" && imgEl.style.display !== "none") {
     drawDetectionsOnCanvas(overlayCanvas, imgEl, currentDetections, { stickyTrackId, viewMode: annViewMode });
@@ -149,7 +149,7 @@ function connectStream(sid) {
     updateOverview(dets, {
       lifecycle: data.lifecycle || "RUNNING",
       elapsed: ts,
-      duration: data.duration ?? selectedRec?.duration_seconds,
+      duration: data.duration ?? selectedRec?.duration_seconds ?? selectedRec?.duration,
       progress: data.progress,
       frame: { camera_health: data.camera_health || "healthy" },
       performance: { inference_fps: data.processing_fps },
@@ -261,7 +261,7 @@ async function onSessionComplete(sid) {
     if (st?.lifecycle === "COMPLETED") {
       const repRes = await api.getAnalysisReport(sid).catch(() => null);
       if (repRes?.timeline?.length) {
-        const dur = Number(repRes.recording?.duration || selectedRec?.duration_seconds || 0);
+        const dur = Number(repRes.recording?.duration || selectedRec?.duration_seconds || selectedRec?.duration || 0);
         if (renderInteractiveTimeline(document.getElementById("cp-tl-track"), document.getElementById("cp-tl-hover"), repRes.timeline, dur)) {
           document.getElementById("cp-studio-timeline").style.display = "grid";
         }
@@ -337,10 +337,10 @@ async function loadMetadata() {
       api.listRecordings().catch(() => ({ recordings: [] })),
       api.listOccurrences().catch(() => ({ occurrences: [] })),
     ]);
-    recordings = (recRes.recordings || []).filter((r) => r.authorization_status === "approved");
+    recordings = (recRes.recordings || []).filter((r) => r.can_analyze !== false);
     occurrences = occRes.occurrences || [];
 
-    const opts = recordings.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.original_filename || r.id)}</option>`).join("");
+    const opts = recordings.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.display_name || r.filename || r.original_filename || r.id)}</option>`).join("");
     document.getElementById("cp-existing-rec").innerHTML = `<option value="">Or select existing recording…</option>${opts}`;
     document.getElementById("cp-upload-rec-bar").innerHTML = `<option value="">Select recording…</option>${opts}`;
     document.getElementById("cp-occ-select").innerHTML =
@@ -354,7 +354,7 @@ async function loadMetadata() {
 async function boot() {
   const user = await initShell();
   if (!user) return;
-  await loadMetadata();
+  loadMetadata();
   switchSource(sourceMode);
   rafId = window.requestAnimationFrame(renderSyncLoop);
 
@@ -372,9 +372,9 @@ async function boot() {
     selectRecording(null);
   });
 
-  document.getElementById("cp-file-input").addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
+  const handleVideoUpload = async (file) => {
     if (!file) return;
+    showToast(`Uploading ${file.name}…`, "info");
     try {
       const res = await api.uploadRecording(file);
       let rec = res.recording;
@@ -382,12 +382,49 @@ async function boot() {
         rec = await api.validateRecording(rec.id);
       }
       await loadMetadata();
+      if (rec && rec.can_analyze === false) {
+        showToast(`Recording "${rec.display_name || rec.filename || file.name}" is ${rec.authorization_status || "not permitted"} and cannot be analyzed.`, "error");
+        return;
+      }
       selectRecording(rec);
-      showToast(`Uploaded and validated ${rec.original_filename}.`, "success");
+      showToast(`Uploaded and validated ${rec.display_name || rec.filename || file.name}.`, "success");
     } catch (err) {
       showToast(err?.message || "Upload failed.", "error");
     }
+  };
+
+  document.getElementById("cp-file-input").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    try {
+      await handleVideoUpload(file);
+    } finally {
+      e.target.value = "";
+    }
   });
+
+  const dropZone = document.getElementById("cp-upload-drop");
+  const stageBox = document.getElementById("cp-stage-box");
+  for (const target of [dropZone, stageBox].filter(Boolean)) {
+    target.addEventListener("dragover", (e) => {
+      if (sourceMode !== "upload") return;
+      e.preventDefault();
+      e.stopPropagation();
+      dropZone?.classList.add("drag-active");
+    });
+    target.addEventListener("dragleave", (e) => {
+      if (sourceMode !== "upload") return;
+      e.preventDefault();
+      dropZone?.classList.remove("drag-active");
+    });
+    target.addEventListener("drop", async (e) => {
+      if (sourceMode !== "upload") return;
+      e.preventDefault();
+      e.stopPropagation();
+      dropZone?.classList.remove("drag-active");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) await handleVideoUpload(file);
+    });
+  }
 
   document.getElementById("cp-folder-import-btn").addEventListener("click", async () => {
     const folder_path = document.getElementById("cp-folder-path").value.trim();
@@ -463,25 +500,43 @@ async function boot() {
   });
 
   // Live Feed controls
+  const getRtspUrl = () => {
+    const inp = document.getElementById("cp-rtsp-url");
+    return (inp?.value || inp?.placeholder || "").trim();
+  };
+
   document.getElementById("cp-lf-connect").addEventListener("click", async () => {
-    const url = document.getElementById("cp-rtsp-url").value.trim();
-    const label = document.getElementById("cp-rtsp-label").value.trim() || "Classroom RTSP";
+    const url = getRtspUrl();
     if (!url) return showToast("Enter an RTSP stream URL.", "warning");
+    const btn = document.getElementById("cp-lf-connect");
+    btn.disabled = true;
     try {
       await api.connectLiveFeed(url);
+      detectionsTimeline = [];
+      currentDetections = [];
+      clearOverlay();
       document.getElementById("cp-lf-start").disabled = false;
       document.getElementById("cp-lf-disconnect").disabled = false;
+      document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("ready", "connected");
       showToast("RTSP feed connected.", "success");
     } catch (err) {
+      document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("no_data", "disconnected");
       showToast(err?.message || "Failed to connect live feed.", "error");
+    } finally {
+      btn.disabled = false;
     }
   });
   document.getElementById("cp-lf-start").addEventListener("click", async () => {
+    const url = getRtspUrl();
+    const occId = document.getElementById("cp-occ-select")?.value || null;
     try {
-      const res = await api.startLiveFeed({});
+      const res = await api.startLiveFeed({ stream_url: url || null, lecture_occurrence_id: occId });
       sessionId = res.session_id || res.id;
       document.getElementById("cp-lf-stop").disabled = false;
+      document.getElementById("cp-lf-start").disabled = true;
+      document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("running", "live");
       connectStream(sessionId);
+      showToast("Live detection started.", "success");
     } catch (err) {
       showToast(err?.message || "Failed to start live detection.", "error");
     }
@@ -492,6 +547,9 @@ async function boot() {
       closeLiveConn();
       enableExports(sessionId);
       document.getElementById("cp-lf-stop").disabled = true;
+      document.getElementById("cp-lf-start").disabled = false;
+      document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("completed", "stopped");
+      showToast("Live detection stopped.", "info");
     } catch (err) {
       showToast(err?.message || "Failed to stop live feed.", "error");
     }
@@ -505,6 +563,8 @@ async function boot() {
       document.getElementById("cp-lf-start").disabled = true;
       document.getElementById("cp-lf-stop").disabled = true;
       document.getElementById("cp-lf-disconnect").disabled = true;
+      document.getElementById("cp-stage-badge").innerHTML = "";
+      showToast("Live feed disconnected.", "info");
     } catch (err) {
       showToast(err?.message || "Disconnect failed.", "error");
     }
