@@ -286,3 +286,63 @@ def test_uploaded_recording_finalizes_scheduled_report_using_one_offset(tmp_path
     assert datetime.fromisoformat(status["first_observed_at"]) == start + timedelta(seconds=360)
     assert status["present_seconds"] > 0
     assert status["status_summary"]["intervals"][-1]["end"] == 1200.
+
+
+def test_mandatory_43_minute_presence_and_grace_separation():
+    """09:00-09:55 (3300s): enters 09:04, leaves 09:22, returns 09:27, leaves 09:52."""
+    from classpulse.policy import Policy
+    from classpulse.presence import LivePresenceLedger, interval_totals, official_seconds
+
+    ledger = LivePresenceLedger(period=1.0)
+    # 09:00 -> 09:04 (0..240s): confirmed absent (late arrival = 240s)
+    for t in range(0, 240):
+        ledger.observe({"elapsed": float(t), "observation_state": "absent"})
+    # 09:04 -> 09:22 (240..1320s): 1080s present
+    for t in range(240, 1320):
+        ledger.observe({"elapsed": float(t), "observation_state": "present", "supported_appearance_at": 240.0})
+    # 09:22 -> 09:27 (1320..1620s): 300s temporary absence
+    for t in range(1320, 1620):
+        ledger.observe({"elapsed": float(t), "observation_state": "absent", "absence_started_at": 1320.0})
+    # 09:27 -> 09:52 (1620..3120s): 1500s present
+    for t in range(1620, 3120):
+        ledger.observe({"elapsed": float(t), "observation_state": "present"})
+    # 09:52 -> 09:55 (3120..3300s): 180s early departure
+    for t in range(3120, 3300):
+        ledger.observe({"elapsed": float(t), "observation_state": "absent", "absence_started_at": 3120.0})
+
+    snap = ledger.snapshot(3300.0)
+    totals = interval_totals(snap["intervals"])
+    pres = official_seconds(totals)
+    assert pres == pytest.approx(2580.0, abs=1e-6)
+    assert totals["absent"] == pytest.approx(720.0, abs=1e-6)
+    assert totals["unknown"] == pytest.approx(0.0, abs=1e-6)
+    assert totals["no_data"] == pytest.approx(0.0, abs=1e-6)
+    assert sum(totals.values()) == pytest.approx(3300.0, abs=1e-6)
+    assert (pres / 3300.0) * 100.0 == pytest.approx(78.181818, abs=1e-4)
+    assert snap["arrival_at"] == pytest.approx(240.0, abs=1e-6)
+    assert len(snap["departures"]) == 2
+    assert snap["departures"][0]["at"] == pytest.approx(1320.0, abs=1e-6)
+    assert snap["departures"][0]["return_at"] == pytest.approx(1620.0, abs=1e-6)
+    assert snap["departures"][1]["at"] == pytest.approx(3120.0, abs=1e-6)
+    assert snap["departures"][1]["return_at"] is None
+    # Policy grace (300s) classifies 240s arrival as on time and 180s early departure as on time,
+    # without inflating presence duration (stays 2580.0s, not 3300.0s).
+    policy = Policy(duration=3300.0, grace=300, attendance_deadline=900, end_grace=300, minimum_ratio=0.75)
+    assert snap["arrival_at"] <= policy.grace
+    assert (3300.0 - snap["departures"][1]["at"]) <= policy.end_grace
+    assert pres / policy.duration >= policy.minimum_ratio
+
+
+def test_left_and_right_censored_presence_semantics():
+    """Recording starting/ending with teacher present must reconcile exact duration without inventing entry/exit."""
+    from classpulse.policy import Policy
+    from classpulse.presence import LivePresenceLedger, interval_totals, official_seconds
+
+    ledger = LivePresenceLedger(period=1.0)
+    for t in range(0, 120):
+        ledger.observe({"elapsed": float(t), "observation_state": "present", "supported_appearance_at": 0.0})
+    snap = ledger.snapshot(120.0)
+    totals = interval_totals(snap["intervals"])
+    assert official_seconds(totals) == pytest.approx(120.0, abs=1e-6)
+    assert snap["arrival_at"] == 0.0
+    assert snap["departures"] == []

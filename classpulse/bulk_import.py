@@ -84,17 +84,177 @@ def parse_xlsx_rows(data: bytes) -> list[list[str]]:
         return rows
 
 
+def _to_24h(time_str: str) -> str:
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*(am|pm)?\s*", time_str.lower())
+    if not m:
+        raise ValueError(f"Unrecognized time: {time_str!r}")
+    hh, mm, ap = int(m.group(1)), int(m.group(2)), m.group(3)
+    if ap == "pm" and hh != 12:
+        hh += 12
+    elif ap == "am" and hh == 12:
+        hh = 0
+    return f"{hh:02d}:{mm:02d}"
+
+
+def parse_pdf_timetable_rows(
+    data: bytes,
+    *,
+    default_timezone: str = "Asia/Kolkata",
+    merge_consecutive_practicals: bool = True,
+) -> list[list[str]]:
+    """Parse college grid timetable PDF (e.g. GGI Connect layout) into standard timetable rows."""
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise ValueError("PDF import requires pypdf.") from exc
+    try:
+        reader = PdfReader(io.BytesIO(data))
+    except Exception as exc:
+        raise ValueError("Invalid or corrupted PDF file.") from exc
+    if not reader.pages:
+        raise ValueError("PDF contains no pages.")
+
+    items: list[tuple[float, float, str]] = []
+    for page in reader.pages:
+        def visitor(text, cm, tm, _font_dict, _font_size):
+            t = (text or "").strip()
+            if t:
+                x = cm[0] * tm[4] + cm[2] * tm[5] + cm[4]
+                y = cm[1] * tm[4] + cm[3] * tm[5] + cm[5]
+                items.append((float(x), float(y), t))
+        page.extract_text(visitor_text=visitor)
+
+    # Locate period columns (P1..P8) and their time ranges
+    periods: list[tuple[str, float, str, str]] = []
+    time_ranges = [(x, y, t) for x, y, t in items if re.search(r"\d{1,2}:\d{2}\s*(am|pm)?\s*-\s*\d{1,2}:\d{2}\s*(am|pm)?", t, re.I)]
+    for x, y, t in items:
+        if re.fullmatch(r"P\d+", t, re.I):
+            # Find nearest time range below this period header
+            nearest = min(
+                (tr for tr in time_ranges if abs(tr[0] - x) < 45 and tr[1] <= y + 5),
+                key=lambda tr: abs(tr[0] - x) + abs(y - tr[1]),
+                default=None,
+            )
+            if nearest:
+                parts = re.split(r"\s*-\s*", nearest[2])
+                periods.append((t.upper(), x, _to_24h(parts[0]), _to_24h(parts[1])))
+    if not periods:
+        raise ValueError("No period headers (P1..P8 with time ranges) found in PDF.")
+    periods.sort(key=lambda p: p[1])
+
+    # Locate day rows
+    day_names = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+    days = sorted(
+        ((y, t.capitalize()) for x, y, t in items if t.lower() in day_names and x < 90),
+        key=lambda d: -d[0],
+    )
+    if not days:
+        raise ValueError("No weekday rows found in PDF.")
+
+    # Assign cell items to (day, period)
+    def nearest_day(y: float) -> str | None:
+        best = min(days, key=lambda d: abs(d[0] - y), default=None)
+        return best[1] if best and abs(best[0] - y) <= 35 else None
+
+    def nearest_period(x: float) -> tuple[str, float, str, str] | None:
+        best = min(periods, key=lambda p: abs(p[1] - x), default=None)
+        return best if best and abs(best[1] - x) <= 55 else None
+
+    cells: dict[tuple[str, str], list[tuple[float, str]]] = {}
+    skip_tokens = day_names | {"day", "lecture", "practical / tutorial", "timetable coordinator", "hod", "associate dean", "dean"}
+    for x, y, t in items:
+        if t.lower() in skip_tokens or re.fullmatch(r"P\d+", t, re.I) or "am -" in t.lower() or "pm -" in t.lower():
+            continue
+        if y > days[0][0] + 35 or y < days[-1][0] - 35 or x < 65:
+            continue
+        d = nearest_day(y)
+        p = nearest_period(x)
+        if d and p:
+            cells.setdefault((d, p[0]), []).append((y, t))
+
+    parsed_entries: list[dict[str, str]] = []
+    for _, day_label in days:
+        for p_id, _px, st, et in periods:
+            toks = [t for _, t in sorted(cells.get((day_label, p_id), []), key=lambda r: -r[0])]
+            if not toks:
+                continue
+            # Split parallel G1/G2 blocks inside one cell
+            blocks: list[list[str]] = []
+            cur: list[str] = []
+            for tok in toks:
+                cur.append(tok)
+                if re.fullmatch(r"G\d+", tok, re.I):
+                    blocks.append(cur)
+                    cur = []
+            if cur:
+                blocks.append(cur)
+            for blk in blocks:
+                grp = ""
+                if blk and re.fullmatch(r"G\d+", blk[-1], re.I):
+                    grp = blk[-1].upper()
+                    blk = blk[:-1]
+                if not blk:
+                    continue
+                if len(blk) >= 3:
+                    subj, fac, room = blk[0], blk[1], blk[2]
+                elif len(blk) == 2:
+                    subj, fac, room = blk[0], blk[1], ""
+                else:
+                    subj, fac, room = blk[0], "Unassigned", ""
+                if grp:
+                    subj = f"{subj} ({grp})"
+                parsed_entries.append({
+                    "room_code": room,
+                    "subject": subj,
+                    "assigned_faculty": fac,
+                    "schedule_kind": "weekly",
+                    "day_of_week": day_label,
+                    "occurrence_date": "",
+                    "start_time": st,
+                    "end_time": et,
+                    "timezone": default_timezone,
+                })
+
+    if merge_consecutive_practicals and parsed_entries:
+        merged: list[dict[str, str]] = []
+        for entry in parsed_entries:
+            prev = next(
+                (
+                    m for m in reversed(merged)
+                    if m["day_of_week"] == entry["day_of_week"]
+                    and m["room_code"] == entry["room_code"]
+                    and m["subject"] == entry["subject"]
+                    and m["assigned_faculty"] == entry["assigned_faculty"]
+                    and m["end_time"] == entry["start_time"]
+                ),
+                None,
+            )
+            if prev is not None:
+                prev["end_time"] = entry["end_time"]
+            else:
+                merged.append(entry)
+        parsed_entries = merged
+
+    header = ["room_code", "subject", "assigned_faculty", "schedule_kind", "day_of_week", "occurrence_date", "start_time", "end_time", "timezone"]
+    rows = [header]
+    for e in parsed_entries:
+        rows.append([e[k] for k in header])
+    return rows
+
+
 def parse_table_bytes(filename: str, data: bytes) -> list[list[str]]:
     ext = (filename or "").lower().rsplit(".", 1)[-1] if "." in (filename or "") else ""
     if ext == "xlsx":
         return parse_xlsx_rows(data)
+    if ext == "pdf":
+        return parse_pdf_timetable_rows(data)
     if ext == "csv":
         try:
             text = data.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise ValueError("CSV file must be UTF-8 encoded text.") from exc
         return [[c.strip() for c in r] for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
-    raise ValueError("Unsupported file format. Upload a .csv or .xlsx file.")
+    raise ValueError("Unsupported file format. Upload a .csv, .xlsx, or .pdf file.")
 
 
 def build_xlsx_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:

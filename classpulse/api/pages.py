@@ -38,6 +38,13 @@ def admin_users_page(request: Request):
     return _TEMPLATES.TemplateResponse(request, "admin_users.html", {"active_nav": "admin", "demo_mode": False})
 
 
+@router.get("/admin/storage")
+def admin_storage_page(request: Request):
+    if is_demo_mode_enabled():
+        return RedirectResponse("/studio", status_code=307)
+    return _TEMPLATES.TemplateResponse(request, "admin_storage.html", {"active_nav": "storage", "demo_mode": False})
+
+
 @router.get("/studio")
 @router.get("/studio/upload")
 @router.get("/studio/live-feed")

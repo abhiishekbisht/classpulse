@@ -48,6 +48,10 @@ function renderProfile() {
   if (manageLink) {
     manageLink.style.display = currentUser.role === "super_admin" ? "flex" : "none";
   }
+  const storageLink = document.getElementById("cp-manage-storage-link");
+  if (storageLink) {
+    storageLink.style.display = currentUser.role === "super_admin" ? "flex" : "none";
+  }
 }
 
 export async function refreshSystemStatus() {

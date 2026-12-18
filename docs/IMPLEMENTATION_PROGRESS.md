@@ -119,3 +119,17 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - **Final regression:** 247 passed, 10 subtests passed, 0 failed, 2 warnings.
 - **D1 entry-point repair:** Removed the obsolete `web/` copy, removed the obsolete `server.ledger` patch, and added scoped benchmark-only authentication.
 - **Phase 24 archive:** `artifacts/evaluation/ClassPulse_corrected_evaluation_candidate3_v1.zip`, SHA-256 `6d16aae8090dbb4d297a5a26728036b19dba1b4385c6fef8622d2180c5c9d773`.
+
+## Canonical 43-Min Acceptance, College PDF Timetable & Data/Storage Management — 2026-12-18
+
+- **Mandatory 43-Minute Presence & Grace Separation ([test_canonical_presence.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_canonical_presence.py)):**
+  - Verified exact reconciliation for `09:00–09:55` (`3,300s`): arrival `09:04` (`240s` late), departure `09:22` (`1,080s`), return `09:27` (`300s` temporary absence), final departure `09:52` (`1,500s`, `180s` early) -> **`2,580.0s` present (`43.0m`, `78.1818%`), `720.0s` absent, `0.0s` unknown, `0.0s` no_data**, with `Policy` grace (`300s`) classifying punctuality without inflating presence duration.
+  - Verified left-censored and right-censored presence semantics (`120.0s` continuous presence without fabricated entry/exit).
+- **College PDF Timetable Integration ([bulk_import.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/bulk_import.py), [timetable.html](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/templates/timetable.html)):**
+  - Added coordinate-based `parse_pdf_timetable_rows()` supporting `.pdf` uploads alongside `.csv` and `.xlsx` with `Asia/Kolkata` timezone, parallel `G1`/`G2` group preservation, unallocated period skipping, and consecutive practical merging (`55m` lectures, `110m` labs; verified `29` merged rows from `timetable_B.Tech. ..._Year3_SecA.pdf`).
+- **Storage Audit & Secure Data Management ([data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/data_management.py), [api/data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/api/data_management.py), [admin_storage.html](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/templates/admin_storage.html), [admin_storage.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/admin_storage.js)):**
+  - Baseline measured on `classpulse`: DB `126.60 MB` (`observations`: `80,339` rows = `103.79 MB`; `analysis_sessions`: `326` live, `101` dead = `9.35 MB`), filesystem `5.78 GB` (`recordings`: `3,169.42 MB`, `external-testing`: `1,384.01 MB`, `outputs`: `1,065.45 MB`), `10.09 GB` free.
+  - Implemented `super_admin`-only `/admin/storage` UI and `/api/admin/storage`, `/api/admin/backups` (`pg_dump --format=custom` + SHA-256 + `pg_restore --list`), temp cleanup, dry-run selective reset (blocking `RUNNING` sessions, preserving `admin_users`, `classrooms`, `timetable_schedules`, `security_audit_logs`, weights), and typed-confirmation factory reset (`RESET CLASSPULSE DATA` + `require_recent_auth` + mandatory pre-reset backup).
+- **Full Regression & Static Verification:**
+  - `node --check classpulse/static/js/*.js` and `python -m compileall -q classpulse tests scripts` passed.
+  - Full `pytest` suite with live MediaMTX + FFmpeg RTSP (`CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 CLASSPULSE_UPLOAD_MIN_FREE_BYTES=1073741824`): **`253 passed, 10 subtests passed, 0 failed`** (`63.48s`).

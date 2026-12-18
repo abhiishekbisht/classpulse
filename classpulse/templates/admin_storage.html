@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Data &amp; Storage Management — ClassPulse{% endblock %}
+
+{% block content %}
+<div class="page-stack">
+  <div class="page-head">
+    <div>
+      <h1>Data &amp; Storage Management</h1>
+      <p class="page-sub">Inspect PostgreSQL size, filesystem storage, backups, temp cleanup, and guarded data resets.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn btn-sm btn-ghost" id="cp-st-refresh">Refresh</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="cp-st-cleanup">Clean Temp Files</button>
+      <button type="button" class="btn btn-sm btn-primary" id="cp-st-backup">+ Create Backup</button>
+    </div>
+  </div>
+
+  <div id="cp-st-warnings"></div>
+
+  <div id="cp-st-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;"></div>
+
+  <div class="panel" style="padding:16px;">
+    <h2 style="margin:0 0 10px 0;font-size:1rem;">Database Relations</h2>
+    <div id="cp-st-tables" style="overflow-x:auto;">Loading…</div>
+  </div>
+
+  <div class="panel" style="padding:16px;">
+    <h2 style="margin:0 0 10px 0;font-size:1rem;">Database Backups (pg_dump)</h2>
+    <div id="cp-st-backups" style="overflow-x:auto;">Loading…</div>
+  </div>
+
+  <div class="panel" style="padding:16px;border:1px solid #FECACA;background:#FFFBFB;">
+    <h2 style="margin:0 0 6px 0;font-size:1rem;color:#B91C1C;">Danger Zone — Selective &amp; Factory Reset</h2>
+    <p style="font-size:0.84rem;color:var(--muted);margin:0 0 12px 0;">
+      Preserves administrator accounts, classrooms, timetable schedules, model weights, and security audit logs.
+    </p>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;">
+      <label><input type="checkbox" class="cp-reset-scope" value="temp_files" checked /> Temp files</label>
+      <label><input type="checkbox" class="cp-reset-scope" value="observations" /> Raw observations</label>
+      <label><input type="checkbox" class="cp-reset-scope" value="reports" /> Generated reports</label>
+      <label><input type="checkbox" class="cp-reset-scope" value="completed_sessions" /> Completed sessions</label>
+      <label><input type="checkbox" class="cp-reset-scope" value="recordings" /> Uploaded recordings</label>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="btn btn-sm" id="cp-st-preview-reset">Dry-Run Preview</button>
+      <button type="button" class="btn btn-sm btn-danger" id="cp-st-exec-reset">Execute Selective Reset</button>
+      <button type="button" class="btn btn-sm btn-danger" id="cp-st-factory-reset">Factory Reset (Backup + Wipe Operational Data)</button>
+    </div>
+    <div id="cp-st-preview-box" style="margin-top:12px;font-size:0.84rem;"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/static/js/admin_storage.js"></script>
+{% endblock %}

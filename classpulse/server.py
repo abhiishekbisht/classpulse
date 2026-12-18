@@ -18,6 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .api.auth import router as auth_router
 from .api.classrooms import router as classrooms_router
+from .api.data_management import router as data_management_router
 from .api.pages import router as pages_router
 from .api.reports import router as reports_router
 from .api.timetable import router as timetable_router
@@ -151,6 +152,7 @@ app.include_router(auth_router)
 app.include_router(classrooms_router)
 app.include_router(timetable_router)
 app.include_router(reports_router)
+app.include_router(data_management_router)
 
 
 @app.middleware("http")
