@@ -12,3 +12,5 @@ reportlab>=4,<6
 argon2-cffi>=23.1,<26
 pyotp>=2.9,<3
 cryptography>=43,<47
+
+pypdf==6.4.2

@@ -130,12 +130,18 @@ function updateOverview(dets = [], snapshot = null, observation = snapshot?.fram
   }
 }
 
-function enableExports(sid) {
+function enableExports(sid, formats) {
   if (!sid) return;
-  document.getElementById("cp-exp-report").disabled = false;
+  document.getElementById("cp-exp-report").disabled = !formats.includes("json");
   document.getElementById("cp-exp-mp4").disabled = sourceMode !== "upload";
   ["pdf", "csv", "json"].forEach((ext) => {
     const a = document.getElementById(`cp-dl-${ext}`);
+    if (!formats.includes(ext)) {
+      a.removeAttribute("href");
+      a.style.pointerEvents = "none";
+      a.style.opacity = "0.5";
+      return;
+    }
     a.href = `/api/monitor/${encodeURIComponent(sid)}/report.${ext}`;
     a.style.pointerEvents = "auto";
     a.style.opacity = "1";
@@ -341,16 +347,16 @@ async function onSessionComplete(sid) {
       }
       updateOverview(currentDetections, st);
     }
-    if (st?.lifecycle === "COMPLETED") {
+    if (st?.lifecycle === "COMPLETED" || st?.recovered_from_disk) {
       completedPlaybackSession = sid;
       const repRes = await api.getAnalysisReport(sid).catch(() => null);
-      if (repRes?.timeline?.length) {
+      if (repRes?.timeline?.length && !repRes.artifact_integrity?.reanalysis_required) {
         const dur = Number(repRes.duration_seconds ?? (repRes.recording?.duration || selectedRec?.duration_seconds || selectedRec?.duration || 0));
         if (renderInteractiveTimeline(document.getElementById("cp-tl-track"), document.getElementById("cp-tl-hover"), repRes.timeline, dur)) {
           document.getElementById("cp-studio-timeline").style.display = "grid";
         }
       }
-      enableExports(sid);
+      enableExports(sid, repRes?.artifact_integrity?.formats || []);
     }
     showToast("Analysis completed.", "success");
   } catch {
@@ -456,11 +462,13 @@ async function restoreWorkspace() {
   if (ws?.recording_missing) {
     showToast("Previous recording is no longer available.", "warning");
   }
-  const recId = ws?.recording_id || localWs?.recording_id || null;
-  const sessId = ws?.session_id || localWs?.session_id || null;
-  const occId = ws?.lecture_occurrence_id || localWs?.lecture_occurrence_id || "";
-  const savedTime = Number(localWs?.playback_time ?? ws?.playback_time ?? 0);
-  const savedRate = Number(localWs?.playback_rate ?? ws?.playback_rate ?? 1);
+  const linked = new URLSearchParams(window.location.search);
+  const linkedRecording = linked.get("recording_id");
+  const recId = linkedRecording || ws?.recording_id || localWs?.recording_id || null;
+  const sessId = linkedRecording ? linked.get("session_id") : ws?.session_id || localWs?.session_id || null;
+  const occId = linkedRecording ? "" : ws?.lecture_occurrence_id || localWs?.lecture_occurrence_id || "";
+  const savedTime = linkedRecording ? 0 : Number(localWs?.playback_time ?? ws?.playback_time ?? 0);
+  const savedRate = linkedRecording ? 1 : Number(localWs?.playback_rate ?? ws?.playback_rate ?? 1);
 
   if (occId) {
     const occSel = document.getElementById("cp-occ-select");
@@ -501,7 +509,7 @@ async function restoreWorkspace() {
         document.getElementById("cp-stop-btn").style.display = "inline-flex";
         updateOverview([], st);
         connectStream(sessId);
-      } else if (st?.lifecycle === "COMPLETED") {
+      } else if (st?.lifecycle === "COMPLETED" || st?.recovered_from_disk) {
         await onSessionComplete(sessId);
       }
     } catch {
@@ -717,13 +725,13 @@ async function boot() {
   });
   document.getElementById("cp-lf-stop").addEventListener("click", async () => {
     try {
-      await api.stopLiveFeed(sessionId);
+      const stopped = await api.stopLiveFeed(sessionId);
       closeLiveConn();
-      enableExports(sessionId);
+      if (stopped.report_ready) await onSessionComplete(sessionId);
       document.getElementById("cp-lf-stop").disabled = true;
       document.getElementById("cp-lf-start").disabled = false;
-      document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("completed", "stopped");
-      showToast("Live detection stopped.", "info");
+      document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml(stopped.lifecycle, stopped.report_ready ? "Stopped" : stopped.lifecycle);
+      if (stopped.report_error) showToast(stopped.report_error, "error");
     } catch (err) {
       showToast(err?.message || "Failed to stop live feed.", "error");
     }
@@ -767,6 +775,8 @@ async function boot() {
       const rep = await api.getAnalysisReport(sessionId);
       const ds = rep.detection_summary || {};
       const rec = rep.recording || {};
+      const integrity = rep.artifact_integrity || {};
+      const showTotals = integrity.status === "valid" || integrity.status === "historical";
       const lp = rep.lecture_punctuality || null;
       const dur = Number(rep.duration_seconds ?? rec.duration ?? 0);
       const obsSec = Number(ds.observed_role_seconds || 0);
@@ -781,11 +791,16 @@ async function boot() {
             <div style="font-weight:600;font-size:1rem;">${escapeHtml(rec.filename || rep.session_id || "Session")}</div>
             <div style="font-size:0.82rem;color:var(--muted);">${escapeHtml(rep.model?.actual_device || "cpu")} · ${escapeHtml(rep.model?.version || "Hybrid G / V2")} · Generated ${escapeHtml((rep.generated_at || "").slice(0, 19).replace("T", " "))} UTC</div>
           </div>
-          ${lp ? statusBadgeHtml(lp.criterion_75_status || "PENDING", `75% Criterion: ${lp.criterion_75_status || "PENDING"}`) : statusBadgeHtml("ready", "Standalone Video Summary")}
+          ${integrity.status !== "valid" ? statusBadgeHtml("pending", integrity.reanalysis_required ? "Re-analysis required" : "Historical · unverified") : lp ? statusBadgeHtml(lp.criterion_75_status || "PENDING", `75% Criterion: ${lp.criterion_75_status || "PENDING"}`) : statusBadgeHtml("ready", "Standalone Video Summary")}
         </div>
+        ${showTotals ? `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;">
           <div class="metric-tile"><span class="metric-tile__label">Presence ratio</span><span class="metric-tile__value">${pct}%</span></div>
           <div class="metric-tile"><span class="metric-tile__label">Supported presence</span><span class="metric-tile__value">${formatDuration(obsSec)}</span></div>
+          ${rep.presence_totals ? [
+            ["Direct presence", ds.confirmed_present_seconds], ["Tracking supported", ds.inferred_seconds],
+            ["Confirmed absence", ds.absent_seconds], ["Uncertain", ds.unknown_seconds],
+          ].map(([label, seconds]) => `<div class="metric-tile"><span class="metric-tile__label">${label}</span><span class="metric-tile__value">${formatDuration(seconds || 0)}</span></div>`).join("") : ""}
           <div class="metric-tile"><span class="metric-tile__label">Source duration</span><span class="metric-tile__value">${formatDuration(dur)}</span></div>
           <div class="metric-tile"><span class="metric-tile__label">Monitoring coverage</span><span class="metric-tile__value">${covPct}%</span></div>
           <div class="metric-tile"><span class="metric-tile__label">No Data duration</span><span class="metric-tile__value">${formatDuration(noDataSec)}</span></div>
@@ -794,8 +809,8 @@ async function boot() {
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;padding:10px 12px;background:var(--bg-inset);border-radius:var(--radius-md);font-size:0.84rem;">
             <div><strong>Start status:</strong> ${escapeHtml(lp.start_status || "—")}</div>
             <div><strong>End status:</strong> ${escapeHtml(lp.end_status || "—")}</div>
-            <div><strong>Minutes late:</strong> ${lp.minutes_late ?? 0}</div>
-            <div><strong>Minutes early:</strong> ${lp.minutes_early ?? 0}</div>
+            <div><strong>Minutes late:</strong> ${lp.minutes_late ?? "—"}</div>
+            <div><strong>Minutes early:</strong> ${lp.minutes_early ?? "—"}</div>
           </div>` : `<div style="font-size:0.82rem;color:var(--muted);padding:8px 12px;background:var(--bg-inset);border-radius:var(--radius-md);">Standalone recording without scheduled lecture boundaries: video-relative metrics only (no late/early punctuality label).</div>`}
         <div style="display:grid;gap:6px;">
           <div style="display:flex;justify-content:space-between;font-size:0.82rem;color:var(--muted);">
@@ -804,6 +819,7 @@ async function boot() {
           </div>
           <div id="cp-rep-tl-track" class="timeline-track"></div>
         </div>
+        ` : ""}
         ${evList.length ? `
           <div style="display:grid;gap:8px;">
             <strong style="font-size:0.88rem;">Visual Evidence Gallery</strong>
@@ -821,9 +837,7 @@ async function boot() {
             </div>
           </div>` : ""}
         <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
-          <a class="btn btn-sm btn-primary" href="/api/monitor/${encodeURIComponent(sessionId)}/report.pdf" target="_blank">Download PDF</a>
-          <a class="btn btn-sm" href="/api/monitor/${encodeURIComponent(sessionId)}/report.csv" target="_blank">CSV</a>
-          <a class="btn btn-sm" href="/api/monitor/${encodeURIComponent(sessionId)}/report.json" target="_blank">JSON</a>
+          ${(integrity.formats || []).map((format) => `<a class="btn btn-sm" href="/api/monitor/${encodeURIComponent(sessionId)}/report.${format}" target="_blank">${format.toUpperCase()}</a>`).join("")}
         </div>`;
       renderInteractiveTimeline(document.getElementById("cp-rep-tl-track"), document.getElementById("cp-rep-tl-hover"), rep.timeline || [], dur);
       bodyEl.querySelectorAll("[data-ev-seek]").forEach((b) =>

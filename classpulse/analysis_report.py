@@ -56,6 +56,9 @@ class AnalysisReport(TypedDict):
     session_id: str
     generated_at: str
     recording: RecordingMetadata
+    recording_id: NotRequired[str | None]
+    source_mode: NotRequired[str]
+    model_profile: NotRequired[str]
     lecture_context: dict[str, Any] | None
     lecture_punctuality: dict[str, Any] | None
     detection_summary: DetectionSummary
@@ -97,7 +100,31 @@ def observation_timeline(rows: Sequence[ObservationRow], duration: float, step: 
             for row in ledger.snapshot(duration)]
 
 
-def generate_report(root: Path, identifier: str, channel: PreviewChannel | None = None) -> AnalysisReport:
+def make_timeline_drawing(timeline: Sequence[PresenceInterval], duration: float, *, width: float, height: float):
+    from reportlab.graphics.shapes import Drawing, Rect
+    from reportlab.lib.colors import HexColor
+
+    colors = {
+        "present": "#15803D", "inferred": "#0369A1", "absent": "#BE123C",
+        "unknown": "#B45309", "no_data": "#CBD5E1",
+    }
+    chart = Drawing(width, height)
+    # Projection also coalesces adjacent intervals that have the same state.
+    for segment in project_intervals(timeline, duration):
+        start = width * segment["start"] / duration
+        end = width * segment["end"] / duration
+        rect = Rect(start, 0, end - start, height)
+        rect.fillColor = HexColor(colors[segment["state"]])
+        rect.strokeWidth = 0
+        rect.strokeOpacity = 0
+        chart.add(rect)
+    return chart
+
+
+def generate_report(
+    root: Path, identifier: str, channel: PreviewChannel | None = None, *,
+    destination: Path | None = None,
+) -> AnalysisReport:
     repo = StudioRepository()
     snapshot = repo.analysis_snapshot(identifier)
     if not snapshot:
@@ -107,7 +134,7 @@ def generate_report(root: Path, identifier: str, channel: PreviewChannel | None 
     duration = float(snapshot.get('duration',0))
     configuration = snapshot.get('performance', {}).get('configuration') or {}
     step = configuration.get('effective_observation_period') or 1 / float(configuration.get('sampling_fps', 5))
-    folder=Path(root)/'private-data/outputs'/identifier
+    folder = destination if destination is not None else Path(root) / "private-data/outputs" / identifier
     folder.mkdir(parents=True,exist_ok=True)
     csv_path=folder/'observations.csv'
     rows_for_json: list[ObservationRow] = []
@@ -136,10 +163,10 @@ def generate_report(root: Path, identifier: str, channel: PreviewChannel | None 
                                  else row.get(key) for key in writer.fieldnames})
                 if len(rows_for_json) < 20000:
                     rows_for_json.append(row)
+                    person_counts.append(len(row.get("detections") or []))
                 supported += int(state in SUPPORTED)
                 uncertain += int(state == State.UNKNOWN)
                 valid_observations += int(state != State.NO_DATA)
-                person_counts.append(len(row.get("detections") or []))
     os.replace(csv_tmp, csv_path)
     if legacy_ledger is not None:
         timeline = legacy_ledger.snapshot(duration)
@@ -163,18 +190,17 @@ def generate_report(root: Path, identifier: str, channel: PreviewChannel | None 
         )
     )
     lecture_punctuality = None
-    if isinstance(snapshot.get('lecture_context'), dict) and snapshot['lecture_context'].get('occurrence_id'):
-        try:
-            from .punctuality import LecturePunctualityEngine
-            lecture_punctuality = LecturePunctualityEngine().get_occurrence_status(snapshot['lecture_context']['occurrence_id'])
-        except Exception:
-            lecture_punctuality = None
+    if isinstance(snapshot.get("lecture_context"), dict) and snapshot["lecture_context"].get("occurrence_id"):
+        from .punctuality import LecturePunctualityEngine
+        lecture_punctuality = LecturePunctualityEngine().get_occurrence_status(snapshot["lecture_context"]["occurrence_id"])
+        if lecture_punctuality is None:
+            raise ValueError("Linked lecture occurrence is unavailable")
     report = AnalysisReport(session_id=identifier,generated_at=datetime.now(timezone.utc).isoformat(),
         recording=recording_meta,
         lecture_context=snapshot.get('lecture_context'),
         lecture_punctuality=lecture_punctuality,
         detection_summary=DetectionSummary(analyzed_frames=total,valid_observations=valid_observations,
-            person_counts=person_counts[:20000],supported_role_observations=supported,
+            person_counts=person_counts,supported_role_observations=supported,
             uncertain_observations=uncertain, observed_role_seconds=observed_seconds,
             confirmed_present_seconds=totals["present"], inferred_seconds=totals["inferred"],
             absent_seconds=totals["absent"], unknown_seconds=uncertain_seconds,
@@ -191,6 +217,15 @@ def generate_report(root: Path, identifier: str, channel: PreviewChannel | None 
             'Scheduled statuses require a linked lecture occurrence.',
             'Unknown observations are not confirmed absence.','Accuracy: Not independently evaluated.'],observations=rows_for_json,
         observations_truncated=(total > len(rows_for_json)), evidence=[])
+    # Direct legacy generation remains available for historical tools and fixtures.
+    # Production completion supplies a staging directory and a registered identity.
+    if destination is not None:
+        identity = repo.analysis_identity(identifier)
+        if identity is None:
+            raise ValueError("Analysis identity is unavailable")
+        report["model_profile"] = identity.model_profile
+        report["recording_id"] = identity.recording_id
+        report["source_mode"] = snapshot.get("source_mode", "recorded_neural")
     if "source_metadata" in snapshot:
         report["source_metadata"] = snapshot["source_metadata"]
     if "evaluation_identity" in snapshot:
@@ -247,6 +282,12 @@ def generate_report(root: Path, identifier: str, channel: PreviewChannel | None 
     ]
     if isinstance(lecture_punctuality, dict):
         summary_rows.append(["Start Status", str(lecture_punctuality.get("start_status") or "—"), "75% Criterion", str(lecture_punctuality.get("criterion_75_status") or "—")])
+        late = lecture_punctuality.get("minutes_late")
+        early = lecture_punctuality.get("minutes_early")
+        summary_rows.append(["End Status", str(lecture_punctuality.get("end_status") or "—"),
+                             "Minutes Late", str(late) if late is not None else "—"])
+        summary_rows.append(["Minutes Early", str(early) if early is not None else "—",
+                             "Scheduled Presence", f"{lecture_punctuality['present_seconds']:.1f}s"])
 
     tbl = Table(summary_rows, colWidths=[34 * mm, 52 * mm, 36 * mm, 52 * mm])
     tbl.setStyle(TableStyle([
@@ -263,26 +304,9 @@ def generate_report(root: Path, identifier: str, channel: PreviewChannel | None 
     story.append(tbl)
     story.append(Spacer(1, 8))
 
-    # Proportional presence timeline bar
     if timeline and dur_s > 0:
         story.append(Paragraph("Presence Timeline", h2_style))
-        bar_cols = []
-        bar_styles = []
-        state_colors = {
-            "present": "#15803D", "inferred": "#0369A1", "absent": "#BE123C",
-            "unknown": "#B45309",
-            "no_data": "#CBD5E1",
-        }
-        total_w = 174 * mm
-        widths = []
-        for idx, seg in enumerate(timeline[:80]):
-            seg_d = max(0.01, float(seg["end"]) - float(seg["start"]))
-            widths.append(max(1.2 * mm, total_w * (seg_d / dur_s)))
-            bar_cols.append("")
-            bar_styles.append(("BACKGROUND", (idx, 0), (idx, 0), colors.HexColor(state_colors.get(seg["state"], "#94A3B8"))))
-        tbar = Table([bar_cols], colWidths=widths, rowHeights=[6 * mm])
-        tbar.setStyle(TableStyle(bar_styles + [("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1"))]))
-        story.append(tbar)
+        story.append(make_timeline_drawing(timeline, dur_s, width=174 * mm, height=6 * mm))
         story.append(Paragraph("Green: Direct presence  |  Blue: Tracking support  |  Red: Absence  |  Amber: Uncertain  |  Slate: No Data", sub_style))
 
     story.append(Paragraph("Model &amp; Limitations", h2_style))
@@ -303,6 +327,7 @@ def generate_report(root: Path, identifier: str, channel: PreviewChannel | None 
     pdf_tmp = folder / f".report.pdf.tmp-{os.getpid()}"
     SimpleDocTemplate(str(pdf_tmp), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm).build(story)
     os.replace(pdf_tmp, pdf_path)
-    for kind,path in [('report_json',json_path),('observations_csv',csv_path),('report_pdf',pdf_path)]:
-        repo.add_output(identifier,kind,path)
+    if destination is None:
+        for kind, path in (("report_json", json_path), ("observations_csv", csv_path), ("report_pdf", pdf_path)):
+            repo.add_output(identifier, kind, path)
     return report

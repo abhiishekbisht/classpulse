@@ -6,6 +6,7 @@ import uuid
 
 from classpulse.classroom_timetable import ClassroomRepository, TimetableRepository
 from classpulse.punctuality import LecturePunctualityEngine, ScheduledLectureMonitor
+from classpulse.repositories import StudioRepository
 
 
 class _MockLiveFeed:
@@ -16,6 +17,8 @@ class _MockLiveFeed:
         self.stopped_sid = None
 
     def start(self, sid: str, **kwargs):
+        StudioRepository().create_analysis(sid, None, source_type="live_feed",
+                                           lecture_occurrence_id=kwargs["lecture_occurrence_id"])
         self.active = True
         self.started_args = (sid, kwargs)
         return {"active": True}
@@ -207,5 +210,9 @@ class PunctualityPhase36Tests(unittest.TestCase):
             sched_mon.tick()
             self.assertIsNone(sched_mon.active_occurrence_id)
             self.assertFalse(lf.active)
+            status = LecturePunctualityEngine().get_occurrence_status(oid)
+            self.assertIsNotNone(status)
+            assert status is not None
+            self.assertTrue(any(event["event_type"] == "lecture_ended" for event in status["events"]))
         finally:
             ClassroomRepository().delete_classroom(cid)

@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 from .calibration import CameraCalibration
+from .pipeline_errors import log_failure, persist
 from .core.config import load_classpulse_config
 from .detectors import LocalDetector, ModelSpec
 from .fusion import Fusion
@@ -197,10 +198,10 @@ class Monitor:
                 event = (ledger["arrival_at"], ledger["departures"])
                 now = monotonic()
                 if final or event != last_event or now - last_push >= 1.0:
-                    p_engine.sync_presence(
+                    persist(lambda: p_engine.sync_presence(
                         lecture_context["occurrence_id"], session.id, ledger, snapshot["elapsed"],
                         offset=lecture_context["recording_offset_seconds"], final=final,
-                    )
+                    ), session_id=session.id, stage="scheduled_punctuality")
                     last_push, last_event = now, event
 
             def on_publish(snapshot):
@@ -227,13 +228,13 @@ class Monitor:
     def register_recorded_session(session, *, recording_offset_seconds=None):
         metadata = session.metadata
         lecture = metadata["lecture_context"] or {}
-        StudioRepository().create_analysis(
+        persist(lambda: StudioRepository().create_analysis(
             session.id, metadata["source_id"],
             model_profile=session.fusion.performance.configuration["profile"],
             classroom_id=lecture.get("classroom_id"),
             lecture_occurrence_id=lecture.get("occurrence_id"),
             recording_offset_seconds=recording_offset_seconds,
-        )
+        ), session_id=session.id, stage="session_registration")
 
     @staticmethod
     def recording(catalog, ident, session, offset, native_fps, stride):
@@ -264,61 +265,39 @@ class Monitor:
     def execute(session, frames, *, validate_report=None):
         try:
             session.run(frames)
-            if session.phase.value in ("FINALIZING", "COMPLETED"):
-                if session.preview_channel:
-                    session.preview_channel.flush()
-                from .analysis_report import generate_report
-                mp4_ready = None
-                mp4_status = None
-                try:
-                    if isinstance(session, Session) and session.metadata.get("source_id"):
-                        count = session.detection_store.count(session.id)
-                        if not count or count != session.snapshot.get("detection_history_count"):
-                            raise ValueError("Recorded observations are empty or incompletely persisted")
-                    sync_punctuality = getattr(session, "sync_punctuality", None)
-                    if sync_punctuality:
-                        sync_punctuality(session.snapshot, final=True)
-                    generate_report(session.root, session.id, session.preview_channel)
-                    if validate_report is not None:
-                        validate_report()
-                    if session.metadata.get("analysis_mode") == "fast":
-                        from .server import export_annotated_mp4
-                        export_annotated_mp4(session.id)
-                        mp4_ready = True
-                        mp4_status = "ready"
-                    session.finalize_completion(
-                        report_ready=True,
-                        report_status="ready",
-                        annotated_mp4_ready=mp4_ready,
-                        annotated_mp4_status=mp4_status,
-                    )
-                except Exception as exc:
-                    import logging
-                    logging.getLogger(__name__).exception("Report generation failed for session %s", session.id)
-                    session.finalize_completion(
-                        report_ready=False,
-                        report_status="failed",
-                        report_error=str(exc),
-                    )
+            if session.phase.value not in ("FINALIZING", "COMPLETED"):
+                return
+            if session.preview_channel:
+                session.preview_channel.flush()
+            from .report_completion import complete_analysis_report
+
+            sync = session.sync_punctuality
+            finished = complete_analysis_report(
+                session.root, session.id, session.preview_channel,
+                finish_source=(lambda: sync(session.snapshot, final=True)) if sync else None,
+                before_ready=validate_report,
+            )
+            session.adopt_completion(finished)
         except Exception as exc:
-            import logging
-            logging.getLogger(__name__).exception("Monitoring session %s failed",session.id)
-            if hasattr(session, "finalize_completion"):
-                session.finalize_completion(report_ready=False, report_status="failed", report_error=str(exc))
+            if session.phase.value != "FAILED":
+                session.mark_failed(exc, default_stage="inference")
         finally:
             if session.preview_channel:
                 session.preview_channel.finish(session.phase.value)
-            close=getattr(session.fusion,"close",None)
+            close = getattr(session.fusion, "close", None)
             if close:
-                close()
+                try:
+                    close()
+                except Exception as exc:
+                    log_failure(session.id, "detector_cleanup", exc)
             import gc
             gc.collect()
             try:
                 import torch
                 if hasattr(torch, "mps") and torch.backends.mps.is_available():
                     torch.mps.empty_cache()
-            except Exception:
-                pass
+            except (ImportError, RuntimeError) as exc:
+                log_failure(session.id, "device_cleanup", exc)
 
     def stop(self, identifier):
         with self.lock:

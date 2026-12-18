@@ -6,6 +6,7 @@ import os
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -53,14 +54,16 @@ def _auth_client() -> tuple[TestClient, dict[str, str]]:
 def _seed_session(lifecycle: str = "FINALIZING", report_status: str = "generating") -> str:
     sid = str(uuid.uuid4())
     repo = StudioRepository()
-    repo.create_analysis(sid, None, model_profile="hybrid_g")
+    repo.create_analysis(sid, None, model_profile="hybrid_g", source_type="live_feed")
     snap = {
         "session_id": sid,
         "source_id": None,
-        "source_mode": "recorded_neural",
+        "source_mode": "live_feed",
         "lifecycle": lifecycle,
         "report_ready": lifecycle == "COMPLETED" and report_status == "ready",
         "report_status": report_status,
+        "analysis_complete": lifecycle == "FINALIZING",
+        "expected_observation_count": 2,
         "duration": 2.0,
         "elapsed": 2.0,
         "frame_width": 320,
@@ -75,7 +78,7 @@ def _seed_session(lifecycle: str = "FINALIZING", report_status: str = "generatin
         [
             {
                 "seq": 0,
-                "source_video_seconds": 0.0,
+                "source_video_seconds": 0.0, "elapsed": 0.0,
                 "confidence": 0.91,
                 "candidate_count": 1,
                 "role_confirmed": True,
@@ -85,7 +88,7 @@ def _seed_session(lifecycle: str = "FINALIZING", report_status: str = "generatin
             },
             {
                 "seq": 1,
-                "source_video_seconds": 0.2,
+                "source_video_seconds": 0.2, "elapsed": 0.2,
                 "confidence": 0.92,
                 "candidate_count": 1,
                 "role_confirmed": True,
@@ -117,22 +120,26 @@ def test_slow_pdf_keeps_finalizing_until_ready_and_immediate_export_succeeds():
             self.preview_channel = _FakeChannel()
             self.metadata = {"analysis_mode": "live"}
             self.fusion = None
-            self.snapshot = StudioRepository().analysis_snapshot(session_id)
+            snapshot = StudioRepository().analysis_snapshot(session_id)
+            assert snapshot is not None
+            self.snapshot: dict[str, Any] = snapshot
+            self.sync_punctuality = None
         def run(self, _frames):
             self.phase = Phase.FINALIZING
-        def finalize_completion(self, *, report_ready, report_status, report_error=None, annotated_mp4_ready=None, annotated_mp4_status=None):
-            self.phase = Phase.COMPLETED if report_ready else Phase.FAILED
-            self.snapshot["lifecycle"] = self.phase.value
-            self.snapshot["report_ready"] = report_ready
-            self.snapshot["report_status"] = report_status
-            if report_error:
-                self.snapshot["report_error"] = report_error
+            self.snapshot.update(lifecycle="FINALIZING", analysis_complete=True, expected_observation_count=2)
             StudioRepository().save_snapshot(self.snapshot)
+        def adopt_completion(self, snapshot):
+            self.snapshot = snapshot
+            self.phase = Phase.COMPLETED
+        def mark_failed(self, exc, *, default_stage):
+            self.phase = Phase.FAILED
+            self.snapshot = StudioRepository().analysis_snapshot(self.id) or self.snapshot
+
 
     orig_gen = generate_report
-    def slow_gen(root, identifier, channel=None):
+    def slow_gen(root, identifier, channel=None, **kwargs):
         time.sleep(0.25)
-        return orig_gen(root, identifier, channel)
+        return orig_gen(root, identifier, channel, **kwargs)
 
     fsess = _FakeSession(sid)
     with patch("classpulse.analysis_report.generate_report", side_effect=slow_gen):
@@ -160,7 +167,8 @@ def test_concurrent_export_requests_after_interrupted_finalization_or_restart():
     # Simulate app restart during finalization: FINALIZING in DB, no files on disk
     sid = _seed_session("FINALIZING", "generating")
     out_dir = ROOT / "private-data/outputs" / sid
-    assert not (out_dir / "report.json").exists()
+    out_dir.mkdir(exist_ok=True, parents=True)
+    (out_dir / "report.json").write_text('{"partial": true}')
 
     def fetch_fmt(ext):
         return c.get(f"/api/monitor/{sid}/report.{ext}").status_code
@@ -171,6 +179,10 @@ def test_concurrent_export_requests_after_interrupted_finalization_or_restart():
     assert (out_dir / "report.json").is_file()
     assert (out_dir / "report.pdf").is_file()
     assert (out_dir / "observations.csv").is_file()
+    finished = StudioRepository().analysis_snapshot(sid)
+    assert finished is not None
+    assert len([r for r in finished["reports"] if r["type"] == "Final lecture summary"]) == 1
+    assert '"partial": true' not in (out_dir / "report.json").read_text()
 
 
 def test_report_generation_failure_and_retry_recovery():
@@ -192,17 +204,21 @@ def test_report_generation_failure_and_retry_recovery():
             self.preview_channel = _FakeChannel()
             self.metadata = {"analysis_mode": "live"}
             self.fusion = None
-            self.snapshot = StudioRepository().analysis_snapshot(session_id)
+            snapshot = StudioRepository().analysis_snapshot(session_id)
+            assert snapshot is not None
+            self.snapshot: dict[str, Any] = snapshot
+            self.sync_punctuality = None
         def run(self, _frames):
             self.phase = Phase.FINALIZING
-        def finalize_completion(self, *, report_ready, report_status, report_error=None, annotated_mp4_ready=None, annotated_mp4_status=None):
-            self.phase = Phase.COMPLETED if report_ready else Phase.FAILED
-            self.snapshot["lifecycle"] = self.phase.value
-            self.snapshot["report_ready"] = report_ready
-            self.snapshot["report_status"] = report_status
-            if report_error:
-                self.snapshot["report_error"] = report_error
+            self.snapshot.update(lifecycle="FINALIZING", analysis_complete=True, expected_observation_count=2)
             StudioRepository().save_snapshot(self.snapshot)
+        def adopt_completion(self, snapshot):
+            self.snapshot = snapshot
+            self.phase = Phase.COMPLETED
+        def mark_failed(self, exc, *, default_stage):
+            self.phase = Phase.FAILED
+            self.snapshot = StudioRepository().analysis_snapshot(self.id) or self.snapshot
+
 
     fsess = _FakeSession(sid)
     with patch("classpulse.analysis_report.generate_report", side_effect=RuntimeError("simulated pdf failure")):

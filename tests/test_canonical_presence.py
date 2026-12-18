@@ -162,6 +162,8 @@ def test_scheduled_ledger_reconciles_exact_720_and_early_departure_after_return(
     assert status["absent_seconds"] == 480.
     assert status["criterion_75_status"] == "NO"
     assert status["delay_seconds"] == 360
+    assert status["minutes_late"] == 6.
+    assert status["minutes_early"] == 8.
     assert status["early_end_status"] == "ended_early"
     departure, = (e for e in status["events"] if e["event_type"] == "departure")
     assert datetime.fromisoformat(departure["event_at"]) == start + timedelta(seconds=720)

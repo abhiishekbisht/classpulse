@@ -75,3 +75,23 @@ The starting service listened on loopback port 8000 using one Uvicorn worker. It
 ## Exact next execution step
 
 Phase 15. Start with `Session._process.flush_detections` and its callers. Replace the lost-batch path on write failure with a bounded retry or an explicit terminal persistence error. Verify that recorded and live failures remain visible and cannot publish incomplete results as ready. Continue with report-generation and interrupted-finalization recovery. Use the checkpoint containing this entry and retain the existing artifacts.
+
+## Recovery checkpoint — 2026-12-18
+
+- **Starting Git HEAD:** `e9c90eb`.
+- **Worktree recovery:** Existing committed checkpoint `e9c90eb` plus uncommitted/interrupted files in `classpulse/`, `tests/`, and one new report-integrity module set. No interrupted file was overwritten or reverted.
+- **Committed static repair:** `e9c90eb` exists and added workspace/Pyright configuration plus the core type-contract repairs.
+- **Phases 15–19 actual status:** The interrupted implementation is largely present and verified:
+  - Observation persistence uses bounded retries and public pipeline failures.
+  - Report completion validates source identity, observation counts, timeline totals, artifacts, and retry recovery.
+  - Historical reports are inventoried without rewriting existing downloads.
+  - PDF timelines render duration-proportional complete intervals.
+  - Deferred completion is validated through explicit final report persistence.
+- **Root-cause fix in this recovery batch:** Multipart empty uploads previously passed disk reservation before actual payload emptiness was known, returning 507. The upload endpoint now reads the first chunk before reserving capacity and returns 422 for an empty payload.
+- **Focused verification:** 32 interrupted-work regression tests passed.
+- **Full RTSP verification:** 244 passed, 10 subtests passed, 0 failed with the repository MediaMTX/FFmpeg fixture and isolated `_test` PostgreSQL database.
+- **Static verification:** Pyright workspace policy reports 161 errors, 117 files analyzed. The previous static checkpoint had 173 workspace-policy errors; this checkpoint remains 161 with legacy category backlog. `compileall`, JavaScript syntax, and `git diff --check` passed.
+- **Files modified in this recovery batch:** `classpulse/server.py`, `docs/IMPLEMENTATION_PROGRESS.md`.
+- **Known remaining work:** Phase 20 role-selection accuracy is unresolved; Mar31 can initially select a bystander and there is insufficient human-verified ground truth to claim accuracy. Legacy static diagnostics remain and require systematic category-by-category cleanup.
+- **Next implementation step:** Resume Phase 20 only after the roadmap's exact requirements are reviewed, with authorized replay windows and existing benchmark evidence. Reproducible verification command:
+  `CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 CLASSPULSE_UPLOAD_MIN_FREE_BYTES=1073741824 .venv/bin/python -m pytest -q`

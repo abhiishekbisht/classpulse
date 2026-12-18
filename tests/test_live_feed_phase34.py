@@ -22,14 +22,18 @@ class _FakeTeacherDetector:
     actual_device = "mps"
 
     def predict(self, frame: Frame) -> list[Prediction]:
-        return [Prediction(box=(40.0, 30.0, 140.0, 260.0), confidence=0.88, label="teacher", class_id=0)]
+        return [Prediction(box=(40.0, 30.0, 140.0, 260.0), confidence=0.88, label="teacher", class_id=0,
+                           frame_id=frame.identifier, timestamp=frame.timestamp,
+                           model="fixture", version="1", provenance="test")]
 
 
 class _FakePersonDetector:
     actual_device = "mps"
 
     def predict(self, frame: Frame) -> list[Prediction]:
-        return [Prediction(box=(38.0, 28.0, 142.0, 264.0), confidence=0.91, label="person", class_id=0)]
+        return [Prediction(box=(38.0, 28.0, 142.0, 264.0), confidence=0.91, label="person", class_id=0,
+                           frame_id=frame.identifier, timestamp=frame.timestamp,
+                           model="fixture", version="1", provenance="test")]
 
 
 class _FakeCapture:

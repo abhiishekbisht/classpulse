@@ -19,6 +19,7 @@ from .evidence import EvidenceStore, is_pixel_image
 from .fusion import physical_observations
 from .intelligence import CandidateEvidence, PrimaryTeacherAssociation, RoleIntelligenceConfig, TeacherIntelligence
 from .policy import Interval, Lecture, Policy, State
+from .pipeline_errors import failure_stage, log_failure, persist, public_error
 from .presence import ObservationRow, VERSION, bind_observation, coverage_end
 from .reporting import ReportService
 from .repositories import StudioRepository
@@ -224,7 +225,6 @@ class Session:
         self.backend_tracker: UltralyticsByteTrackAdapter | None = None
         self.root = runtime
         self.sync_punctuality: Callable[..., None] | None = None
-        self._flush_detections: Callable[[], None] | None = None
         self.negative_evidence_seconds = float(negative_evidence_seconds)
         self.negative_evidence_min_samples = int(negative_evidence_min_samples)
         self.evidence_allowed = bool(evidence_allowed)
@@ -335,15 +335,9 @@ class Session:
         try:
             self._process(frames, frame_period or self.period)
         except Exception as exc:
-            self.phase = Phase.FAILED
-            self.error = str(exc)
-            self.write(dict(self.snapshot, error=self.error))
+            self.mark_failed(exc, default_stage="inference")
             raise
         finally:
-            flush = getattr(self, "_flush_detections", None)
-            if callable(flush):
-                flush()
-            self._flush_detections = None
             close = getattr(frames, "close", None)
             if close:
                 close()
@@ -354,38 +348,34 @@ class Session:
         if self.phase in (Phase.RUNNING, Phase.FINALIZING, Phase.COMPLETED, Phase.FAILED, Phase.CANCELLED):
             now = monotonic()
             if self.phase != Phase.RUNNING or now - self._last_snapshot_saved >= 1.0:
-                self.ledger.save_session(self.snapshot)
+                persist(lambda: self.ledger.save_session(self.snapshot), session_id=self.id, stage="session_persistence")
                 self._last_snapshot_saved = now
         if self.on_publish is not None:
             self.on_publish(self.snapshot)
 
-    def finalize_completion(
-        self,
-        *,
-        report_ready: bool,
-        report_status: str,
-        report_error: str | None = None,
-        annotated_mp4_ready: bool | None = None,
-        annotated_mp4_status: str | None = None,
-    ) -> None:
-        self.phase = Phase.COMPLETED if report_ready else Phase.FAILED
-        self.metadata["report_ready"] = bool(report_ready)
-        self.metadata["report_status"] = report_status
-        if report_error is not None:
-            self.metadata["report_error"] = report_error
-        else:
-            self.metadata.pop("report_error", None)
-        if annotated_mp4_ready is not None:
-            self.metadata["annotated_mp4_ready"] = bool(annotated_mp4_ready)
-        if annotated_mp4_status is not None:
-            self.metadata["annotated_mp4_status"] = annotated_mp4_status
-        base = dict(self.snapshot or {})
-        base.update(self.metadata)
-        base["lifecycle"] = self.phase.value
-        self.snapshot = base
-        self.ledger.save_session(self.snapshot)
+    def mark_failed(self, exc: Exception, *, default_stage: str) -> None:
+        stage = failure_stage(exc, default_stage)
+        log_failure(self.id, stage, exc)
+        self.phase = Phase.FAILED
+        self.error = public_error(exc)
+        self.metadata.update(report_ready=False, report_status="failed", report_error=self.error,
+                             failure_stage=stage)
+        self.snapshot = dict(self.snapshot, **self.metadata, lifecycle=self.phase.value, error=self.error)
+        try:
+            persist(lambda: self.ledger.save_session(self.snapshot), session_id=self.id, stage="session_persistence")
+        except Exception as persist_error:
+            log_failure(self.id, "failed_status_persistence", persist_error)
+
+    def adopt_completion(self, snapshot: dict[str, Any]) -> None:
+        """Publish the snapshot committed together with validated output metadata."""
+        self.phase = Phase.COMPLETED
+        self.snapshot = snapshot
+        for key in ("report_status", "report_ready", "report_integrity", "report_validation",
+                    "annotated_mp4_ready", "annotated_mp4_status"):
+            if key in snapshot:
+                self.metadata[key] = snapshot[key]
         if self.on_publish is not None:
-            self.on_publish(self.snapshot)
+            self.on_publish(snapshot)
 
     def _credit_fragment_samples(self, lecture: Lecture, track: AnonymousTrack, shape: Sequence[int], period: float) -> None:
         """Reclassify a directly sampled interior run once this fragment earns its role."""
@@ -584,14 +574,11 @@ class Session:
             nonlocal persisted_detection_count
             if not detection_batch:
                 return
-            try:
-                self._detection_store().append_batch(self.id, detection_batch)
-                persisted_detection_count += len(detection_batch)
-                detection_batch.clear()
-            except OSError:
-                detection_batch.clear()
+            persist(lambda: self._detection_store().append_batch(self.id, detection_batch),
+                    session_id=self.id, stage="observation_persistence")
+            persisted_detection_count += len(detection_batch)
+            detection_batch.clear()
 
-        self._flush_detections = flush_detections
 
         def publish(now, role_score, role_detected, *, sampled=False, raw_detected=None, raw_score=None, raw_box=None, sub_threshold=0, detections=None, frame_size=(None, None), source_video_seconds=None):
             pub_started = perf_counter()
@@ -1487,6 +1474,8 @@ class Session:
             self.phase = Phase.FINALIZING
             self.metadata["report_ready"] = False
             self.metadata["report_status"] = "generating"
+            self.metadata["analysis_complete"] = True
+            self.metadata["expected_observation_count"] = detection_seq
             self.metadata.setdefault("annotated_mp4_ready", False)
             self.metadata.setdefault("annotated_mp4_status", "not_started")
         else:

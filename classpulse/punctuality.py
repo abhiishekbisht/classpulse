@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
-import logging
 import os
 from pathlib import Path
 import threading
@@ -19,10 +18,10 @@ from .calibration import CameraCalibration
 from .database import get_engine
 from .exception_reports import ExceptionReportRepository
 from .models import Classroom, LectureEvent, LectureOccurrence
+from .pipeline_errors import log_failure, persist
 from .policy import Policy
 from .presence import VERSION, State, SUPPORTED, append_interval, interval_totals, official_seconds, project_intervals
 
-logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -72,6 +71,12 @@ def _event_dict(ev: LectureEvent) -> dict[str, Any]:
 
 
 def _occurrence_status_dict(occ: LectureOccurrence, room_code: str | None, events: list[LectureEvent]) -> dict[str, Any]:
+    early_seconds = None
+    early_event = next((event for event in events if event.event_type == "early_end"), None)
+    if occ.early_end_status == "ended_early" and early_event is not None:
+        early_seconds = max(0., (occ.scheduled_end_at - early_event.event_at).total_seconds())
+    elif occ.early_end_status == "ended_on_time":
+        early_seconds = 0.
     return {
         "occurrence_id": str(occ.id),
         "classroom_id": str(occ.classroom_id),
@@ -90,6 +95,8 @@ def _occurrence_status_dict(occ: LectureOccurrence, room_code: str | None, event
         "subsequent_arrival_at": occ.subsequent_arrival_at.isoformat() if occ.subsequent_arrival_at else None,
         "final_departure_at": occ.final_departure_at.isoformat() if occ.final_departure_at else None,
         "delay_seconds": occ.delay_seconds,
+        "minutes_late": round(max(0., occ.delay_seconds) / 60, 2) if occ.delay_seconds is not None else None,
+        "minutes_early": round(early_seconds / 60, 2) if early_seconds is not None else None,
         "present_seconds": round(float(occ.present_seconds or 0.0), 2),
         "absent_seconds": round(float(occ.absent_seconds or 0.0), 2),
         "uncertain_seconds": round(float(occ.uncertain_seconds or 0.0), 2),
@@ -765,9 +772,13 @@ class ScheduledLectureMonitor:
                             self.live_feed.stop(self.active_session_id)
                         self.live_feed.disconnect()
                         if occ is not None:
-                            self.punctuality.finalize_occurrence(self.active_occurrence_id, finalized_at=now, session_id=self.active_session_id)
-                    except Exception:
-                        logger.exception("Failed finalizing scheduled lecture feed")
+                            occurrence_id = self.active_occurrence_id
+                            persist(lambda: self.punctuality.finalize_occurrence(
+                                occurrence_id, finalized_at=now, session_id=self.active_session_id),
+                                session_id=self.active_session_id or occurrence_id, stage="scheduled_punctuality")
+                    except Exception as exc:
+                        log_failure(self.active_session_id or self.active_occurrence_id, "scheduled_finalization", exc)
+                        return
                     self.active_occurrence_id = None
                     self.active_session_id = None
             return
@@ -793,7 +804,7 @@ class ScheduledLectureMonitor:
         try:
             resolved_url = resolve_stream_credentials(raw_url, cred_ref)
         except PermissionError as exc:
-            logger.warning("Scheduled lecture %s credential resolution failed: %s", occ_id, exc)
+            log_failure(occ_id, "scheduled_credentials", exc)
             return
 
         sid = uuid.uuid4().hex
@@ -802,14 +813,14 @@ class ScheduledLectureMonitor:
             self.active_occurrence_id = occ_id
             self.active_session_id = sid
         except Exception as exc:
-            logger.warning("Scheduled lecture %s auto-start deferred: %s", occ_id, exc)
+            log_failure(sid, "scheduled_start", exc)
 
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
                 self.tick()
-            except Exception:
-                logger.exception("ScheduledLectureMonitor tick failed")
+            except Exception as exc:
+                log_failure(self.active_session_id or "scheduler", "scheduled_tick", exc)
             self._stop.wait(self.poll_interval)
 
 

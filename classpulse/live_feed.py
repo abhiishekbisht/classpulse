@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import isfinite
+import logging
 import os
 from pathlib import Path
 import threading
@@ -18,10 +19,12 @@ from .progressive import PreviewChannel
 from .detectors import Frame
 from .calibration import CameraCalibration
 from .presence import LivePresenceLedger, bind_observation
+from .pipeline_errors import PipelineFailure, failure_stage, log_failure, persist, public_error
 from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
 
 ALLOWED_STREAM_SCHEMES = {"rtsp", "rtsps", "rtmp", "http", "https"}
+logger = logging.getLogger(__name__)
 
 
 def sanitize_stream_url(url: str) -> str:
@@ -55,10 +58,9 @@ def validate_stream_url(url: str) -> str:
 
 def _open_capture(url: str) -> cv2.VideoCapture:
     os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;5000000|rw_timeout;5000000")
+    # FFmpeg can include an unredacted camera URL in native connection errors.
+    os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
     cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
-    if not cap.isOpened():
-        cap.release()
-        cap = cv2.VideoCapture(url)
     if cap.isOpened():
         for prop, val in (
             (cv2.CAP_PROP_BUFFERSIZE, 1),
@@ -68,8 +70,8 @@ def _open_capture(url: str) -> cv2.VideoCapture:
             if prop >= 0:
                 try:
                     cap.set(prop, val)
-                except Exception:
-                    pass
+                except cv2.error as exc:
+                    logger.debug("capture_option_failed property=%s error_type=%s", prop, type(exc).__name__)
     return cap
 
 
@@ -135,7 +137,7 @@ class LiveFeedManager:
 
     def connect(self, stream_url: str) -> dict[str, Any]:
         validated = validate_stream_url(stream_url)
-        sanitized = sanitize_stream_url(validated)
+        sanitized = sanitize_stream_url(validated).partition("?")[0]
         with self._lock:
             if self._state.active:
                 raise RuntimeError("Stop active live feed analysis before reconnecting.")
@@ -185,12 +187,6 @@ class LiveFeedManager:
             channel = PreviewChannel(identifier, mode)
             self.channels = {identifier: channel}
             self._stop_event.clear()
-            self._state.active = True
-            self._state.session_id = identifier
-            self._state.connection_state = "connected"
-            self._state.reconnect_attempts = 0
-            self._state.last_error = None
-
             repo = StudioRepository()
             classroom_id = None
             lecture_context = None
@@ -214,29 +210,23 @@ class LiveFeedManager:
                     "scheduled_start_at": occ_d["scheduled_start_at"],
                     "scheduled_end_at": occ_d["scheduled_end_at"],
                 }
-            self._engine.start(device="mps", camera_label=sanitized,
-                               classroom_context=bool(lecture_context), geometry=geometry)
             self._presence = LivePresenceLedger()
-            self._capture_started_at = perf_counter()
             self._schedule_offset = ((datetime.now(timezone.utc) -
                                       datetime.fromisoformat(lecture_context["scheduled_start_at"])).total_seconds()
                                      if lecture_context else 0.)
             self._schedule_synced = -1.
             self._schedule_event = None
-            repo.create_analysis(
-                identifier,
-                None,
-                model_profile="hybrid_g",
-                source_type="live_feed",
-                classroom_id=classroom_id,
-                lecture_occurrence_id=lecture_occurrence_id,
-            )
+            persist(lambda: repo.create_analysis(
+                identifier, None, model_profile="hybrid_g", source_type="live_feed",
+                classroom_id=classroom_id, lecture_occurrence_id=lecture_occurrence_id,
+            ), session_id=identifier, stage="session_registration")
             snapshot = {
                 "session_id": identifier,
                 "source_id": None,
                 "source_mode": "live_feed",
                 "sanitized_url": sanitized,
                 "lecture_context": lecture_context,
+                "schedule_offset_seconds": self._schedule_offset,
                 "connection_state": "connected",
                 "reconnect_attempts": 0,
                 "lifecycle": "RUNNING",
@@ -261,9 +251,25 @@ class LiveFeedManager:
                 },
             }
             self._snapshot = snapshot
-            repo.save_snapshot(snapshot)
-            self._worker = threading.Thread(target=self._run_loop, args=(identifier, channel), daemon=True)
-            self._worker.start()
+            try:
+                self._engine.start(device="mps", camera_label=sanitized,
+                                   classroom_context=bool(lecture_context), geometry=geometry)
+                self._capture_started_at = perf_counter()
+                persist(lambda: repo.save_snapshot(snapshot), session_id=identifier, stage="session_persistence")
+                self._state.active = True
+                self._state.session_id = identifier
+                self._state.connection_state = "connected"
+                self._state.reconnect_attempts = 0
+                self._state.last_error = None
+                self._worker = threading.Thread(target=self._run_loop, args=(identifier, channel), daemon=True)
+                self._worker.start()
+            except Exception as exc:
+                self._fail(identifier, exc, default_stage="camera_start")
+                self._worker = None
+                self._state.session_id = None
+                self._stop_engine(identifier)
+                channel.finish("FAILED")
+                raise PipelineFailure("camera_start", public_error(exc)) from exc
             return self.status()
 
     def _sync_lecture(self, identifier, elapsed, ledger, *, final=False):
@@ -272,10 +278,10 @@ class LiveFeedManager:
         event = ledger["arrival_at"], ledger["departures"]
         if final or elapsed - self._schedule_synced >= 1 or event != self._schedule_event:
             from .punctuality import LecturePunctualityEngine
-            LecturePunctualityEngine().sync_presence(
-                self._snapshot["lecture_context"]["occurrence_id"], identifier, ledger, elapsed,
-                offset=self._schedule_offset, final=final,
-            )
+            occurrence_id = self._snapshot["lecture_context"]["occurrence_id"]
+            persist(lambda: LecturePunctualityEngine().sync_presence(
+                occurrence_id, identifier, ledger, elapsed, offset=self._schedule_offset, final=final,
+            ), session_id=identifier, stage="scheduled_punctuality")
             self._schedule_synced, self._schedule_event = elapsed, event
 
     def _record_no_data(self, repo: StudioRepository, identifier: str, seq: int, elapsed: float, reason: str) -> None:
@@ -286,7 +292,8 @@ class LiveFeedManager:
             teacher_present="unknown", observation_state="no_data", camera_health="no_data",
         ), period=.2)
         self._engine.reset_continuity()
-        repo.append_observations(identifier, [row])
+        persist(lambda: repo.append_observations(identifier, [row]),
+                session_id=identifier, stage="observation_persistence")
         self._presence.observe(row)
         ledger = self._presence.snapshot(elapsed)
         self._sync_lecture(identifier, elapsed, ledger)
@@ -300,10 +307,11 @@ class LiveFeedManager:
                     elapsed=elapsed,
                     connection_state="reconnecting",
                     reconnect_attempts=self._state.reconnect_attempts,
-                    frame=row, presence_ledger=ledger,
+                    frame=row, presence_ledger=ledger, observation_count=int(self._snapshot.get("observation_count") or 0)+1,
                     role_decision={"status": "no_data"},
                 )
-                repo.save_snapshot(self._snapshot)
+                persist(lambda: repo.save_snapshot(self._snapshot or {}),
+                        session_id=identifier, stage="session_persistence")
 
     def _run_loop(self, identifier: str, channel: PreviewChannel) -> None:
         repo = StudioRepository()
@@ -354,15 +362,13 @@ class LiveFeedManager:
                 try:
                     result = self._engine.process_bgr_frame(frame, client_ts=elapsed, seq=seq)
                 except Exception as exc:
-                    with self._lock:
-                        self._state.last_error = str(exc)
-                    self._stop_event.wait(0.2)
-                    continue
+                    raise PipelineFailure("camera_inference", "Live frame inference failed") from exc
 
                 if not result.get("dropped"):
                     row = result["observation_row"]
                     row["observation"]["intentionally_skipped_frames"] = skipped
-                    repo.append_observations(identifier, [row])
+                    persist(lambda: repo.append_observations(identifier, [row]),
+                            session_id=identifier, stage="observation_persistence")
                     self._presence.observe(row)
                     ledger = self._presence.snapshot(elapsed)
                     self._sync_lecture(identifier, elapsed, ledger)
@@ -380,7 +386,7 @@ class LiveFeedManager:
                                 reconnect_attempts=self._state.reconnect_attempts,
                                 frame_width=result["frame_width"],
                                 frame_height=result["frame_height"],
-                                frame=row, presence_ledger=ledger,
+                                frame=row, presence_ledger=ledger, observation_count=int(self._snapshot.get("observation_count") or 0)+1,
                                 role_decision={"status": row["observation_state"]},
                             )
                             self._snapshot["performance"].update(
@@ -393,14 +399,42 @@ class LiveFeedManager:
                                 inference_fps=result["status"]["effective_fps"],
                                 peak_rss_mb=result["status"]["peak_rss_mb"],
                             )
-                            repo.save_snapshot(self._snapshot)
+                            persist(lambda: repo.save_snapshot(self._snapshot or {}),
+                                    session_id=identifier, stage="session_persistence")
                 seq += 1
                 remaining = sample_interval - (perf_counter() - tick_start)
                 if remaining > 0:
                     self._stop_event.wait(remaining)
+        except Exception as exc:
+            self._fail(identifier, exc, default_stage="live_monitoring")
+            channel.finish("FAILED")
         finally:
-            if self._engine.active:
+            self._stop_engine(identifier)
+
+    def _stop_engine(self, identifier: str) -> None:
+        if self._engine.active:
+            try:
                 self._engine.stop()
+            except Exception as exc:
+                log_failure(identifier, "camera_cleanup", exc)
+
+    def _fail(self, identifier: str, exc: Exception, *, default_stage: str) -> None:
+        stage = failure_stage(exc, default_stage)
+        log_failure(identifier, stage, exc)
+        with self._lock:
+            self._state.active = False
+            self._state.last_error = public_error(exc)
+            if self._snapshot:
+                self._snapshot.update(lifecycle="FAILED", report_ready=False, report_status="failed",
+                                      report_error=public_error(exc), failure_stage=stage)
+                snapshot = dict(self._snapshot)
+            else:
+                return
+        try:
+            persist(lambda: StudioRepository().save_snapshot(snapshot),
+                    session_id=identifier, stage="failed_status_persistence")
+        except PipelineFailure as persist_error:
+            log_failure(identifier, "failed_status_persistence", persist_error)
 
     def stop(self, identifier: str | None = None) -> dict[str, Any] | None:
         with self._lock:
@@ -415,43 +449,51 @@ class LiveFeedManager:
 
         if worker and worker.is_alive():
             worker.join(timeout=5.0)
+        if worker and worker.is_alive():
+            raise RuntimeError("Live worker is still stopping; retry after the capture closes")
 
-        if channel is not None:
-            channel.flush()
-            channel.finish("COMPLETED")
-
-        snapshot_out: dict[str, Any] | None = None
-        if active_id:
-            with self._lock:
-                if self._snapshot and self._snapshot.get("session_id") == active_id:
-                    self._snapshot["lifecycle"] = "COMPLETED"
-                    elapsed = self._snapshot["elapsed"]
-                    ledger = self._presence.snapshot(elapsed)
-                    self._snapshot["presence_ledger"] = ledger
-                    StudioRepository().save_snapshot(self._snapshot)
-                    context = self._snapshot.get("lecture_context")
-                    final = bool(context and datetime.now(timezone.utc) >= datetime.fromisoformat(context["scheduled_end_at"]))
-                    self._sync_lecture(active_id, elapsed, ledger, final=final)
-                    snapshot_out = dict(self._snapshot)
-            from .analysis_report import generate_report
-            generate_report(self.root, active_id, channel=channel)
-
+        with self._lock:
+            snapshot = dict(self._snapshot) if self._snapshot else None
+        if active_id and snapshot and snapshot.get("lifecycle") != "FAILED":
+            try:
+                elapsed = snapshot["elapsed"]
+                ledger = self._presence.snapshot(elapsed)
+                snapshot.update(lifecycle="FINALIZING", presence_ledger=ledger, analysis_complete=True,
+                                report_status="generating", report_ready=False,
+                                expected_observation_count=snapshot.get("observation_count", 0))
+                context = snapshot.get("lecture_context")
+                final = bool(context and datetime.now(timezone.utc) >= datetime.fromisoformat(context["scheduled_end_at"]))
+                snapshot["finalize_scheduled"] = final
+                staged = snapshot
+                persist(lambda: StudioRepository().save_snapshot(staged),
+                        session_id=active_id, stage="session_persistence")
+                with self._lock:
+                    self._snapshot = snapshot
+                if channel:
+                    channel.flush()
+                from .report_completion import complete_analysis_report
+                snapshot = complete_analysis_report(
+                    self.root, active_id, channel,
+                    finish_source=lambda: self._sync_lecture(active_id, elapsed, ledger, final=final),
+                )
+                with self._lock:
+                    self._snapshot = snapshot
+            except Exception as exc:
+                self._fail(active_id, exc, default_stage="report_generation")
+                with self._lock:
+                    snapshot = dict(self._snapshot) if self._snapshot else None
+        if channel:
+            channel.finish(snapshot.get("lifecycle", "FAILED") if snapshot else "FAILED")
         with self._lock:
             self._state.active = False
             self._state.session_id = None
             self._worker = None
-            if self._cap is not None and self._cap.isOpened():
-                self._state.connection_state = "connected"
-            else:
-                self._state.connection_state = "disconnected"
-        return snapshot_out
+            self._state.connection_state = "connected" if self._cap is not None and self._cap.isOpened() else "disconnected"
+        return snapshot
 
     def disconnect(self) -> dict[str, Any]:
-        if self.active:
-            try:
-                self.stop()
-            except Exception:
-                pass
+        if self.active or self._worker is not None:
+            self.stop()
         with self._lock:
             self._stop_event.set()
             if self._cap is not None:

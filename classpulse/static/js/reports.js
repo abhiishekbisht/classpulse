@@ -10,6 +10,7 @@ let historyRows = [];
 let videoSessions = [];
 let videoSessionsTotal = 0;
 let videoSearch = "";
+let reportSearchTimer;
 
 function currentFilters() {
   const f = {};
@@ -20,6 +21,36 @@ function currentFilters() {
   if (r) f.classroom_id = r;
   if (fac) f.faculty = fac;
   return f;
+}
+
+const reportLabels = {
+  valid: ["completed", "Ready"],
+  historical: ["pending", "Historical · unverified"],
+  invalid: ["failed", "Invalid · re-analysis required"],
+  incomplete: ["pending", "Incomplete"],
+};
+
+function reportDownloads(sessionId, formats) {
+  return formats.map((format) => `<a href="/api/monitor/${encodeURIComponent(sessionId)}/report.${format}" class="btn btn-xs">${format.toUpperCase()}</a>`).join("");
+}
+
+function searchVideoReports(event) {
+  videoSearch = event.target.value;
+  const search = videoSearch;
+  clearTimeout(reportSearchTimer);
+  reportSearchTimer = setTimeout(async () => {
+    try {
+      const result = await api.listSessions({ limit: 200, offset: 0, search });
+      if (search !== videoSearch) return;
+      videoSessions = result.sessions || [];
+      videoSessionsTotal = Number(result.total ?? videoSessions.length);
+      const focused = document.activeElement === event.target;
+      render();
+      if (focused) document.getElementById("cp-vid-search")?.focus();
+    } catch (err) {
+      showToast(err?.message || "Failed to search reports.", "error");
+    }
+  }, 250);
 }
 
 async function loadData() {
@@ -218,7 +249,6 @@ function render() {
     const f = currentFilters();
     const filtered = videoSessions.filter((s) => {
       if (f.date && !String(s.created_at || "").startsWith(f.date)) return false;
-      if (videoSearch && !String(s.recording_filename || s.id || "").toLowerCase().includes(videoSearch.toLowerCase())) return false;
       return true;
     });
     const toolbar = `
@@ -230,7 +260,7 @@ function render() {
       </div>`;
     if (!filtered.length) {
       wrap.innerHTML = toolbar + `<div class="empty-state"><p>No video-analysis summaries match the current filter.</p></div>`;
-      document.getElementById("cp-vid-search")?.addEventListener("input", (e) => { videoSearch = e.target.value; render(); });
+      document.getElementById("cp-vid-search")?.addEventListener("input", searchVideoReports);
       return;
     }
     wrap.innerHTML = toolbar + `
@@ -245,15 +275,13 @@ function render() {
               <td><span class="badge">${escapeHtml(s.standalone ? "Standalone" : "Scheduled")}</span></td>
               <td class="mono">${s.duration_seconds ? escapeHtml(formatDuration(s.duration_seconds)) : "—"}</td>
               <td class="mono">${s.present_seconds != null ? `${escapeHtml(formatDuration(s.present_seconds))}${s.presence_ratio != null ? ` (${Math.round(Number(s.presence_ratio) * 100)}%)` : ""}` : "—"}</td>
-              <td>${statusBadgeHtml(s.report_ready ? "completed" : s.lifecycle_status || "running", s.report_ready ? "Ready" : s.lifecycle_status || "Running")}</td>
+              <td>${statusBadgeHtml(...(reportLabels[s.report_integrity] || [s.lifecycle_status || "running", s.lifecycle_status || "Running"]))}</td>
               <td class="mono" style="font-size:0.78rem;">${escapeHtml(formatDateTime(s.created_at))}</td>
               <td>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  ${s.report_ready ? `<button type="button" class="btn btn-xs btn-primary" data-vid-rep="${escapeHtml(s.id)}">Inspect</button>` : ""}
-                  ${s.recording_id ? `<a href="/studio?recording_id=${encodeURIComponent(s.recording_id)}" class="btn btn-xs btn-ghost">Studio</a>` : ""}
-                  ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.pdf" class="btn btn-xs">PDF</a>` : ""}
-                  ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.csv" class="btn btn-xs">CSV</a>` : ""}
-                  ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.json" class="btn btn-xs">JSON</a>` : ""}
+                  ${s.artifact_formats?.includes("json") ? `<button type="button" class="btn btn-xs btn-primary" data-vid-rep="${escapeHtml(s.id)}">Inspect</button>` : ""}
+                  ${s.recording_id ? `<a href="/studio?recording_id=${encodeURIComponent(s.recording_id)}&amp;session_id=${encodeURIComponent(s.id)}" class="btn btn-xs btn-ghost">Studio</a>` : ""}
+                  ${reportDownloads(s.id, s.artifact_formats || [])}
                   ${s.annotated_mp4_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/annotated-mp4" class="btn btn-xs">MP4</a>` : ""}
                 </div>
               </td>
@@ -264,10 +292,11 @@ function render() {
       </table>
       ${videoSessions.length < videoSessionsTotal ? `<div style="margin-top:12px;text-align:center;"><button type="button" class="btn btn-sm btn-ghost" id="cp-vid-load-more">Load older reports (${videoSessionsTotal - videoSessions.length} more)</button></div>` : ""}
     `;
-    document.getElementById("cp-vid-search")?.addEventListener("input", (e) => { videoSearch = e.target.value; render(); });
+    document.getElementById("cp-vid-search")?.addEventListener("input", searchVideoReports);
     document.getElementById("cp-vid-load-more")?.addEventListener("click", async () => {
-      const more = await api.listSessions({ limit: 200, offset: videoSessions.length, ...(videoSearch ? { search: videoSearch } : {}) }).catch(() => ({ sessions: [] }));
-      if (more.sessions?.length) {
+      const search = videoSearch;
+      const more = await api.listSessions({ limit: 200, offset: videoSessions.length, search }).catch(() => ({ sessions: [] }));
+      if (more.sessions?.length && search === videoSearch) {
         videoSessions = videoSessions.concat(more.sessions);
         render();
       }
@@ -281,27 +310,33 @@ async function openVideoReport(sid) {
     const rep = await api.getAnalysisReport(sid);
     const ds = rep.detection_summary || {};
     const rec = rep.recording || {};
+    const integrity = rep.artifact_integrity || {};
+    const showTotals = integrity.status === "valid" || integrity.status === "historical";
     const dur = Number(rep.duration_seconds ?? rec.duration ?? 0);
     const obsSec = Number(ds.observed_role_seconds || 0);
     const pct = dur > 0 ? Math.round((obsSec / dur) * 100) : 0;
     const ev = Array.isArray(rep.evidence) ? rep.evidence : [];
-    document.getElementById("cp-rd-title").textContent = rec.filename || "Video Analysis Summary";
+    document.getElementById("cp-rd-title").textContent = integrity.recording_filename || rec.filename || "Video Analysis Summary";
     document.getElementById("cp-rd-sub").textContent = `Session ${sid} · ${rep.model?.version || "Hybrid G2"}`;
     document.getElementById("cp-rd-body").innerHTML = `
-      <div style="display:flex;justify-content:space-between;"><span>Recording Duration</span><span class="mono">${escapeHtml(formatDuration(dur))}</span></div>
+      ${reportLabels[integrity.status] ? statusBadgeHtml(...reportLabels[integrity.status]) : ""}
+      ${integrity.reanalysis_required ? "<p>Re-analysis is required to verify the presence totals.</p>" : ""}
+      ${integrity.monitoring_status === "no_data" ? "<p>No usable footage was observed.</p>" : ""}
+      ${showTotals ? `<div style="display:flex;justify-content:space-between;"><span>Recording Duration</span><span class="mono">${escapeHtml(formatDuration(dur))}</span></div>
       <div style="display:flex;justify-content:space-between;"><span>Supported Presence</span><span class="mono">${escapeHtml(formatDuration(obsSec))} (${pct}%)</span></div>
-      ${rep.presence_totals ? `<div style="display:flex;justify-content:space-between;"><span>Tracking Supported</span><span class="mono">${escapeHtml(formatDuration(ds.inferred_seconds || 0))}</span></div>
+      ${rep.presence_totals ? `<div style="display:flex;justify-content:space-between;"><span>Direct Presence</span><span class="mono">${escapeHtml(formatDuration(ds.confirmed_present_seconds || 0))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Tracking Supported</span><span class="mono">${escapeHtml(formatDuration(ds.inferred_seconds || 0))}</span></div>
       <div style="display:flex;justify-content:space-between;"><span>Confirmed Absence</span><span class="mono">${escapeHtml(formatDuration(ds.absent_seconds || 0))}</span></div>
-      <div style="display:flex;justify-content:space-between;"><span>Uncertain / No Data</span><span class="mono">${escapeHtml(formatDuration(ds.unknown_seconds || 0))} / ${escapeHtml(formatDuration(ds.no_data_seconds || 0))}</span></div>` : ""}
+      <div style="display:flex;justify-content:space-between;"><span>Uncertain</span><span class="mono">${escapeHtml(formatDuration(ds.unknown_seconds || 0))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>No Data</span><span class="mono">${escapeHtml(formatDuration(ds.no_data_seconds || 0))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Monitoring Coverage</span><span class="mono">${(Number(ds.coverage_ratio || 0) * 100).toFixed(1)}%</span></div>` : ""}` : ""}
       <div style="display:flex;justify-content:space-between;"><span>Analyzed Frames</span><span class="mono">${ds.analyzed_frames ?? 0}</span></div>
       <div style="display:flex;justify-content:space-between;"><span>Valid Observations</span><span class="mono">${ds.valid_observations ?? 0}</span></div>
       ${ev.length ? `<div style="display:grid;gap:8px;"><strong style="font-size:0.85rem;">Evidence Frames</strong>${ev.slice(0, 4).map((e) => `<img src="/api/monitor/${encodeURIComponent(sid)}/evidence/${encodeURIComponent(e.path)}" style="width:100%;border-radius:4px;" />`).join("")}</div>` : ""}
     `;
     document.getElementById("cp-rd-foot").innerHTML = `
       <div style="display:flex;gap:6px;">
-        <a href="/api/monitor/${encodeURIComponent(sid)}/report.pdf" class="btn btn-xs btn-ghost">PDF</a>
-        <a href="/api/monitor/${encodeURIComponent(sid)}/report.csv" class="btn btn-xs btn-ghost">CSV</a>
-        <a href="/api/monitor/${encodeURIComponent(sid)}/report.json" class="btn btn-xs btn-ghost">JSON</a>
+        ${reportDownloads(sid, integrity.formats || [])}
       </div>
     `;
     document.getElementById("cp-rep-drawer").style.display = "flex";
