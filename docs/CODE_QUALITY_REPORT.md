@@ -1,0 +1,48 @@
+# ClassPulse code quality report
+
+## Cause and editor configuration
+
+VS Code user settings used `python.analysis.typeCheckingMode: strict`. No tracked workspace or Pyright configuration existed at `1235eef`. The local VS Code workspace state recorded the project's existing `.venv/bin/python` (Python 3.11.18). That verified interpreter already worked, so changing it would not resolve the diagnostics. The installed Pylance version was 2026.4.1.
+
+Pyright reproduced 264 strict diagnostics in `analysis_report.py`. Heterogeneous report dictionaries were inferred as unions of strings, numbers, lists, and nullable mappings. Repeated lookups then generated cascades. Unannotated legacy research code and test fixtures accounted for many project-wide signals. Real findings included an unavailable calibration loader, optional values used without guards, implicit session members and a removed exam module import from a historical benchmark helper.
+
+## Measured diagnostics
+
+The pinned checker is Pyright 1.1.407. Each comparison included application source, tests, scripts, research modules, and migrations. Earlier revisions were read from temporary archives using the same interpreter. Pylance and the CLI may show different workspace totals.
+
+| Revision and check | Errors |
+| --- | ---: |
+| 86e46ef, strict | 6583 |
+| 518538a, strict | 7222 |
+| 1235eef, strict | 7825 |
+| After Phase 14A, strict | 6620 |
+| 1235eef, basic | 530 |
+| 1235eef, standard | 551 |
+| After Phase 14A, workspace policy | 173 |
+
+Strict checks in `analysis_report.py` decreased from 264 to 71; the workspace policy reports no errors there. The usable comparison for the workspace is standard mode, whose rule set matches basic plus the explicit unbound-variable error used here. The new presence contract additionally runs in strict mode. Type checking stays enabled for the included source and tests.
+
+| Root category | 1235eef standard | Phase 14A workspace |
+| --- | ---: | ---: |
+| Function or value contract | 330 | 53 |
+| Import or library interface | 7 | 4 |
+| Optional value or initialization | 214 | 116 |
+
+The remaining diagnostics are visible and the checker exits 1. They include optional values in older test fixtures and legacy modules, research helper contracts, and mismatches between third-party typing declarations and dynamic interfaces. Zero project-wide diagnostics is still pending. All priority application modules in this batch are clear under the workspace policy. There were no unresolved imports under this policy in the verified environment. The optional historical research reader dependency is pinned in `requirements-research.txt`; no existing ML package was upgraded.
+
+## Changes
+
+Typed the canonical observation, interval, ledger, and report payloads. Declared runtime session members and guarded optional shape, timestamp and API values. Used a validated Ultralytics prediction boundary, typed confidence tiers, public OpenCV and ReportLab APIs, and a concrete FastAPI HTTP connection type shared by HTTP and WebSocket handlers. Removed the stale import and unused patch for the removed exam runner. Tests retained their behavior.
+
+Modified source and tests: `classpulse/analysis_report.py`, `classpulse/annotator.py`, `classpulse/auth.py`, `classpulse/calibration.py`, `classpulse/core/config.py`, `classpulse/detectors.py`, `classpulse/evidence.py`, `classpulse/frame_folder.py`, `classpulse/fusion.py`, `classpulse/intelligence.py`, `classpulse/policy.py`, `classpulse/presence.py`, `classpulse/progressive.py`, `classpulse/punctuality.py`, `classpulse/recording_video.py`, `classpulse/server.py`, `classpulse/session.py`, `classpulse/tracking.py`, `classpulse/webcam.py`, `ml/benchmark_release.py`, `tests/test_canonical_presence.py`, `tests/test_role_intelligence.py`.
+
+Added `.vscode/settings.json`, `pyrightconfig.json`, `scripts/typecheck.sh` and `requirements-research.txt`.
+
+## Reproduction and verification
+
+- `scripts/typecheck.sh --outputjson` reports the workspace counts above. Archive comparisons used `pyright --project <revision-config> --pythonpath "$PWD/.venv/bin/python" --outputjson`.
+- `.venv/bin/python -m compileall -q classpulse tests scripts ml migrations` passed.
+- `node --input-type=module --check` passed for every Studio JavaScript module in `classpulse/static/js`.
+- `git diff --check` passed.
+- Phase 14A targeted regressions: **104 passed, 3 subtests passed**. The final role-check group passed all **34 tests**.
+- The detailed diagnostic JSON and per-file, severity, rule and category groups are stored under `private-data/audits/canonical_phases_15_19/`.

@@ -295,7 +295,7 @@ class WebcamInferenceManager:
             ui_detections = []
             for track, item in zip(tracked, inputs, strict=True):
                 obs = track.observations[-1]
-                score = item.teacher_confidence if item.teacher_confidence is not None else item.person_confidence
+                score = item.teacher_confidence if item.teacher_confidence is not None else item.tracking_confidence
                 ui_detections.append(dict(
                     track_id=track.track_id, box_xyxy=list(item.teacher_box or item.box),
                     confidence=score, confidence_percent=round(score * 100., 1),

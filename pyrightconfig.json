@@ -1,0 +1,10 @@
+{
+  "include": ["classpulse", "tests", "scripts", "ml", "migrations"],
+  "exclude": ["**/__pycache__", ".venv", "artifacts", "private-data", ".pytest_cache"],
+  "strict": ["classpulse/presence.py"],
+  "pythonVersion": "3.11",
+  "venvPath": ".",
+  "venv": ".venv",
+  "typeCheckingMode": "basic",
+  "reportPossiblyUnboundVariable": "error"
+}

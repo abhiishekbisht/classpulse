@@ -7,7 +7,7 @@ import logging
 import os
 from pathlib import Path
 import threading
-from typing import Any, Callable
+from typing import Any, Callable, TypedDict
 from urllib.parse import quote, urlparse, urlunparse
 import uuid
 
@@ -106,6 +106,18 @@ def _occurrence_status_dict(occ: LectureOccurrence, room_code: str | None, event
     }
 
 
+class ExceptionReportContext(TypedDict):
+    occurrence_id: uuid.UUID
+    classroom_id: uuid.UUID | None
+    room_code: str
+    subject: str
+    assigned_faculty: str
+    scheduled_start_at: datetime
+    scheduled_end_at: datetime
+    presence_ratio: float | None
+    presence_ratio_upper: float | None
+
+
 class LecturePunctualityEngine:
     """Evaluates lecture start, departure/return, early-end, and 75% presence rules with idempotent events."""
 
@@ -195,7 +207,7 @@ class LecturePunctualityEngine:
         summary: dict[str, Any],
     ) -> None:
         room_code = room.room_code if room else "Unknown"
-        common = dict(
+        common = ExceptionReportContext(
             occurrence_id=occ.id,
             classroom_id=occ.classroom_id,
             room_code=room_code,
@@ -548,6 +560,7 @@ class LecturePunctualityEngine:
             cutoff = interval_totals(project_intervals(timeline, deadline))
             unattended = until >= deadline and abs(cutoff["absent"] - deadline) <= 1e-6
             source_arrival = ledger.get("arrival_at")
+            delay = 0.0
             if source_arrival is not None:
                 delay = max(0., source_arrival + offset)
                 first_support = next((span for span in timeline if State(span["state"]) in SUPPORTED), None)
@@ -947,7 +960,7 @@ class PunctualityStateMachine:
                     self.arrival_evidence_url = recovered_ev
                     if self._first_frame_ts is not None and recovered_ts <= self._first_frame_ts:
                         self.arrival_before_recording_possible = True
-                    delay_min = max(0.0, (self.actual_start_ts - self.scheduled_start).total_seconds() / 60.0)
+                    delay_min = max(0.0, (recovered_ts - self.scheduled_start).total_seconds() / 60.0)
                     existing_csr = self.reports.get("class_start")
                     if existing_csr and existing_csr.get("status") == "Not attended" and delay_min <= self.not_attended_after_min:
                         new_status = "Started on time" if delay_min <= self.on_time_grace_min else "Late start"
@@ -959,9 +972,9 @@ class PunctualityStateMachine:
                         rep["correction_reason"] = "Delayed teacher recognition recovered earlier supported arrival timestamp."
                         rep["supporting_evidence"] = recovered_ev
                         rep["corrected_at"] = t.isoformat()
-                        rep["actual_start"] = self.actual_start_ts.isoformat()
-                        rep["first_supported_appearance_at"] = self.first_supported_appearance_at.isoformat()
-                        rep["estimated_arrival_at"] = self.actual_start_ts.isoformat()
+                        rep["actual_start"] = recovered_ts.isoformat()
+                        rep["first_supported_appearance_at"] = recovered_ts.isoformat()
+                        rep["estimated_arrival_at"] = recovered_ts.isoformat()
                         rep["late_minutes"] = round(delay_min, 1) if new_status == "Late start" else 0.0
                         rep["status"] = new_status
                         self._emit("class_start", rep)
@@ -978,9 +991,9 @@ class PunctualityStateMachine:
                                 "subject": self.subject,
                                 "faculty_name": self.faculty_name,
                                 "scheduled_start": self.scheduled_start.isoformat(),
-                                "actual_start": self.actual_start_ts.isoformat(),
-                                "first_supported_appearance_at": self.first_supported_appearance_at.isoformat(),
-                                "estimated_arrival_at": self.actual_start_ts.isoformat(),
+                                "actual_start": recovered_ts.isoformat(),
+                                "first_supported_appearance_at": recovered_ts.isoformat(),
+                                "estimated_arrival_at": recovered_ts.isoformat(),
                                 "late_minutes": round(delay_min, 1),
                                 "status": "Late start",
                                 "confirmed_at": t.isoformat(),
@@ -1000,8 +1013,8 @@ class PunctualityStateMachine:
                                 "faculty_name": self.faculty_name,
                                 "scheduled_start": self.scheduled_start.isoformat(),
                                 "actual_start": "Not attended",
-                                "subsequent_arrival_at": self.actual_start_ts.isoformat(),
-                                "first_supported_appearance_at": self.first_supported_appearance_at.isoformat(),
+                                "subsequent_arrival_at": recovered_ts.isoformat(),
+                                "first_supported_appearance_at": recovered_ts.isoformat(),
                                 "late_minutes": None,
                                 "status": "Not attended",
                                 "confirmed_at": (

@@ -342,6 +342,8 @@ def validate_recording(recording_id: str, request: Request, _auth: AuthContext =
     if request.headers.get("sec-fetch-site") == "cross-site" or (origin and origin != str(request.base_url).rstrip("/")):
         raise HTTPException(403, "Validate recordings from the local dashboard.")
     item = recording_catalog().validate(recording_id)
+    if item is None:
+        raise HTTPException(404, "Recording not found")
     if item["processing_status"] != "validated":
         raise HTTPException(422, item["validation"])
     return item
@@ -521,7 +523,7 @@ async def webcam_frame(identifier: str, request: Request, seq: int, client_ts: f
     if result.get("dropped"):
         return result
     with webcam_lock:
-        if identifier != webcam_session_id or not webcam.active:
+        if identifier != webcam_session_id or not webcam.active or webcam_snapshot is None:
             return {"dropped": True, "seq": seq}
         row = result["observation_row"]
         repo = StudioRepository()
@@ -544,7 +546,7 @@ async def webcam_frame(identifier: str, request: Request, seq: int, client_ts: f
 def stop_webcam(identifier: str, _auth: AuthContext = Depends(require_admin)):
     global webcam_session_id, webcam_snapshot
     with webcam_lock:
-        if identifier != webcam_session_id or not webcam.active:
+        if identifier != webcam_session_id or not webcam.active or webcam_snapshot is None:
             raise HTTPException(404, "Webcam session is not active")
         webcam.stop()
         webcam_snapshot["lifecycle"] = "COMPLETED"

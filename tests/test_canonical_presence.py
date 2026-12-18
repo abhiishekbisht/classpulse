@@ -15,7 +15,7 @@ from classpulse.analysis_report import generate_report
 from classpulse.classroom_timetable import ClassroomRepository, TimetableRepository
 from classpulse.detectors import LocalDetector, Prediction
 from classpulse.monitor import Monitor
-from classpulse.presence import (LivePresenceLedger, SampledPresenceLedger, State, bind_observation,
+from classpulse.presence import (LivePresenceLedger, ObservationRow, PrimaryEvidence, SampledPresenceLedger, State, bind_observation,
                                 interval_totals, official_seconds)
 from classpulse.punctuality import LecturePunctualityEngine, PunctualityStateMachine
 from classpulse.recordings import RecordingCatalog
@@ -23,9 +23,9 @@ from classpulse.repositories import StudioRepository
 
 
 def sample(t, state, *, score=None, raw_score=None, track="teacher"):
-    row = dict(seq=round(t * 10), source_video_seconds=t, elapsed=t, camera_health="healthy",
+    row: ObservationRow = dict(seq=round(t * 10), source_video_seconds=t, elapsed=t, camera_health="healthy",
                observation_state=state, confidence=raw_score, role_confirmed=True, detections=[])
-    primary = dict(teacher_confidence=score, person_confidence=.91, tracking_association_score=.87,
+    primary: PrimaryEvidence | None = PrimaryEvidence(teacher_confidence=score, person_confidence=.91, tracking_association_score=.87,
                    teacher_box=[20., 40., 80., 120.] if score is not None else None,
                    person_box=[19., 37., 83., 145.])
     if state == "no_data":
@@ -57,7 +57,7 @@ def test_supported_duration_is_sampling_invariant(period):
     totals = interval_totals(ledger.snapshot(4))
     assert official_seconds(totals) == pytest.approx(2.4)
     assert totals["inferred"] == pytest.approx(1.6)
-    assert sum(totals.values()) == pytest.approx(4)
+    assert sum(totals[k] for k in ("present", "inferred", "absent", "unknown", "no_data")) == pytest.approx(4)
     assert totals["no_data"] == 0
 
 
@@ -76,7 +76,7 @@ def test_jitter_duplicates_camera_outage_and_uncertainty_do_not_double_count():
     assert result["unknown"] == pytest.approx(.2)
     assert result["absent"] == 0
     assert result["no_data"] == pytest.approx(.79)
-    assert sum(result.values()) == pytest.approx(1.6)
+    assert sum(result[k] for k in ("present", "inferred", "absent", "unknown", "no_data")) == pytest.approx(1.6)
 
 
 def test_live_ledger_distinguishes_departure_confirmation_and_return():
@@ -129,7 +129,7 @@ def test_exports_use_persisted_intervals_and_preserve_raw_evidence(tmp_path):
     assert generated["detection_summary"]["observed_role_seconds"] == pytest.approx(.8)
     assert generated["detection_summary"]["unknown_seconds"] == pytest.approx(.4)
     assert generated["detection_summary"]["no_data_seconds"] == pytest.approx(.4)
-    assert sum(generated["presence_totals"].values()) == pytest.approx(2.)
+    assert sum(generated["presence_totals"][k] for k in ("present", "inferred", "absent", "unknown", "no_data")) == pytest.approx(2.)
     assert (out / "report.pdf").read_bytes().startswith(b"%PDF")
 
 
@@ -252,25 +252,28 @@ def test_uploaded_recording_finalizes_scheduled_report_using_one_offset(tmp_path
     catalog = RecordingCatalog(tmp_path)
     catalog.uploads.mkdir(parents=True)
     path = catalog.uploads / "fixture.mp4"
-    writer = cv2.VideoWriter(str(path), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"avc1"), 8, (160, 96))
+    writer = cv2.VideoWriter(str(path), cv2.CAP_FFMPEG, cv2.VideoWriter.fourcc(*"avc1"), 8, (160, 96))
     assert writer.isOpened()
     try:
-        pixels = np.random.default_rng(uuid4().int).integers(0, 256, (96, 160, 3), dtype=np.uint8)
+        pixels = np.random.default_rng(int.from_bytes(uuid4().bytes)).integers(0, 256, (96, 160, 3), dtype=np.uint8)
         for _ in range(16):
             writer.write(pixels)
     finally:
         writer.release()
     recording, _ = catalog.add(path, "uploaded", hashlib.sha256(path.read_bytes()).hexdigest(),
                                local_test_permitted=True)
-    assert catalog.validate(recording["id"])["can_analyze"]
+    assert recording is not None
+    validated = catalog.validate(recording["id"])
+    assert validated is not None and validated["can_analyze"]
     monitor = Monitor(tmp_path)
     oid, start = occurrence
     sid = monitor.start(recording["id"], device="cpu", fps_preset="5", lecture_occurrence_id=oid,
                         recording_offset_seconds=360)
+    assert monitor.worker is not None
     monitor.worker.join(timeout=15)
     repo = StudioRepository()
     snapshot = repo.analysis_snapshot(sid)
-    assert snapshot["report_ready"]
+    assert snapshot is not None and snapshot["report_ready"]
     assert snapshot["presence_ledger"]["intervals"][0]["start"] == 0.
     assert repo.observations(sid)[0]["source_video_seconds"] == 0.
     report = json.loads((tmp_path / "private-data/outputs" / sid / "report.json").read_text())

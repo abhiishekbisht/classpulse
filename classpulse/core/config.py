@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TypedDict
 
 APP_NAME = "ClassPulse"
 APP_VERSION = "1.0.0"
@@ -49,7 +50,15 @@ DEFAULT_CLASSPULSE_CONFIG: dict[str, dict[str, float]] = {
     },
 }
 
-TEACHER_TIERS: list[dict[str, object]] = [
+class ConfidenceTier(TypedDict):
+    min: float
+    hex: str
+    bgr: tuple[int, int, int]
+    name: str
+    label: str
+
+
+TEACHER_TIERS: list[ConfidenceTier] = [
     {"min": 0.90, "hex": "#1f9d55", "bgr": (85, 157, 31), "label": "High (>=90%)", "name": "green"},
     {"min": 0.70, "hex": "#f2b01e", "bgr": (30, 176, 242), "label": "Medium (70-89%)", "name": "yellow"},
     {"min": 0.00, "hex": "#d62839", "bgr": (57, 40, 214), "label": "Low (<70%)", "name": "red"},
@@ -82,7 +91,7 @@ def load_classpulse_config(path: Path | None = None) -> dict[str, dict[str, floa
     return cfg
 
 
-def teacher_tier(confidence: float | None) -> dict[str, object] | None:
+def teacher_tier(confidence: float | None) -> ConfidenceTier | None:
     """Return the official confidence tier dict for a 0..1 or 0..100 confidence score."""
     if confidence is None:
         return None

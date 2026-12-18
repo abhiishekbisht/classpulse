@@ -13,6 +13,8 @@ The starting service listened on loopback port 8000 using one Uvicorn worker. It
 
 - Phases 10–14. Recorded, RTSP and webcam producers now attach a versioned observation to each sample. It carries the source timestamp, current raw neural and physical evidence, primary association, display box, temporal state and evidence basis. The compatible raw score fields are retained. PostgreSQL stores the observation in the existing evidence column and the interval ledger and revisions in the session snapshot.
 
+- Phase 14A. Verified the editor interpreter and repaired shared observation and report typing. Workspace and strict comparison counts are in `docs/CODE_QUALITY_REPORT.md`.
+
 ## Pending phases
 
 - Phase 15 is next. Phases 16–24 remain pending, including final artifact validation, the full benchmark and sustained live acceptance session.
@@ -60,7 +62,8 @@ The starting service listened on loopback port 8000 using one Uvicorn worker. It
 - Phase 1 plan and baseline documentation at `4d26146`.
 - Verified Phases 2–4 benchmark batch at `09ad048`.
 - Verified Phases 5–9 tracking batch at `518538a`.
-- The commit introducing this Phases 10–14 entry is the presence batch checkpoint.
+- Verified Phases 10–14 presence batch at `1235eef`.
+- The commit introducing the Phase 14A entry is the static-analysis checkpoint.
 
 ## Unresolved defects
 

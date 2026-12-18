@@ -487,8 +487,9 @@ class TrackManager:
                         parent = prior.track_id
                         old = prior.observations[-1].box
                         dt = now-prior.last_seen
-                        handoff_velocity = tuple((detection.box[k]+detection.box[k+2]-old[k]-old[k+2])/(2*dt)
-                                                 for k in (0, 1))
+                        dx = (detection.box[0]+detection.box[2]-old[0]-old[2])/(2*dt)
+                        dy = (detection.box[1]+detection.box[3]-old[1]-old[3])/(2*dt)
+                        handoff_velocity = (dx, dy)
                 else:
                     track = prior
                     if backend_changed:

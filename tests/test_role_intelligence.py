@@ -18,7 +18,7 @@ def temporal(**kwargs):
     return TeacherIntelligence(config=RoleIntelligenceConfig(mode="temporal", **kwargs))
 
 
-def ev(track="A", t=0, confidence=.9, **kwargs):
+def ev(track="A", t: float = 0, confidence=.9, **kwargs):
     return CandidateEvidence(track, t, confidence, role_hint=1, **kwargs)
 
 

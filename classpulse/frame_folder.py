@@ -55,7 +55,7 @@ def import_frame_folder(
     raw_mp4 = rec_dir / f"folder_{uuid.uuid4().hex[:12]}_raw.mp4"
     final_mp4 = rec_dir / f"folder_{folder.name}_{uuid.uuid4().hex[:8]}.mp4"
 
-    writer = cv2.VideoWriter(str(raw_mp4), cv2.VideoWriter_fourcc(*"mp4v"), float(fps), (out_w, out_h))
+    writer = cv2.VideoWriter(str(raw_mp4), cv2.VideoWriter.fourcc(*"mp4v"), float(fps), (out_w, out_h))
     if not writer.isOpened():
         raise RuntimeError("Failed to initialize VideoWriter for frame-folder import.")
 

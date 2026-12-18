@@ -30,14 +30,15 @@ def is_pixel_image(image: object) -> bool:
 
 def encode_png_frame(image: object) -> bytes:
     """Encode an actual decoded pixel image as PNG bytes without fabricating content."""
-    if not is_pixel_image(image):
-        raise ValueError("Cannot encode non-pixel frame as image evidence")
     import cv2
+    import numpy as np
 
+    if not isinstance(image, np.ndarray) or not is_pixel_image(image):
+        raise ValueError("Cannot encode non-pixel frame as image evidence")
     ok, encoded = cv2.imencode(".png", image)
     if not ok:
         raise ValueError("Failed to encode frame image as PNG")
-    return bytes(encoded)
+    return encoded.tobytes()
 
 
 def compute_expiry_utc(

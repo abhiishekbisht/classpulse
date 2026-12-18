@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+import json
+from pathlib import Path
 from typing import Any
 import math
 
@@ -86,7 +88,7 @@ class DirectionalLine:
         intersection=tuple(a+fraction*(b-a) for a,b in zip(previous,current))
         if any(x<min(a,b)-1e-9 or x>max(a,b)+1e-9
                for x,a,b in zip(intersection,self.start,self.end)): return None
-        return intersection
+        return intersection[0], intersection[1]
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,10 @@ class CameraCalibration:
     board_area: Polygon | None = None
     ignore_regions: tuple[Polygon, ...] = ()
     reference_signature: str | None = None
+
+    @classmethod
+    def from_file(cls, path: Path) -> "CameraCalibration":
+        return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "CameraCalibration":
@@ -296,7 +302,7 @@ class DoorwayObserver:
         if side<self.margin*dist(self.line.start,self.line.end):
             self.pending=None; self.state="near_doorway_line"; return None
         crossing=self.line.crossing(self.anchor,point) if self.anchor else None
-        if crossing and self.doorway_region:
+        if crossing and self.doorway_region and self.anchor is not None:
             intersection=self.line.intersection(self.anchor,point)
             if intersection is None or not CameraCalibration.contains(self.doorway_region,intersection):
                 crossing=None

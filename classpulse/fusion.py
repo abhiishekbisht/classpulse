@@ -30,7 +30,7 @@ class AssociationEvidence:
     association_state: str | None = None
 
 
-def physical_observations(candidates: list[Candidate], people: list[Prediction]):
+def physical_observations(candidates: list[Candidate], people: list[Prediction]) -> tuple[list[Candidate], list[Prediction]]:
     """Keep raw candidates separate from the observations sent to the person tracker."""
     direct = []
     for candidate in candidates:
@@ -79,7 +79,7 @@ class Fusion:
         self.budget_seconds, self.clock = budget_seconds, clock
         self.unmatched_people = []
         self.actual_device = None
-        self.actual_devices = {"teacher": None, "person": None}
+        self.actual_devices: dict[str, str | None] = {"teacher": None, "person": None}
         self.resolution = resolution
         self.role_confirmation_confidence = role_confirmation_confidence
         self.preserve_teacher_candidates = preserve_teacher_candidates
@@ -107,8 +107,9 @@ class Fusion:
         self.performance.begin()
         measured_started = perf_counter()
         started = self.clock()
-        if self.resolution and hasattr(self.primary,"request_resolution"):
-            self.primary.request_resolution(max(32,self.resolution//64*32) if self.over_budget else self.resolution)
+        request_resolution = getattr(self.primary, "request_resolution", None)
+        if self.resolution and callable(request_resolution):
+            request_resolution(max(32,self.resolution//64*32) if self.over_budget else self.resolution)
         teachers = [r for r in self.primary.predict(frame) if r.label == "teacher"
                     and r.frame_id == frame.identifier and r.timestamp == frame.timestamp]
         if (self.selective_crop_fallback and self.crop_region is not None

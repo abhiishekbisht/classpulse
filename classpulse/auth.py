@@ -17,6 +17,7 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from cryptography.fernet import Fernet
 from urllib.parse import urlparse
 from fastapi import Cookie, Depends, Header, HTTPException, Request, Response
+from starlette.requests import HTTPConnection
 from sqlalchemy import func, select
 
 from .core.config import (
@@ -382,7 +383,7 @@ def _extract_host(raw_host: str | None) -> str:
     return host.split(":", 1)[0]
 
 
-def validate_demo_loopback_request(request: Request) -> None:
+def validate_demo_loopback_request(request: HTTPConnection) -> None:
     host = _extract_host(request.headers.get("host"))
     if host not in LOOPBACK_HOSTS:
         raise HTTPException(403, "Local demonstration mode is restricted to loopback hosts.")
@@ -418,7 +419,7 @@ def make_demo_auth_context() -> AuthContext:
 
 
 def resolve_auth_context(
-    request: Request,
+    request: HTTPConnection,
     session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> AuthContext:
     if is_demo_mode_enabled():

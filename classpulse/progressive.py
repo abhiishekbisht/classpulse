@@ -3,6 +3,7 @@ import base64
 import threading
 import time
 import cv2
+from .presence import ObservationRow
 
 def partition_detections(detections, sticky_track_id=None, *, observation=None):
     """Select at most one primary detection (confirmed teacher first, else highest candidate) with temporal continuity."""
@@ -59,7 +60,7 @@ def partition_detections(detections, sticky_track_id=None, *, observation=None):
 def confidence_bgr(conf_pct: float):
     from .core.config import teacher_tier
     tier = teacher_tier(conf_pct)
-    return tuple(tier["bgr"]) if tier else (57, 40, 214)
+    return tier["bgr"] if tier else (57, 40, 214)
 
 
 class PreviewChannel:
@@ -69,7 +70,7 @@ class PreviewChannel:
         self.latest, self.sequence, self.closed = None, 0, False
         self.started = time.perf_counter()
         self.count, self.render_seconds = 0, 0.0
-        self.evidence = []
+        self.evidence: list[ObservationRow] = []
         self.dropped_frames = 0
         self.pending = None
         self.stopping = False
@@ -101,6 +102,8 @@ class PreviewChannel:
                 if self.pending is None and self.stopping:
                     return
                 item, self.pending = self.pending, None
+            if item is None:
+                continue
             try:
                 self._render(*item)
             except Exception:
@@ -149,7 +152,7 @@ class PreviewChannel:
                       observation=observation.get("observation"), camera_health=observation.get("camera_health"),
                       progress=min(1,max(0,packet.timestamp/duration)) if duration else 0,
                       frames_processed=observation.get("seq",self.count-1)+1,processing_fps=(observation.get("seq",self.count-1)+1)/max(.001,time.perf_counter()-self.started),
-                      jpeg='data:image/jpeg;base64,'+base64.b64encode(encoded).decode(),
+                      jpeg='data:image/jpeg;base64,'+base64.b64encode(encoded.tobytes()).decode(),
                       preview_render_drops=self.dropped_frames, produced_at=time.time(),preview_encoding_ms=self.render_seconds*1000/self.count)
         # Eight representative evidence frames maximum; never stored in PostgreSQL.
         if len(self.evidence)<8 and (not self.evidence or pts-self.evidence[-1]['source_timestamp'] >= max(1,duration/8)):

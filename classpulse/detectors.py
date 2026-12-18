@@ -121,7 +121,7 @@ class LocalDetector:
         try:
             loader = self.loader
             if loader is None:
-                from ultralytics import YOLO
+                from ultralytics.models.yolo import YOLO
                 loader = YOLO
             model = loader(str(spec.checkpoint))
             names = model.names
@@ -157,10 +157,15 @@ class LocalDetector:
     def predict(self, frame: Frame) -> list[Prediction]:
         if self.model is None:
             self._load()
+        model = self.model
+        predict = getattr(model, "predict", None)
+        if not callable(predict):
+            raise ModelError("Loaded detector cannot predict")
         started = perf_counter()
-        result = self.model.predict(frame.image, conf=self.threshold, iou=self.nms_iou,
-                                    device=self.device, verbose=False,
-                                    **({"imgsz":self.resolution} if self.resolution else {}))[0]
+        options = {"imgsz": self.resolution} if self.resolution else {}
+        results = predict(frame.image, conf=self.threshold, iou=self.nms_iou,
+                          device=self.device, verbose=False, **options)
+        result = next(iter(results), None)
         elapsed_ms = (perf_counter() - started) * 1000
         speed = getattr(result, "speed", {}) or {}
         self.last_timing = {"preprocessing_ms": speed.get("preprocess"),
@@ -169,12 +174,18 @@ class LocalDetector:
         predictor = getattr(self.model, "predictor", None)
         actual = getattr(predictor, "device", None) or getattr(self.model, "device", None)
         self.actual_device = str(actual) if actual is not None else f"requested:{self.device} (backend did not report actual device)"
-        boxes = result.boxes
-        return [Prediction(frame.identifier, frame.timestamp, tuple(map(float, box)),
-                           self.spec.identifier, self.spec.version, self.spec.label,
-                           float(score), self.spec.backend, class_id=int(label))
-                for label, score, box in zip(boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist(), strict=True)
-                if int(label) == self.class_id]
+        boxes = getattr(result, "boxes", None)
+        if boxes is None:
+            return []
+        return [
+            Prediction(frame.identifier, frame.timestamp, (float(x1), float(y1), float(x2), float(y2)),
+                       self.spec.identifier, self.spec.version, self.spec.label,
+                       float(score), self.spec.backend, class_id=int(label))
+            for label, score, (x1, y1, x2, y2) in zip(
+                boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist(), strict=True,
+            ) if int(label) == self.class_id
+        ]
+
 
 
 class SyntheticDetector:
@@ -197,8 +208,10 @@ def selective_crop_predict(
     nms_iou: float = 0.55,
 ) -> list[Prediction]:
     """Run higher-detail crop inference on a normalized region and map boxes back to frame coords."""
+    import numpy as np
+
     img = frame.image
-    if img is None or not hasattr(img, "shape") or len(img.shape) < 2:
+    if not isinstance(img, np.ndarray) or img.ndim < 2:
         return list(existing)
     h, w = int(img.shape[0]), int(img.shape[1])
     if h < 16 or w < 16:

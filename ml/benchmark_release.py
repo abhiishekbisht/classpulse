@@ -94,7 +94,6 @@ def run_benchmark(*, workload_seconds: int = 1800, cpu_seconds: int = 120) -> di
     from classpulse import infer, registry, server
     from classpulse.detection_store import DetectionStore
     from classpulse.detectors import Frame
-    from classpulse.exam_diagnostics import ExamDiagnosticRunner
     from classpulse.ledger import Ledger
     from classpulse.monitor import Monitor
     from classpulse.occurrences import save_rows
@@ -123,7 +122,6 @@ def run_benchmark(*, workload_seconds: int = 1800, cpu_seconds: int = 120) -> di
         catalog = RecordingCatalog(root)
         ledger = Ledger(catalog.runtime / "reports.sqlite3")
         monitor = Monitor(root)
-        exam_runner = ExamDiagnosticRunner(root, busy_guard=lambda: False, root_provider=lambda: root)
 
         rec_mps, _ = catalog.add(full_clip.resolve(), "discovered", hashlib.sha256(full_clip.read_bytes()).hexdigest())
         rec_cpu, _ = catalog.add(cpu_clip.resolve(), "discovered", hashlib.sha256(cpu_clip.read_bytes()).hexdigest())
@@ -216,7 +214,6 @@ def run_benchmark(*, workload_seconds: int = 1800, cpu_seconds: int = 120) -> di
             patch.object(infer, "ROOT", root),
             patch.object(server, "ledger", ledger),
             patch.object(server, "monitor", monitor),
-            patch.object(server, "exam_runner", exam_runner),
             patch.object(server, "MIN_FREE_BYTES", 0),
         ):
             with TestClient(server.app) as client:

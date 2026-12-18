@@ -8,7 +8,7 @@ def write_blank_mp4(path):
     import cv2
     import numpy as np
 
-    writer = cv2.VideoWriter(str(path), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"avc1"), 8, (160, 96))
+    writer = cv2.VideoWriter(str(path), cv2.CAP_FFMPEG, cv2.VideoWriter.fourcc(*"avc1"), 8, (160, 96))
     try:
         if not writer.isOpened():
             raise RuntimeError("The fixture generator needs an OpenCV build with an H.264 encoder.")

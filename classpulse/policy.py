@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 from math import isfinite
 
-from .presence import State, SUPPORTED, official_seconds
+from .presence import PresenceInterval, State, SUPPORTED, interval_totals, official_seconds
 
 @dataclass(frozen=True)
 class Policy:
@@ -72,9 +72,11 @@ class Lecture:
         p = self.policy
         if not 0 <= now <= p.duration:
             raise ValueError('Invalid elapsed time')
-        totals = {s.value: 0.0 for s in State}
-        for i in self.intervals:
-            totals[i.state.value] += max(0, min(i.end, now) - i.start)
+        timeline: list[PresenceInterval] = [
+            {"start": i.start, "end": min(i.end, now), "state": i.state.value}
+            for i in self.intervals if i.start < now
+        ]
+        totals = interval_totals(timeline)
         totals['unknown'] += max(0, now - sum(totals.values()))
         window_end = min(now, p.attendance_deadline)
         unknown_start = sum(max(0, min(i.end, window_end)-i.start) for i in self.intervals if i.state in (State.UNKNOWN, State.NO_DATA))

@@ -623,9 +623,9 @@ class TeacherIntelligence:
         leader, score = eligible[0]
         if len(eligible) > 1 and (eligible[0][1] - eligible[1][1]) < cfg.ambiguity_margin:
             # If the existing confirmed primary track is one of the top two, keep it unless clearly overtaken.
-            if self._current in {eligible[0][0], eligible[1][0]} and self._last_confirmed_ts is not None and (timestamp - self._last_confirmed_ts) <= cfg.role_continuity_hold_seconds:
+            if self._current is not None and self._current in {eligible[0][0], eligible[1][0]} and self._last_confirmed_ts is not None and (timestamp - self._last_confirmed_ts) <= cfg.role_continuity_hold_seconds:
                 self._last_confirmed_ts = timestamp
-                return TeacherDecision(timestamp, self._current, scores.get(self._current, score), "teacher_selected",
+                return TeacherDecision(timestamp, self._current, scores[self._current], "teacher_selected",
                                        scores, "persistent_primary_retained", details, ranked)
             self._current = None
             return TeacherDecision(timestamp, None, score, "unknown_competing_candidates",

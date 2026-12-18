@@ -1,4 +1,6 @@
 """Technical video reports built exclusively from persisted session observations."""
+from __future__ import annotations
+
 import base64
 import csv
 import json
@@ -6,10 +8,71 @@ import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, NotRequired, TYPE_CHECKING, TypedDict
+from collections.abc import Sequence
 from xml.sax.saxutils import escape
 from .repositories import StudioRepository
-from .presence import (SampledPresenceLedger, State, SUPPORTED, interval_totals,
+from .presence import (CanonicalObservation, ObservationRow, PresenceInterval, PresenceTotals,
+                       PresenceRevision, SampledPresenceLedger, State, SUPPORTED, interval_totals,
                        observation_state, official_seconds, project_intervals, project_observation)
+
+
+if TYPE_CHECKING:
+    from .progressive import PreviewChannel
+
+
+class DetectionSummary(TypedDict):
+    analyzed_frames: int
+    valid_observations: int
+    person_counts: list[int]
+    supported_role_observations: int
+    uncertain_observations: int
+    observed_role_seconds: float
+    confirmed_present_seconds: float
+    inferred_seconds: float
+    absent_seconds: float
+    unknown_seconds: float
+    no_data_seconds: float
+    coverage_ratio: float
+    role_duration_bounds_seconds: list[float]
+
+
+class RecordingMetadata(TypedDict):
+    filename: str
+    duration: float | None
+    width: int | None
+    height: int | None
+    source_fps: float | None
+
+
+class EvidenceFrame(TypedDict):
+    path: str
+    source_timestamp: float
+    detections: list[dict[str, Any]]
+    observation: CanonicalObservation | None
+
+
+class AnalysisReport(TypedDict):
+    session_id: str
+    generated_at: str
+    recording: RecordingMetadata
+    lecture_context: dict[str, Any] | None
+    lecture_punctuality: dict[str, Any] | None
+    detection_summary: DetectionSummary
+    timeline: list[PresenceInterval]
+    duration_seconds: float
+    presence_totals: PresenceTotals
+    presence_policy: str
+    interval_revisions: list[PresenceRevision]
+    model: dict[str, Any]
+    performance: dict[str, Any]
+    accuracy: str
+    limitations: list[str]
+    observations: list[ObservationRow]
+    observations_truncated: bool
+    evidence: list[EvidenceFrame]
+    source_metadata: NotRequired[dict[str, Any]]
+    evaluation_identity: NotRequired[dict[str, Any]]
 
 
 def _atomic_write_bytes(target: Path, data: bytes) -> None:
@@ -22,18 +85,19 @@ def _atomic_write_bytes(target: Path, data: bytes) -> None:
     os.replace(tmp_path, target)
 
 
-def observation_timeline(rows, duration, step):
+def observation_timeline(rows: Sequence[ObservationRow], duration: float, step: float) -> list[PresenceInterval]:
     """Compatibility projection for sessions written before the presence ledger."""
     ledger = SampledPresenceLedger(step)
     for row in sorted(rows, key=lambda r: r.get("elapsed", r.get("source_video_seconds")) or 0.0):
         stamp = row.get("elapsed", row.get("source_video_seconds"))
         if stamp is not None and 0 <= stamp < duration:
             ledger.observe(stamp, observation_state(row))
-    return [dict(row, state={"present": "model_supported_role", "unknown": "uncertain"}.get(row["state"], row["state"]))
+    return [PresenceInterval(start=row["start"], end=row["end"],
+                             state={"present": "model_supported_role", "unknown": "uncertain"}.get(row["state"], row["state"]))
             for row in ledger.snapshot(duration)]
 
 
-def generate_report(root, identifier, channel=None):
+def generate_report(root: Path, identifier: str, channel: PreviewChannel | None = None) -> AnalysisReport:
     repo = StudioRepository()
     snapshot = repo.analysis_snapshot(identifier)
     if not snapshot:
@@ -46,7 +110,7 @@ def generate_report(root, identifier, channel=None):
     folder=Path(root)/'private-data/outputs'/identifier
     folder.mkdir(parents=True,exist_ok=True)
     csv_path=folder/'observations.csv'
-    rows_for_json = []
+    rows_for_json: list[ObservationRow] = []
     persisted = snapshot.get("presence_ledger")
     timeline = project_intervals(persisted["intervals"], duration) if persisted is not None else None
     legacy_ledger = SampledPresenceLedger(step) if timeline is None else None
@@ -77,16 +141,18 @@ def generate_report(root, identifier, channel=None):
                 valid_observations += int(state != State.NO_DATA)
                 person_counts.append(len(row.get("detections") or []))
     os.replace(csv_tmp, csv_path)
-    if timeline is None:
+    if legacy_ledger is not None:
         timeline = legacy_ledger.snapshot(duration)
+    if timeline is None:
+        raise ValueError("Analysis timeline is unavailable")
     totals = interval_totals(timeline)
     observed_seconds = official_seconds(totals)
     uncertain_seconds = totals["unknown"]
-    recording_meta = (
-        dict(filename=recording.original_filename, duration=recording.duration_seconds,
+    recording_meta: RecordingMetadata = (
+        RecordingMetadata(filename=recording.original_filename, duration=recording.duration_seconds,
              width=recording.width, height=recording.height, source_fps=recording.source_fps)
         if recording else
-        dict(
+        RecordingMetadata(
             filename=(snapshot.get('sanitized_url') or 'Live RTSP stream (not recorded)')
             if snapshot.get('source_mode') == 'live_feed'
             else 'Live webcam (not recorded)',
@@ -103,11 +169,11 @@ def generate_report(root, identifier, channel=None):
             lecture_punctuality = LecturePunctualityEngine().get_occurrence_status(snapshot['lecture_context']['occurrence_id'])
         except Exception:
             lecture_punctuality = None
-    report = dict(session_id=identifier,generated_at=datetime.now(timezone.utc).isoformat(),
+    report = AnalysisReport(session_id=identifier,generated_at=datetime.now(timezone.utc).isoformat(),
         recording=recording_meta,
         lecture_context=snapshot.get('lecture_context'),
         lecture_punctuality=lecture_punctuality,
-        detection_summary=dict(analyzed_frames=total,valid_observations=valid_observations,
+        detection_summary=DetectionSummary(analyzed_frames=total,valid_observations=valid_observations,
             person_counts=person_counts[:20000],supported_role_observations=supported,
             uncertain_observations=uncertain, observed_role_seconds=observed_seconds,
             confirmed_present_seconds=totals["present"], inferred_seconds=totals["inferred"],
@@ -124,11 +190,12 @@ def generate_report(root, identifier, channel=None):
         limitations=['Model role support is not a human-reviewed teacher identity.',
             'Scheduled statuses require a linked lecture occurrence.',
             'Unknown observations are not confirmed absence.','Accuracy: Not independently evaluated.'],observations=rows_for_json,
-        observations_truncated=(total > len(rows_for_json)))
-    for key in ('source_metadata', 'evaluation_identity'):
-        if key in snapshot:
-            report[key] = snapshot[key]
-    evidence=[]
+        observations_truncated=(total > len(rows_for_json)), evidence=[])
+    if "source_metadata" in snapshot:
+        report["source_metadata"] = snapshot["source_metadata"]
+    if "evaluation_identity" in snapshot:
+        report["evaluation_identity"] = snapshot["evaluation_identity"]
+    evidence = report["evidence"]
     if channel:
         for i,frame in enumerate(channel.evidence):
             name=f'evidence-{i:02}.jpg'
@@ -138,10 +205,9 @@ def generate_report(root, identifier, channel=None):
                 observed = project_observation(dict(elapsed=observed["elapsed_seconds"],
                                                     observation=observed, observation_state=observed["state"],
                                                     camera_health=observed["camera_health"]), timeline)["observation"]
-            evidence.append(dict(path=name,source_timestamp=frame['source_timestamp'],detections=frame['detections'],
+            evidence.append(EvidenceFrame(path=name,source_timestamp=frame['source_timestamp'],detections=frame['detections'],
                                  observation=observed))
         report['performance']['preview_encoding_ms']=channel.render_seconds*1000/max(1,channel.count)
-    report['evidence']=evidence
     json_path=folder/'report.json'
     _atomic_write_bytes(json_path, json.dumps(report,indent=2).encode('utf-8'))
     from reportlab.lib import colors
@@ -229,8 +295,7 @@ def generate_report(root, identifier, channel=None):
         for item in evidence[:6]:
             dets_txt = f"{len(item.get('detections') or [])} detections"
             story.append(Paragraph(f"Source timestamp: {item['source_timestamp']:.2f}s ({dets_txt})", sub_style))
-            image = Image(str(folder / item["path"]))
-            image._restrictSize(165 * mm, 95 * mm)
+            image = Image(str(folder / item["path"]), width=165 * mm, height=95 * mm, kind="proportional")
             story.append(image)
             story.append(Spacer(1, 6))
 

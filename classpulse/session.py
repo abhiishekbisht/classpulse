@@ -1,5 +1,9 @@
 """Shared recorded and scripted frame-to-report session."""
+from __future__ import annotations
+
 from collections import deque
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any, Protocol, TYPE_CHECKING
 from enum import Enum
 import json
 import math
@@ -9,18 +13,21 @@ from time import monotonic, perf_counter
 import uuid
 
 from .behavior import extract_behavioral_features
-from .calibration import DoorwayObserver
-from .detection_store import DetectionStore
+from .calibration import CameraCalibration, DoorwayObserver
 from .detectors import Frame
 from .evidence import EvidenceStore, is_pixel_image
 from .fusion import physical_observations
 from .intelligence import CandidateEvidence, PrimaryTeacherAssociation, RoleIntelligenceConfig, TeacherIntelligence
 from .policy import Interval, Lecture, Policy, State
-from .presence import VERSION, bind_observation, coverage_end
+from .presence import ObservationRow, VERSION, bind_observation, coverage_end
 from .reporting import ReportService
 from .repositories import StudioRepository
 from .spatial import SpatialContext
-from .tracking import AnonymousTrack, Detection, MIN_ROLE_CONFIDENCE, TrackManager, TrackingConfig, moving_out_of_view
+from .tracking import AnonymousTrack, Detection, MIN_ROLE_CONFIDENCE, TrackManager, TrackingConfig, UltralyticsByteTrackAdapter, moving_out_of_view
+
+
+if TYPE_CHECKING:
+    from .progressive import PreviewChannel
 
 
 class Phase(str, Enum):
@@ -121,6 +128,11 @@ class StudioSessionPersistence(_SessionPersistence):
         self.repository.save_snapshot(snapshot)
 
 
+class ObservationStore(Protocol):
+    def append_batch(self, session_id: str, rows: list[ObservationRow]) -> None: ...
+    def count(self, session_id: str) -> int: ...
+
+
 class _InMemoryDetectionStore:
     def __init__(self):
         self.rows: dict[str, dict[int, dict]] = {}
@@ -152,7 +164,7 @@ class Session:
         period: float,
         fusion,
         *,
-        geometry=None,
+        geometry: CameraCalibration | None = None,
         room="Unspecified",
         model="scripted",
         version="1",
@@ -162,7 +174,7 @@ class Session:
         preliminary=False,
         tracking=True,
         contextual_role=True,
-        on_publish=None,
+        on_publish: Callable[[dict[str, Any]], None] | None = None,
         role_confirmation_threshold: float = MIN_ROLE_CONFIDENCE,
         tracking_association_iou: float = .35,
         tracking_config: TrackingConfig | None = None,
@@ -178,8 +190,8 @@ class Session:
         evidence_retention_days: int | None = None,
         evidence_valid_until: str | None = None,
         persistence=None,
-        detection_store=None,
-        on_frame=None,
+        detection_store: ObservationStore | None = None,
+        on_frame: Callable[[Frame, ObservationRow, float], None] | None = None,
         defer_completion: bool = False,
     ):
         self.policy = Policy(
@@ -207,7 +219,12 @@ class Session:
         )
         self.role_intelligence_config = role_intelligence_config
         self.on_publish = on_publish
-        self.source_end = None
+        self.source_end: float | None = None
+        self.preview_channel: PreviewChannel | None = None
+        self.backend_tracker: UltralyticsByteTrackAdapter | None = None
+        self.root = runtime
+        self.sync_punctuality: Callable[..., None] | None = None
+        self._flush_detections: Callable[[], None] | None = None
         self.negative_evidence_seconds = float(negative_evidence_seconds)
         self.negative_evidence_min_samples = int(negative_evidence_min_samples)
         self.evidence_allowed = bool(evidence_allowed)
@@ -248,7 +265,7 @@ class Session:
         self.phase = Phase.CREATED
         self.defer_completion = bool(defer_completion)
         self.cancel = Event()
-        self.metadata = dict(
+        self.metadata: dict[str, Any] = dict(
             session_id=self.id,
             room=room,
             model=model,
@@ -278,19 +295,20 @@ class Session:
         self.detection_store = detection_store or _InMemoryDetectionStore()
         self.on_frame = on_frame
         self._last_snapshot_saved = 0.0
-        self.snapshot = {}
-        self.error = None
+        self.snapshot: dict[str, Any] = {}
+        self.error: str | None = None
         self.event_refs = {}
         self.phase = Phase.READY
 
     def _evidence_store(self) -> EvidenceStore:
         return EvidenceStore(self.runtime)
 
-    def _detection_store(self) -> DetectionStore:
+    def _detection_store(self) -> ObservationStore:
         return self.detection_store
 
-    def _report_context(self) -> dict:
-        occ = self.metadata.get("occurrence") if isinstance(self.metadata.get("occurrence"), dict) else {}
+    def _report_context(self) -> dict[str, Any]:
+        metadata = self.metadata.get("occurrence")
+        occ = metadata if isinstance(metadata, dict) else {}
         return {
             "occurrence": dict(occ) if occ else None,
             "date": occ.get("date") or self.metadata.get("date"),
@@ -310,7 +328,7 @@ class Session:
             "model_sha256": self.metadata.get("model_sha256"),
         }
 
-    def run(self, frames, *, frame_period=None):
+    def run(self, frames: Iterable[Frame], *, frame_period: float | None = None) -> dict[str, Any]:
         if self.phase != Phase.READY:
             raise ValueError("Session has already started")
         self.phase = Phase.RUNNING
@@ -331,7 +349,7 @@ class Session:
                 close()
         return self.snapshot
 
-    def write(self, value):
+    def write(self, value: dict[str, Any]) -> None:
         self.snapshot = dict(value, **self.metadata, lifecycle=self.phase.value)
         if self.phase in (Phase.RUNNING, Phase.FINALIZING, Phase.COMPLETED, Phase.FAILED, Phase.CANCELLED):
             now = monotonic()
@@ -369,7 +387,7 @@ class Session:
         if self.on_publish is not None:
             self.on_publish(self.snapshot)
 
-    def _credit_fragment_samples(self, lecture: Lecture, track: AnonymousTrack, shape: tuple, period: float) -> None:
+    def _credit_fragment_samples(self, lecture: Lecture, track: AnonymousTrack, shape: Sequence[int], period: float) -> None:
         """Reclassify a directly sampled interior run once this fragment earns its role."""
         if not lecture.intervals:
             return
@@ -380,15 +398,16 @@ class Session:
             or not tail.start <= track.first_seen < tail.end
         ):
             return
-        line = self.geometry.entrance_exit_line
-        if line is None:
+        geometry = self.geometry
+        if geometry is None or geometry.entrance_exit_line is None:
             return
+        line = geometry.entrance_exit_line
         sign = 1 if line.positive_direction == "entry" else -1
         previous = track.first_seen
         for obs in track.observations:
             x, _, r, bottom = obs.box
             foot = ((x + r) / (2 * shape[1]), bottom / shape[0])
-            inside = self.geometry.in_teaching_zone(foot) or self.geometry.in_seating_zone(foot)
+            inside = geometry.in_teaching_zone(foot) or geometry.in_seating_zone(foot)
             if (
                 obs.confidence < MIN_ROLE_CONFIDENCE
                 or obs.timestamp - previous > period + 1e-8
@@ -404,7 +423,7 @@ class Session:
         lecture.revisions.append(dict(start=track.first_seen, end=tail.end, state="present",
                                       basis="verified_fragment_history", confirmed_at=track.last_seen))
 
-    def _process(self, frames, frame_period):
+    def _process(self, frames: Iterable[Frame], frame_period: float) -> None:
         from .core.config import load_classpulse_config, teacher_tier
 
         period, duration, geometry = self.period, self.policy.duration, self.geometry
@@ -589,7 +608,8 @@ class Session:
             _is_yes = bool(frame_detected) and (frame_conf is None or frame_conf >= present_floor)
             teacher_present = "N/A" if frame_detected is None else ("YES" if _is_yes else "NO")
             _tier_info = teacher_tier(frame_conf) if _is_yes else None
-            active = tracker.tracks.get(latest_track if (role_detected or (pending and pending[1] == State.INFERRED)) else None)
+            active = (tracker.tracks.get(latest_track)
+                      if latest_track and (role_detected or (pending and pending[1] == State.INFERRED)) else None)
             frame_detections = list(detections or []) if sampled else []
             fw, fh = frame_size if sampled else last_frame_size
             result.update(
@@ -671,7 +691,8 @@ class Session:
                 perf_obj = getattr(self.fusion, "performance", None)
                 if perf_obj is not None:
                     if hasattr(frames, "queue_wait_ms") and hasattr(frames, "dropped_frames") and hasattr(perf_obj, "record_pacing"):
-                        perf_obj.record_pacing(queue_wait_ms=frames.queue_wait_ms, dropped_frames=frames.dropped_frames)
+                        perf_obj.record_pacing(queue_wait_ms=getattr(frames, "queue_wait_ms", 0.0),
+                                               dropped_frames=getattr(frames, "dropped_frames", 0))
                     if hasattr(perf_obj, "record_publish_delay"):
                         perf_obj.record_publish_delay((perf_counter() - pub_started) * 1000.0)
                 result["performance"] = self.fusion.metrics_snapshot()
@@ -737,6 +758,10 @@ class Session:
                 break
             period = self.period
             t, frame = packet.timestamp, packet.image
+            shape = getattr(frame, "shape", ())
+            if len(shape) < 2:
+                raise ValueError("A sampled frame needs image dimensions")
+            height, width = int(shape[0]), int(shape[1])
             latest_packet = packet
             if t <= previous:
                 raise ValueError("Sample timestamps must strictly increase")
@@ -830,7 +855,7 @@ class Session:
                 doorway_status.pop(retired_id, None)
                 if retired_id == latest_track:
                     latest_track = None
-            if exit_track is not None and t - exit_verified_at > teacher_intelligence.window_seconds:
+            if exit_track is not None and exit_verified_at is not None and t - exit_verified_at > teacher_intelligence.window_seconds:
                 exit_track = None
             # Fragment links require an unopposed trajectory throughout the handoff.
             if len(tracked[:direct_count]) > 1:
@@ -847,7 +872,6 @@ class Session:
             for track, candidate in zip(tracked[:direct_count], tracking_fused, strict=True):
                 observation = track.observations[-1]
                 left, top, right, bottom = observation.box
-                height, width = frame.shape[:2]
                 foot = ((left + right) / (2 * width), bottom / height)
                 if geometry and geometry.in_ignore_region(foot):
                     continue
@@ -981,7 +1005,7 @@ class Session:
                                   if tr.track_id == primary.track_id and not tr.ambiguous), None)
                 if supported is not None:
                     left, _, right, bottom = supported.observations[-1].box
-                    foot = ((left + right) / (2 * frame.shape[1]), bottom / frame.shape[0])
+                    foot = ((left + right) / (2 * width), bottom / height)
                     if not geometry.in_ignore_region(foot):
                         door = doors.setdefault(supported.track_id, DoorwayObserver(
                             geometry.entrance_exit_line, doorway_region=geometry.entry_exit_doorway,
@@ -1060,7 +1084,7 @@ class Session:
                     if selected is not None:
                         obs = selected.observations[-1]
                         left, _, right, bottom = obs.box
-                        foot = ((left + right) / (2 * frame.shape[1]), bottom / frame.shape[0])
+                        foot = ((left + right) / (2 * width), bottom / height)
                         ignored = geometry is not None and geometry.in_ignore_region(foot)
                         current_primary_observed = not ignored and obs.association_score is not None
                         retention_floor = teacher_intelligence.config.retention_confidence_floor
@@ -1077,7 +1101,7 @@ class Session:
                         primary.miss(t, self.tracking_config.occlusion_tolerance_seconds)
                         if (historical is not None and historical.last_seen < t
                                 and t - historical.last_seen > self.tracking_config.occlusion_tolerance_seconds
-                                and moving_out_of_view(historical, frame.shape[1], frame.shape[0])):
+                                and moving_out_of_view(historical, width, height)):
                             # Leaving the image ends this association. Classroom
                             # departure still requires the existing separate evidence.
                             primary.leave_view()
@@ -1120,7 +1144,7 @@ class Session:
                 direct_support = selected is not None
             if not persistent_primary and (evidence or direct_count) and selected is None:
                 latest_track = None
-            role_score = selected.observations[-1].teacher_confidence if direct_support else None
+            role_score = selected.observations[-1].teacher_confidence if direct_support and selected else None
             remember_packet(t, packet)
 
             # Only credit an interval after a later sample establishes elapsed time.
@@ -1156,7 +1180,7 @@ class Session:
                     and role_confirmed_at is not None
                     and support_start == selected.first_seen
                 ):
-                    self._credit_fragment_samples(lecture, selected, frame.shape, period)
+                    self._credit_fragment_samples(lecture, selected, shape, period)
                 latest_track = selected.track_id
                 if selected.track_id == exit_track:
                     exit_verified_at = t
@@ -1248,7 +1272,7 @@ class Session:
                             continue
                         if geometry and geometry.entrance_exit_line:
                             left, _, right, bottom = obs.box
-                            foot = ((left + right) / (2 * frame.shape[1]), bottom / frame.shape[0])
+                            foot = ((left + right) / (2 * width), bottom / height)
                             line = geometry.entrance_exit_line
                             if line.signed_side(foot) * (1 if line.positive_direction == "entry" else -1) <= 0:
                                 continue
@@ -1268,7 +1292,7 @@ class Session:
                 state = State.PRESENT if direct_support else State.INFERRED
                 if geometry and geometry.entrance_exit_line and (outside_track == selected.track_id or exit_track is not None):
                     x1, _, x2, bottom = selected.observations[-1].box
-                    foot = ((x1 + x2) / (2 * frame.shape[1]), bottom / frame.shape[0])
+                    foot = ((x1 + x2) / (2 * width), bottom / height)
                     line = geometry.entrance_exit_line
                     inside = line.signed_side(foot) * (1 if line.positive_direction == "entry" else -1)
                     if inside > 0 and not (persistent_primary and outside_track == selected.track_id):
@@ -1302,7 +1326,8 @@ class Session:
                 else:
                     empty_streak_samples += 1
                 if (
-                    empty_streak_samples >= self.negative_evidence_min_samples
+                    empty_streak_start is not None
+                    and empty_streak_samples >= self.negative_evidence_min_samples
                     and (t - empty_streak_start) >= self.negative_evidence_seconds
                 ):
                     if _promote_trailing_unknown_to_absent(lecture, empty_streak_start):

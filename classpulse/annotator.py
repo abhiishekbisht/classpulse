@@ -27,7 +27,7 @@ def _official_band_bgr(confidence: float | None) -> tuple[int, int, int]:
         return (166, 148, 138)
     from .core.config import teacher_tier
     tier = teacher_tier(confidence)
-    return tuple(tier["bgr"]) if tier else (57, 40, 214)
+    return tier["bgr"] if tier else (57, 40, 214)
 
 
 @dataclass(frozen=True)
@@ -82,7 +82,7 @@ class _H264PipeWriter:
         except OSError:
             self._proc = None
             for fourcc in ("avc1", "mp4v"):
-                w = cv2.VideoWriter(str(self.path), cv2.VideoWriter_fourcc(*fourcc), self.fps, (self.width, self.height))
+                w = cv2.VideoWriter(str(self.path), cv2.VideoWriter.fourcc(*fourcc), self.fps, (self.width, self.height))
                 if w.isOpened():
                     self._cv_writer = w
                     break
@@ -223,13 +223,16 @@ class ClassroomVideoAnnotator:
         return canvas
 
     def _draw_zones(self, canvas: np.ndarray, w: int, h: int) -> None:
+        geometry = self.geometry
+        if geometry is None:
+            return
         overlay = canvas.copy()
         zone_specs = [
-            ("teaching_zone", self.geometry.teaching_zone, (112, 122, 11), "TEACHING ZONE"),
-            ("teacher_desk", getattr(self.geometry, "teacher_desk", None), (200, 140, 20), "TEACHER DESK"),
-            ("board_area", getattr(self.geometry, "board_area", None), (60, 175, 110), "BOARD AREA"),
-            ("seating_zone", self.geometry.seating_zone, (150, 125, 95), "SEATING ZONE"),
-            ("entry_exit_doorway", self.geometry.entry_exit_doorway, (0, 165, 225), "DOORWAY"),
+            ("teaching_zone", geometry.teaching_zone, (112, 122, 11), "TEACHING ZONE"),
+            ("teacher_desk", getattr(geometry, "teacher_desk", None), (200, 140, 20), "TEACHER DESK"),
+            ("board_area", getattr(geometry, "board_area", None), (60, 175, 110), "BOARD AREA"),
+            ("seating_zone", geometry.seating_zone, (150, 125, 95), "SEATING ZONE"),
+            ("entry_exit_doorway", geometry.entry_exit_doorway, (0, 165, 225), "DOORWAY"),
         ]
         for _name, poly, color, label in zone_specs:
             if not poly:
@@ -240,9 +243,9 @@ class ClassroomVideoAnnotator:
             cv2.putText(canvas, label, (int(pts[0][0]) + 4, max(44, int(pts[0][1]) + 16)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.42, color, 1, cv2.LINE_AA)
         cv2.addWeighted(overlay, 0.14, canvas, 0.86, 0, canvas)
-        if self.geometry.entrance_exit_line is not None:
-            p1 = (int(self.geometry.entrance_exit_line.start[0] * w), int(self.geometry.entrance_exit_line.start[1] * h))
-            p2 = (int(self.geometry.entrance_exit_line.end[0] * w), int(self.geometry.entrance_exit_line.end[1] * h))
+        if geometry.entrance_exit_line is not None:
+            p1 = (int(geometry.entrance_exit_line.start[0] * w), int(geometry.entrance_exit_line.start[1] * h))
+            p2 = (int(geometry.entrance_exit_line.end[0] * w), int(geometry.entrance_exit_line.end[1] * h))
             cv2.line(canvas, p1, p2, (0, 200, 255), 2, cv2.LINE_AA)
 
     def _draw_hud(self, canvas: np.ndarray, state: FrameAnnotationState, *, frame_timestamp: float, fresh: bool) -> None:
