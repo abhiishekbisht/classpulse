@@ -164,3 +164,25 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - **Full Regression & Static Checks:**
   - `node --check classpulse/static/js/*.js` and `.venv/bin/python -m compileall -q classpulse tests scripts ml` passed.
   - Full `pytest` suite with live MediaMTX + FFmpeg RTSP (`CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 CLASSPULSE_UPLOAD_MIN_FREE_BYTES=1073741824`): **`257 passed, 10 subtests passed, 0 failed`** (`48.34s`).
+
+## Automated Hybrid Teacher-Role Improvements Without Manual Annotation — 2026-12-18
+
+- **Root Causes Identified in `hybrid_g3` (`adaptive_v3`):**
+  - `classpulse/intelligence.py`: `_update_adaptive_v2` in `adaptive_v3` mode previously retained `self._current` unconditionally when present in `eligible` (preventing recovery from initial bystander locks) and returned `temporarily_uncertain` (`primary_teacher_unobserved`) immediately before `role_continuity_hold` when `self._current` dipped out of `eligible`.
+  - `classpulse/session.py`: `PostureEstimator` (`posture_hint`, `posture_label`) was not wired into `CandidateEvidence`, `beh_hint` rewarded only multi-cell movement (ignoring stationary instructional presence at board/desk/zone), and `physical_support` was capped at `role_continuity_hold_seconds` (`3.0s`) even while ByteTrack continuously observed the same confirmed person.
+- **Model & Dataset Audit (Hardware-Constrained: MacBook M2, 8 GB RAM):**
+  - Retained `teacher_yolo11n_E02.pt` (5.5 MB) + `yolo11n.pt` (5.6 MB) + `UltralyticsByteTrackAdapter` + zero-weight `PostureEstimator` + `ClassroomContextAdapter` (avoids loading a third neural model; peak RSS measured at `640.0 MB`). Verified `SCB5` (`private-data/downloads/scb5.zip`) and `35` normalized external videos remain intact.
+- **Multi-Signal Scoring, Controlled Switching & Classroom Adaptation ([intelligence.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/intelligence.py), [session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py), [classroom_adaptation.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/classroom_adaptation.py)):**
+  - Added `seated_crowd_contrast` (`0.05` max weight) and wired `PostureEstimator` + stationary instructional `beh_hint` into `CandidateEvidence`.
+  - Added `switch_margin` (`0.12`) and `switch_confirmation_observations` (`3`) for controlled `primary_candidate_switched` recovery, removed the premature `primary_teacher_unobserved` short-circuit before `role_continuity_hold`, and added `tracked_continuity_hold_seconds` (`8.0s` in `hybrid_g3`, `5.0s` default) + cleaner `fresh_acquisition_after_track_loss`.
+  - Implemented `ClassroomContextAdapter` (`10x10` grid) deriving provisional `seating_cells`, `instructional_cells`, `movement_corridor_cells`, and `entry_edges`/`exit_edges` (`provisional: True`).
+- **Automated Pseudo-Labeling with Provenance ([ml/pseudo_label.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/pseudo_label.py)):**
+  - Generates provisional `automated_pseudo_label` positives/negatives from complementary signal agreement, rejects low-confidence/competing/short-streak frames (`uncertain_prediction`), refuses to overwrite `reviewed: true` or `human_verified` files, and enforces leakage-free splitting (`split_recordings_without_leakage`).
+  - Verified on `Day25` session `a0f49243-ca34-438a-9aa0-940283905e8d`: `2,404` observations -> `281` accepted positive, `0` negative, `2,123` rejected uncertain (`reviewed: false`).
+- **Day25 & Mar31 MPS Diagnostic (`hybrid_g3`, `5 FPS`, `640px`, exact `monitor.py` settings):**
+  - `Mar31_CamD_1_Credits.mp4` (`337.60s`): `66.62s` wall (`5.07x` real-time), `640.0 MB` peak RSS, `254.25s` present + `17.42s` inferred (`271.67s` combined), `65.93s` unknown, `priors_available: true`.
+  - `Day25_CamD_1.mp4` (`481.15s`): `90.52s` wall (`5.32x` real-time), `640.0 MB` peak RSS, `326.33s` present + `17.02s` inferred (`343.35s` combined), `137.80s` unknown, `priors_available: true`.
+  - **Honest Accuracy Note:** Real-world college CCTV teacher-role accuracy remains **unverified** without independent human-reviewed labels; automated consistency and synthetic tests do not substitute for ground-truth accuracy.
+- **Full Regression & Static Checks:**
+  - `node --check classpulse/static/js/*.js` and `.venv/bin/python -m compileall -q classpulse tests scripts ml` passed.
+  - Full `pytest` suite with live MediaMTX + FFmpeg RTSP: **`261 passed, 10 subtests passed, 0 failed`** (`48.82s`).

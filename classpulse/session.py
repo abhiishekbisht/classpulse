@@ -14,11 +14,13 @@ import uuid
 
 from .behavior import extract_behavioral_features
 from .calibration import CameraCalibration, DoorwayObserver
+from .classroom_adaptation import ClassroomContextAdapter
 from .detectors import Frame
 from .evidence import EvidenceStore, is_pixel_image
 from .fusion import physical_observations
 from .intelligence import CandidateEvidence, PrimaryTeacherAssociation, RoleIntelligenceConfig, TeacherIntelligence
 from .policy import Interval, Lecture, Policy, State
+from .posture import PostureEstimator
 from .pipeline_errors import failure_stage, log_failure, persist, public_error
 from .presence import ObservationRow, VERSION, bind_observation, coverage_end
 from .reporting import ReportService
@@ -430,6 +432,8 @@ class Session:
         arrival_basis = None
         exit_confirmed_without_doorway = False
         tracker = TrackManager(config=self.tracking_config)
+        posture_estimator = PostureEstimator()
+        context_adapter = ClassroomContextAdapter()
         latest_spatial = {}
         latest_behavioral = {}
         spatial_overhead_ms = 0.0
@@ -618,6 +622,7 @@ class Session:
                     "field_validated": False,
                     "limitation": "Healthy zero detections verify frame/continuity coverage only; classroom specificity requires field validation (F03/F05).",
                 },
+                classroom_priors=context_adapter.derive_priors(),
                 frame=dict(
                     teacher_present=teacher_present,
                     teacher_present_bool=bool(_is_yes) if frame_detected is not None else False,
@@ -764,6 +769,7 @@ class Session:
                 latest_behavioral.clear()
                 doorway_status.clear()
                 tracker.tracks.clear()
+                posture_estimator.reset()
                 teacher_intelligence.reset_role()
                 exit_track = latest_track = None
                 primary = PrimaryTeacherAssociation()
@@ -826,6 +832,15 @@ class Session:
             if backend is not None:
                 candidates = backend.update(candidates, image=frame)
             tracked = tracker.update(candidates, timestamp=t)
+            for tr in tracked:
+                if tr.observations:
+                    context_adapter.observe(
+                        tr.track_id,
+                        tr.observations[-1].box,
+                        width,
+                        height,
+                        is_new_track=(tr.first_seen == t),
+                    )
             tracking_ms = (perf_counter() - tracking_started) * 1000
             performance = getattr(getattr(self.fusion, "performance", None), "add_tracking", None)
             if performance:
@@ -835,6 +850,7 @@ class Session:
                 performance(tracking_ms, active_count=active_count, lost_count=lost_count, history_count=history_count)
             for retired_id in prior_ids - tracker.tracks.keys():
                 teacher_intelligence.invalidate(retired_id)
+                posture_estimator.reset(retired_id)
                 if self.spatial_context:
                     self.spatial_context.invalidate(retired_id)
                 latest_behavioral.pop(retired_id, None)
@@ -943,7 +959,34 @@ class Session:
                     if any(z.startswith("movement_corridor_") for z in zones):
                         spatial_hint = max(spatial_hint, .25)
                     presenter_ambiguity = bool(spatial and spatial.student_area and "teaching_zone" in zones)
-                    beh_hint = 0.5 if (behavioral and behavioral.available and behavioral.spatial_coverage_cells >= 2) else 0.0
+                    if spatial_hint == 0.0 and not presenter_ambiguity:
+                        foot_pt = ((float(observation.box[0]) + float(observation.box[2])) / (2.0 * width), float(observation.box[3]) / height)
+                        spatial_hint = context_adapter.prior_hint(foot_pt)
+                    posture = posture_estimator.estimate(track.track_id, t, observation.box, width, height)
+                    other_compact = 0
+                    other_total = 0
+                    for other_tr in tracked:
+                        if other_tr.track_id == track.track_id or not other_tr.observations:
+                            continue
+                        ob = other_tr.observations[-1].box
+                        ow = max(1e-3, float(ob[2]) - float(ob[0]))
+                        oh = max(1e-3, float(ob[3]) - float(ob[1]))
+                        other_total += 1
+                        if (oh / ow) <= 1.35:
+                            other_compact += 1
+                    seated_contrast = (
+                        min(1.0, (other_compact / other_total) * posture.standing_cue)
+                        if (other_total >= 3 and posture.standing_cue >= 0.55)
+                        else 0.0
+                    )
+                    beh_hint = (
+                        0.5
+                        if (behavioral and behavioral.available and (
+                            behavioral.spatial_coverage_cells >= 2
+                            or (behavioral.total_stationary_observed_seconds >= 3.0 and (in_zone or in_desk or in_board))
+                        ))
+                        else 0.0
+                    )
                     lec_hint = 0.5 if self.metadata.get("lecture_id") else 0.0
                     evidence.append(
                         CandidateEvidence(
@@ -955,6 +998,8 @@ class Session:
                             continuity_reliable=reliable_continuity and not effective_ambiguous,
                             spatial_reliability=spatial.reliability if spatial and spatial.available else 1.0,
                             spatial_hint=0.0 if presenter_ambiguity else spatial_hint,
+                            posture_hint=posture.posture_hint,
+                            posture_label=posture.posture_label,
                             contradictory=not valid_role_candidate,
                             competing=effective_ambiguous,
                             teacher_desk=in_desk,
@@ -962,6 +1007,7 @@ class Session:
                             lecture_context_hint=lec_hint,
                             behavior_hint=beh_hint,
                             previously_confirmed=prev_conf,
+                            seated_crowd_contrast=seated_contrast,
                         )
                     )
                     if not valid_role_candidate:
@@ -1079,7 +1125,7 @@ class Session:
                                           and obs.teacher_confidence >= retention_floor)
                         physical_support = (current_primary_observed
                                             and primary.last_direct is not None
-                                            and t - primary.last_direct <= teacher_intelligence.config.role_continuity_hold_seconds)
+                                            and t - primary.last_direct <= teacher_intelligence.config.tracked_continuity_hold_seconds)
                         if direct_support or physical_support:
                             primary.observe(t, direct=direct_support, recovered=selected.transition == "recovered")
                         else:
@@ -1096,11 +1142,10 @@ class Session:
                             latest_track = None
                             latest_role_decision.update(status="temporarily_uncertain", reason="primary_left_camera_view")
                         elif (historical is None and acquired is not None and primary.last_supported is not None
-                              and acquired.first_seen > primary.last_supported
+                              and acquired.first_seen >= primary.last_supported - 1.0
                               and acquired.track_id not in primary.seen_while_supported
-                              and len(decision.ranked_candidates) == 1
                               and t - teacher_intelligence.support_start(acquired.track_id)
-                              >= teacher_intelligence.config.freshness_seconds
+                              >= teacher_intelligence.config.confirmation_span_seconds
                               and any(ev.track_id == acquired.track_id and not ev.contradictory for ev in evidence)):
                             # This is a fresh role acquisition after loss. The
                             # successor receives no identity or role history.

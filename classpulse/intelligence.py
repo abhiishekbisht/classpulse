@@ -74,13 +74,14 @@ class CandidateEvidence:
     lecture_context_hint: float = 0.0
     behavior_hint: float = 0.0
     previously_confirmed: bool = False
+    seated_crowd_contrast: float = 0.0
 
     def __post_init__(self) -> None:
         if (not self.track_id or not math.isfinite(self.timestamp) or self.timestamp < 0
                 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in
                        (self.detector_confidence, self.role_hint, self.spatial_reliability,
                         self.spatial_hint, self.posture_hint, self.lecture_context_hint,
-                        self.behavior_hint))):
+                        self.behavior_hint, self.seated_crowd_contrast))):
             raise ValueError("candidate evidence values must be within [0, 1]")
 
 
@@ -116,6 +117,9 @@ class RoleIntelligenceConfig:
     retention_confidence_floor: float = .22
     confirmation_span_seconds: float = .5
     person_association_bonus: float = .04
+    switch_margin: float = .12
+    switch_confirmation_observations: int = 3
+    tracked_continuity_hold_seconds: float = 5.0
 
     def __post_init__(self):
         if (self.mode not in {"baseline", "temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}
@@ -129,6 +133,9 @@ class RoleIntelligenceConfig:
                 or not 0 <= self.retention_confidence_floor <= 1
                 or not math.isfinite(self.confirmation_span_seconds) or self.confirmation_span_seconds < 0
                 or not 0 <= self.person_association_bonus <= 0.25
+                or not 0 <= self.switch_margin <= 1
+                or self.switch_confirmation_observations < 1
+                or not math.isfinite(self.tracked_continuity_hold_seconds) or self.tracked_continuity_hold_seconds < 0
                 or not math.isfinite(self.role_continuity_hold_seconds) or self.role_continuity_hold_seconds < 0
                 or not math.isfinite(self.continuity_decay_per_second) or self.continuity_decay_per_second < 0
                 or self.confirmation_observations < 1 or self.release_contradiction_bins < 1
@@ -210,6 +217,7 @@ class TeacherIntelligence:
             + 0.04 * e.posture_hint
             + 0.04 * e.behavior_hint
             + 0.04 * e.lecture_context_hint
+            + 0.05 * e.seated_crowd_contrast
             + min(0.06, 0.06 * e.spatial_hint)
         )
         return min(1.0, 0.78 * e.detector_confidence + contextual)
@@ -231,6 +239,7 @@ class TeacherIntelligence:
                 "posture_term": round(0.05 * e.posture_hint, 4),
                 "behavior_term": round(0.05 * e.behavior_hint, 4),
                 "lecture_context_term": round(0.04 * e.lecture_context_hint, 4),
+                "seated_crowd_contrast_term": round(0.05 * e.seated_crowd_contrast, 4),
                 "posture_label": e.posture_label,
                 "dwell_seconds": round(e.dwell_seconds, 2),
                 "spatial_support_term": round(min(0.06, 0.06 * e.spatial_hint), 4),
@@ -600,14 +609,22 @@ class TeacherIntelligence:
         if cfg.mode == "adaptive_v3" and self._current is not None:
             retained = next(((tid, score) for tid, score in eligible if tid == self._current), None)
             if retained and not current[retained[0]].competing and current[retained[0]].continuity_reliable:
+                # Allow controlled primary-candidate switching when an alternative track
+                # demonstrates sustained superiority by >= switch_margin.
+                challenger = next(((tid, sc) for tid, sc in eligible if tid != self._current), None)
+                if challenger is not None:
+                    c_pos = [row for row in self._temporal[challenger[0]] if not row.contradictory and row.continuity_reliable]
+                    if (len(c_pos) >= cfg.switch_confirmation_observations
+                            and (challenger[1] - retained[1]) >= cfg.switch_margin):
+                        self._current = challenger[0]
+                        self._last_confirmed_ts = timestamp
+                        self._last_confirmed_score = challenger[1]
+                        return TeacherDecision(timestamp, challenger[0], challenger[1], "teacher_selected",
+                                               scores, "primary_candidate_switched", details, ranked)
                 self._last_confirmed_ts = timestamp
                 self._last_confirmed_score = retained[1]
                 return TeacherDecision(timestamp, retained[0], retained[1], "teacher_selected",
                                        scores, "persistent_primary_retained", details, ranked)
-            if (self._last_confirmed_ts is not None
-                    and timestamp - self._last_confirmed_ts <= cfg.role_continuity_hold_seconds):
-                return TeacherDecision(timestamp, None, 0.0, "temporarily_uncertain",
-                                       scores, "primary_teacher_unobserved", details, ranked)
         if not eligible:
             # Hold confirmed role briefly if currently occluded/below threshold within hold window.
             if (self._current is not None and self._last_confirmed_ts is not None
