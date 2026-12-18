@@ -16,14 +16,20 @@ export function isTeacherCandidateDet(det) {
   return true;
 }
 
-export function getConfidencePercent(det) {
+export function getConfidenceRaw(det) {
+  if (!det || det.interpolated) return null;
   if (det.confidence_percent !== undefined && det.confidence_percent !== null) {
-    return Math.round(Number(det.confidence_percent));
+    return Number(det.confidence_percent);
   }
   if (typeof det.confidence === "number") {
-    return Math.round(det.confidence * 100);
+    return det.confidence * 100;
   }
-  return 0;
+  return null;
+}
+
+export function getConfidencePercent(det) {
+  const raw = getConfidenceRaw(det);
+  return raw === null ? 0 : Math.round(raw);
 }
 
 export function primaryConfidenceColor(pct) {
@@ -245,7 +251,8 @@ export function drawDetectionsOnCanvas(
   if (primary) {
     const box = toCanvasRect(primary, natW, natH, scale, offsetX, offsetY, mirrored);
     if (box) {
-      const pct = getConfidencePercent(primary);
+      const rawPct = getConfidenceRaw(primary);
+      const pct = rawPct === null ? 0 : rawPct;
       const color = primaryConfidenceColor(pct);
       const isConfirmed = Boolean(primary.role_confirmed || primary.reviewed_role);
 
@@ -264,8 +271,7 @@ export function drawDetectionsOnCanvas(
       ctx.strokeRect(box.px, box.py, box.pw, box.ph);
       ctx.restore();
 
-      const trackTag = primary.interpolated ? " · tracked" : "";
-      const label = `Teacher ${pct}%${trackTag}`;
+      const label = rawPct !== null ? `Teacher ${rawPct.toFixed(1)}%` : "Teacher";
 
       ctx.font = '600 12px Urbanist, sans-serif';
       ctx.textBaseline = "top";

@@ -203,7 +203,7 @@ class ClassroomVideoAnnotator:
                         cv2.line(canvas, pts[idx - 1], pts[idx], color, 2, cv2.LINE_AA)
 
                 if is_primary:
-                    pct_str = f"{pct:.0f}%" if pct is not None else "N/A"
+                    pct_str = f"{pct:.1f}%" if pct is not None else "N/A"
                     label = f"Teacher {pct_str}"
                     (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
                     hud_h = 44 if w < 640 else 52

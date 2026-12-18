@@ -109,7 +109,7 @@ class PreviewChannel:
                 pct = conf * 100.0
                 color = confidence_bgr(pct)
                 cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 3)
-                label = f"Teacher {pct:.0f}%"
+                label = f"Teacher {pct:.1f}%"
                 cv2.putText(canvas, label, (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.52, color, 2, cv2.LINE_AA)
         if w > 960:
             canvas = cv2.resize(canvas,(960,round(h*960/w)))

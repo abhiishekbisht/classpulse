@@ -668,16 +668,24 @@ class PunctualityStateMachine:
 
         self.arrived = False
         self.actual_start_ts: datetime | None = None
+        self.first_supported_appearance_at: datetime | None = None
+        self.arrival_confirmed_at: datetime | None = None
+        self.arrival_evidence_url: str | None = None
+        self.arrival_before_recording_possible = False
         self.start_status = "Pending"
         self.end_status = "Pending"
         self.departed = False
         self.departure_ts: datetime | None = None
         self.return_ts: datetime | None = None
 
+        from collections import deque
+        self._obs_history: deque[dict[str, Any]] = deque(maxlen=900)
+        self._first_frame_ts: datetime | None = None
         self._consec_present_sec = 0.0
         self._consec_absent_sec = 0.0
         self._no_data_gap_sec = 0.0
         self._candidate_arrival_ts: datetime | None = None
+        self._candidate_arrival_ev: str | None = None
         self._candidate_departure_ts: datetime | None = None
         self._candidate_return_ts: datetime | None = None
         self._last_t: datetime | None = None
@@ -702,9 +710,13 @@ class PunctualityStateMachine:
         *,
         camera_ok: bool = True,
         evidence_frame_url: str | None = None,
+        track_id: str | None = None,
+        neural_detected: bool = True,
     ) -> dict[str, Any]:
         dt = 1.0 if self._last_t is None else max(0.0, (t - self._last_t).total_seconds())
         self._last_t = t
+        if self._first_frame_ts is None:
+            self._first_frame_ts = t
 
         if not camera_ok or teacher_present is None:
             self.no_data_sec += dt
@@ -712,6 +724,7 @@ class PunctualityStateMachine:
             self._consec_present_sec = 0.0
             self._candidate_arrival_ts = None
             self._candidate_return_ts = None
+            self._obs_history.append({"t": t, "track_id": track_id, "present": None, "conf": None, "ev": evidence_frame_url})
             if not self.arrived and self._no_data_gap_sec > self.no_data_after_sec:
                 self.start_status = "No data"
             return self.summary(now=t)
@@ -720,6 +733,13 @@ class PunctualityStateMachine:
         is_present = bool(teacher_present) and (
             confidence is None or float(confidence) >= self.teacher_present_conf
         )
+        self._obs_history.append({
+            "t": t,
+            "track_id": track_id,
+            "present": is_present,
+            "conf": float(confidence) if (neural_detected and confidence is not None) else None,
+            "ev": evidence_frame_url,
+        })
 
         if is_present:
             self.present_sec += dt
@@ -730,11 +750,44 @@ class PunctualityStateMachine:
             if not self.arrived:
                 if self._candidate_arrival_ts is None:
                     self._candidate_arrival_ts = t
+                    self._candidate_arrival_ev = evidence_frame_url
                 if self._consec_present_sec >= self.arrival_confirm_sec:
                     self.arrived = True
-                    self.actual_start_ts = self._candidate_arrival_ts
+                    recovered_ts = self._candidate_arrival_ts
+                    recovered_ev = self._candidate_arrival_ev or evidence_frame_url
+                    if track_id is not None:
+                        for obs in self._obs_history:
+                            if obs.get("track_id") == track_id and obs.get("present"):
+                                if obs["t"] < recovered_ts:
+                                    recovered_ts = obs["t"]
+                                    if obs.get("ev"):
+                                        recovered_ev = obs["ev"]
+                                break
+                    self.first_supported_appearance_at = recovered_ts
+                    self.actual_start_ts = recovered_ts
+                    self.arrival_confirmed_at = t
+                    self.arrival_evidence_url = recovered_ev
+                    if self._first_frame_ts is not None and recovered_ts <= self._first_frame_ts:
+                        self.arrival_before_recording_possible = True
                     delay_min = max(0.0, (self.actual_start_ts - self.scheduled_start).total_seconds() / 60.0)
-                    if delay_min <= self.on_time_grace_min:
+                    existing_csr = self.reports.get("class_start")
+                    if existing_csr and existing_csr.get("status") == "Not attended" and delay_min <= self.not_attended_after_min:
+                        new_status = "Started on time" if delay_min <= self.on_time_grace_min else "Late start"
+                        self.start_status = new_status
+                        rep = dict(existing_csr)
+                        rep["original_generated_at"] = rep.get("original_generated_at") or rep.get("confirmed_at")
+                        rep["original_status"] = "Not attended"
+                        rep["corrected_status"] = new_status
+                        rep["correction_reason"] = "Delayed teacher recognition recovered earlier supported arrival timestamp."
+                        rep["supporting_evidence"] = recovered_ev
+                        rep["corrected_at"] = t.isoformat()
+                        rep["actual_start"] = self.actual_start_ts.isoformat()
+                        rep["first_supported_appearance_at"] = self.first_supported_appearance_at.isoformat()
+                        rep["estimated_arrival_at"] = self.actual_start_ts.isoformat()
+                        rep["late_minutes"] = round(delay_min, 1) if new_status == "Late start" else 0.0
+                        rep["status"] = new_status
+                        self._emit("class_start", rep)
+                    elif delay_min <= self.on_time_grace_min:
                         self.start_status = "Started on time"
                     elif delay_min <= self.not_attended_after_min:
                         self.start_status = "Late start"
@@ -748,10 +801,13 @@ class PunctualityStateMachine:
                                 "faculty_name": self.faculty_name,
                                 "scheduled_start": self.scheduled_start.isoformat(),
                                 "actual_start": self.actual_start_ts.isoformat(),
+                                "first_supported_appearance_at": self.first_supported_appearance_at.isoformat(),
+                                "estimated_arrival_at": self.actual_start_ts.isoformat(),
                                 "late_minutes": round(delay_min, 1),
                                 "status": "Late start",
                                 "confirmed_at": t.isoformat(),
-                                "evidence_frame_url": evidence_frame_url,
+                                "generated_at": t.isoformat(),
+                                "evidence_frame_url": recovered_ev,
                             },
                         )
                     else:
@@ -767,12 +823,16 @@ class PunctualityStateMachine:
                                 "scheduled_start": self.scheduled_start.isoformat(),
                                 "actual_start": "Not attended",
                                 "subsequent_arrival_at": self.actual_start_ts.isoformat(),
+                                "first_supported_appearance_at": self.first_supported_appearance_at.isoformat(),
                                 "late_minutes": None,
                                 "status": "Not attended",
                                 "confirmed_at": (
                                     self.scheduled_start + timedelta(minutes=self.not_attended_after_min)
                                 ).isoformat(),
-                                "evidence_frame_url": evidence_frame_url,
+                                "generated_at": (
+                                    self.scheduled_start + timedelta(minutes=self.not_attended_after_min)
+                                ).isoformat(),
+                                "evidence_frame_url": recovered_ev,
                             },
                         )
             elif self.departed:
@@ -859,17 +919,35 @@ class PunctualityStateMachine:
     def summary(self, *, now: datetime | None = None) -> dict[str, Any]:
         total_sec = max(1.0, (self.scheduled_end - self.scheduled_start).total_seconds())
         ratio = self.present_sec / total_sec
+        upper_ratio = min(1.0, (self.present_sec + self.no_data_sec) / total_sec)
+        observed_sec = self.present_sec + self.absent_sec
+        coverage_pct = round((observed_sec / total_sec) * 100.0, 1)
+        if ratio >= self.presence_criterion:
+            crit = "YES"
+        elif upper_ratio < self.presence_criterion:
+            crit = "NO"
+        else:
+            crit = "UNDETERMINED"
         return {
             "room_code": self.room_code,
             "subject": self.subject,
             "faculty_name": self.faculty_name,
             "scheduled_start": self.scheduled_start.isoformat(),
             "scheduled_end": self.scheduled_end.isoformat(),
+            "first_supported_appearance_at": self.first_supported_appearance_at.isoformat() if self.first_supported_appearance_at else None,
+            "estimated_arrival_at": self.actual_start_ts.isoformat() if self.actual_start_ts else None,
+            "arrival_confirmed_at": self.arrival_confirmed_at.isoformat() if self.arrival_confirmed_at else None,
+            "arrival_evidence_url": self.arrival_evidence_url,
+            "arrival_before_recording_possible": self.arrival_before_recording_possible,
             "start_status": self.start_status,
             "end_status": self.end_status,
             "present_minutes": round(self.present_sec / 60.0, 1),
             "present_pct": round(ratio * 100.0, 1),
+            "presence_lower_pct": round(ratio * 100.0, 1),
+            "presence_upper_pct": round(upper_ratio * 100.0, 1),
+            "coverage_pct": coverage_pct,
             "reached_75_pct": ratio >= self.presence_criterion,
+            "criterion_75_status": crit,
             "no_data_minutes": round(self.no_data_sec / 60.0, 1),
             "reports": list(self.reports.values()),
         }

@@ -8,7 +8,7 @@
   <div class="page-header">
     <div>
       <h1>Monitoring Studio</h1>
-      <p>Analyze recorded classroom footage, live RTSP feeds, or local webcam streams with Hybrid G role intelligence.</p>
+      <p>Analyze recorded classroom footage or live CCTV RTSP feeds for automated teacher presence and punctuality.</p>
     </div>
     <div class="source-tabs" role="tablist" aria-label="Video source">
       <button type="button" class="source-tab active" data-source="upload" role="tab" aria-selected="true">
@@ -31,10 +31,8 @@
           <span id="cp-stage-badge"></span>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <select id="cp-ann-view" class="btn btn-xs" aria-label="Annotation focus mode" style="width:auto;padding:4px 10px;">
+          <select id="cp-ann-view" class="btn btn-xs" aria-label="Annotation focus mode" style="display:none;">
             <option value="teacher_only" selected>Teacher Focus: Teacher only</option>
-            <option value="teacher_and_others">Teacher + others</option>
-            <option value="diagnostic">Diagnostic candidates</option>
           </select>
           <div id="cp-playback-mode-wrap" style="display:none;gap:4px;">
             <button type="button" class="btn btn-xs btn-primary" id="cp-mode-orig">Original</button>
@@ -73,12 +71,8 @@
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;flex:1;min-width:0;">
             <select id="cp-upload-rec-bar" style="max-width:140px;min-width:0;"><option value="">Recording…</option></select>
             <button type="button" class="btn btn-sm" id="cp-new-upload-btn" style="white-space:nowrap;">New upload</button>
-            <select id="cp-perf-preset" style="max-width:145px;min-width:0;">
-              <option value="adaptive">Adaptive (10 FPS)</option>
-              <option value="5">Performance (5 FPS)</option>
-              <option value="10">Balanced (10 FPS)</option>
-              <option value="15">Detailed (15 FPS)</option>
-              <option value="30">Maximum (30 FPS)</option>
+            <select id="cp-perf-preset" style="display:none;">
+              <option value="adaptive" selected>Adaptive (10 FPS)</option>
             </select>
             <select id="cp-occ-select" style="max-width:145px;min-width:0;"><option value="">Standalone (no lecture)</option></select>
           </div>
@@ -129,10 +123,10 @@
       <div class="panel" style="padding:16px;display:grid;gap:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <h2 style="margin:0;font-size:1.05rem;">Detection Overview</h2>
-          <span id="cp-role-badge"></span>
+          <span id="cp-role-badge" style="display:none;"></span>
         </div>
 
-        <div class="metric-grid">
+        <div class="metric-grid" style="display:none;">
           <div class="metric-tile">
             <span class="metric-tile__label">People detected</span>
             <span class="metric-tile__value" id="cp-ov-people">0</span>
@@ -141,6 +135,8 @@
             <span class="metric-tile__label">Teacher candidates</span>
             <span class="metric-tile__value" id="cp-ov-cand">0</span>
           </div>
+        </div>
+        <div class="metric-grid">
           <div class="metric-tile">
             <span class="metric-tile__label">Analysis progress</span>
             <span class="metric-tile__value" id="cp-ov-prog">—</span>

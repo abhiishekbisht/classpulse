@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { initShell } from "./auth_shell.js";
-import { drawDetectionsOnCanvas, getConfidencePercent, interpolateDetections, isTeacherCandidateDet, partitionDetections, primaryConfidenceColor } from "./overlay.js";
+import { drawDetectionsOnCanvas, getConfidenceRaw, interpolateDetections, isTeacherCandidateDet, partitionDetections, primaryConfidenceColor } from "./overlay.js";
 import { escapeHtml, formatDuration, showToast, statusBadgeHtml } from "./ui.js";
 
 let sourceMode = window.location.pathname.includes("/live-feed") ? "live_feed" : "upload";
@@ -51,13 +51,13 @@ function updateOverview(dets = [], snapshot = null) {
   const frConf = document.getElementById("cp-fr-conf");
   const frBar = document.getElementById("cp-fr-bar");
   if (frPresent && frConf && frBar) {
-    const rawConf = primary ? getConfidencePercent(primary) : null;
-    const isYes = Boolean(primary && rawConf !== null && rawConf >= 50);
+    const rawConf = primary ? getConfidenceRaw(primary) : null;
+    const isYes = Boolean(primary && (rawConf === null || rawConf >= 50));
     frPresent.textContent = isYes ? "YES" : "NO";
     frPresent.className = `pill ${isYes ? "pill-ok" : "pill-neutral"}`;
     if (isYes && rawConf !== null) {
       const col = primaryConfidenceColor(rawConf);
-      frConf.textContent = `${rawConf}%`;
+      frConf.textContent = `${rawConf.toFixed(1)}%`;
       frBar.style.width = `${Math.max(0, Math.min(100, rawConf))}%`;
       frBar.style.backgroundColor = col;
     } else {
