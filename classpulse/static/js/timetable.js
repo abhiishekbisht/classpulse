@@ -6,9 +6,17 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 let classrooms = [];
 let occurrences = [];
 let schedules = [];
-let anchorDate = new Date();
+let anchorDate = institutionalToday();
 let selectedOcc = null;
 let importToken = null;
+
+function institutionalToday() {
+  const formatter = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "numeric", day: "numeric",
+  });
+  const parts = Object.fromEntries(formatter.formatToParts(new Date()).map(({ type, value }) => [type, Number(value)]));
+  return new Date(parts.year, parts.month - 1, parts.day);
+}
 
 function isoDate(d) {
   const y = d.getFullYear();
@@ -26,7 +34,7 @@ function weekStart(d) {
 }
 
 function effectiveStatus(occ) {
-  const raw = occ?.status || "upcoming";
+  const raw = occ?.status || occ?.lecture_status || "upcoming";
   if (raw === "upcoming" || raw === "scheduled") {
     const now = Date.now();
     const start = occ?.scheduled_start_at ? Date.parse(occ.scheduled_start_at) : NaN;
@@ -99,7 +107,7 @@ function renderWeek() {
                     (o) => `
                   <button type="button" class="btn btn-ghost" data-occ="${escapeHtml(o.id)}" style="text-align:left;display:grid;gap:4px;padding:8px;border:1px solid var(--border-subtle);border-radius:6px;">
                     <strong style="font-size:0.85rem;">${escapeHtml(o.subject)}</strong>
-                    <span class="mono" style="font-size:0.75rem;color:var(--muted);">${escapeHtml(o.room_code || roomMap.get(o.classroom_id) || "Room")} · ${escapeHtml(formatTime(o.scheduled_start_at))}</span>
+                    <span class="mono" style="font-size:0.75rem;color:var(--muted);">${escapeHtml(o.room_code || roomMap.get(o.classroom_id) || "Room")} · ${escapeHtml(formatTime(o.scheduled_start_at, o.timezone))}</span>
                     <span>${statusBadgeHtml(effectiveStatus(o))}</span>
                   </button>`
                   )
@@ -170,22 +178,73 @@ async function openOcc(id) {
     status = occ;
   }
   document.getElementById("cp-occ-title").textContent = occ.subject;
-  document.getElementById("cp-occ-sub").textContent = `${occ.room_code || ""} · ${occ.occurrence_date || ""}`;
+  document.getElementById("cp-occ-sub").textContent = `${occ.room_code || ""} · ${occ.occurrence_date || ""} · ${occ.timezone || ""}`;
   document.getElementById("cp-occ-body").innerHTML = `
     <div style="display:flex;justify-content:space-between;"><span>Status</span>${statusBadgeHtml(effectiveStatus(status || occ))}</div>
     <div style="display:flex;justify-content:space-between;"><span>Assigned faculty (metadata)</span><span>${escapeHtml(occ.assigned_faculty || "—")}</span></div>
-    <div style="display:flex;justify-content:space-between;"><span>Scheduled start</span><span class="mono">${escapeHtml(formatTime(occ.scheduled_start_at))}</span></div>
-    <div style="display:flex;justify-content:space-between;"><span>Scheduled end</span><span class="mono">${escapeHtml(formatTime(occ.scheduled_end_at))}</span></div>
-    <div style="display:flex;justify-content:space-between;"><span>Observed arrival</span><span class="mono">${escapeHtml(formatTime(status?.observed_arrival_at || occ.observed_arrival_at))}</span></div>
-    <div style="display:flex;justify-content:space-between;"><span>Supported presence</span><span class="mono">${escapeHtml(formatDuration(status?.supported_presence_seconds ?? occ.supported_presence_seconds ?? 0))}</span></div>
-    <div style="display:flex;justify-content:space-between;"><span>75% Criterion</span>${statusBadgeHtml(status?.criterion_status || occ.criterion_status || "PENDING")}</div>
+    <div style="display:flex;justify-content:space-between;"><span>Scheduled start</span><span class="mono">${escapeHtml(formatTime(occ.scheduled_start_at, occ.timezone))}</span></div>
+    <div style="display:flex;justify-content:space-between;"><span>Scheduled end</span><span class="mono">${escapeHtml(formatTime(occ.scheduled_end_at, occ.timezone))}</span></div>
+    <div style="display:flex;justify-content:space-between;"><span>First supported observation</span><span class="mono">${escapeHtml(formatTime(status?.first_observed_at, occ.timezone))}</span></div>
+    <div style="display:flex;justify-content:space-between;"><span>Supported presence</span><span class="mono">${escapeHtml(formatDuration(status?.present_seconds ?? 0))}</span></div>
+    <div style="display:flex;justify-content:space-between;"><span>Presence criterion</span>${statusBadgeHtml(status?.criterion_75_status || "PENDING")}</div>
   `;
   document.getElementById("cp-occ-modal").style.display = "flex";
+}
+
+function bindMonitoringPolicy(user) {
+  if (user.role !== "super_admin") return;
+  const button = document.getElementById("cp-tt-policy-btn");
+  const modal = document.getElementById("cp-tt-policy-modal");
+  const form = document.getElementById("cp-tt-policy-form");
+  const reauth = document.getElementById("cp-tt-policy-reauth");
+  const password = document.getElementById("policy-password");
+  button.style.display = "inline-flex";
+  button.addEventListener("click", async () => {
+    try {
+      const current = await api.getMonitoringPolicy();
+      for (const [field, value] of Object.entries(current.policy)) {
+        form.elements.namedItem(field).value = field === "presence_criterion" ? value * 100 : value;
+      }
+      document.getElementById("cp-tt-policy-revision").textContent = current.revision
+        ? `Revision ${current.revision} · ${current.changed_by}` : "Default institutional policy";
+      reauth.style.display = "none";
+      modal.style.display = "flex";
+    } catch (err) {
+      showToast(err?.message || "Could not load policy.", "error");
+    }
+  });
+  document.getElementById("cp-tt-policy-close").addEventListener("click", () => {
+    password.value = "";
+    modal.style.display = "none";
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+      if (reauth.style.display !== "none") await api.reauth(password.value);
+      const body = Object.fromEntries(Array.from(new FormData(form), ([key, value]) => [key, Number(value)]));
+      body.presence_criterion /= 100;
+      await api.saveMonitoringPolicy(body);
+      modal.style.display = "none";
+      showToast("Monitoring policy saved for new sessions.", "success");
+    } catch (err) {
+      if (err.status === 403 && /recent/i.test(err.message)) {
+        reauth.style.display = "flex";
+        password.focus();
+      }
+      showToast(err?.message || "Could not save policy.", "error");
+    } finally {
+      password.value = "";
+      submit.disabled = false;
+    }
+  });
 }
 
 async function boot() {
   const user = await initShell();
   if (!user) return;
+  bindMonitoringPolicy(user);
 
   document.getElementById("cp-tt-room-filter").addEventListener("change", loadData);
   document.getElementById("cp-tt-prev").addEventListener("click", () => {
@@ -193,7 +252,7 @@ async function boot() {
     renderWeek();
   });
   document.getElementById("cp-tt-today").addEventListener("click", () => {
-    anchorDate = new Date();
+    anchorDate = institutionalToday();
     renderWeek();
   });
   document.getElementById("cp-tt-next").addEventListener("click", () => {

@@ -298,6 +298,8 @@ export const api = {
     }),
 
   // Timetable & Occurrences
+  getMonitoringPolicy: () => request("/api/timetable/policy"),
+  saveMonitoringPolicy: (body) => request("/api/timetable/policy", { method: "PUT", body }),
   listSchedules: (classroomId = "") =>
     request(
       `/api/timetable/schedules${

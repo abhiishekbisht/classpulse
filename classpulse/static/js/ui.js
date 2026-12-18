@@ -17,10 +17,10 @@ export function sanitizeReturnUrl(raw) {
   return trimmed;
 }
 
-export function formatTime(iso) {
+export function formatTime(iso, timeZone) {
   if (!iso) return "—";
   try {
-    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone });
   } catch {
     return String(iso);
   }

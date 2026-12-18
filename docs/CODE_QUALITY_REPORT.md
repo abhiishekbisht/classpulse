@@ -54,3 +54,7 @@ Added `.vscode/settings.json`, `pyrightconfig.json`, `scripts/typecheck.sh` and 
 - Strict and workspace counts are not directly comparable to older archived strict counts because historical comparisons used revision-specific project roots and source states.
 - The workspace total decreased from 161 to 92 after genuine production typing repairs. The remaining 92 diagnostics are concentrated in test fixtures, research/benchmark modules, and dynamic third-party interfaces.
 - Machine-readable workspace and strict outputs should be regenerated with `scripts/typecheck.sh --outputjson` and the temporary strict project pattern recorded in this file.
+
+## Final readiness follow-up
+
+The matched Pyright 1.1.407 workspace-policy comparison used the same Python 3.11 environment and source scope at `6f01cd0` and the final candidate. It reported **108 existing errors** in each. The final check covered 131 files compared with 128 at the baseline. Diagnostic signatures matched by relative path, rule, and message. Python compilation, all Studio JavaScript module syntax checks, and `git diff --check` passed. The final RTSP suite passed **274 tests and 10 subtests** with two dependency deprecation warnings.

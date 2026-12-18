@@ -163,14 +163,14 @@ def test_scheduled_ledger_reconciles_exact_720_and_early_departure_after_return(
     assert status["criterion_75_status"] == "NO"
     assert status["delay_seconds"] == 360
     assert status["minutes_late"] == 6.
-    assert status["minutes_early"] == 8.
-    assert status["early_end_status"] == "ended_early"
+    assert status["minutes_early"] == 0.
+    assert status["early_end_status"] == "returned_before_end"
     departure, = (e for e in status["events"] if e["event_type"] == "departure")
     assert datetime.fromisoformat(departure["event_at"]) == start + timedelta(seconds=720)
     assert datetime.fromisoformat(departure["confirmed_at"]) == start + timedelta(seconds=735)
     result = engine.finalize_occurrence(oid, session_id=sid)
     assert datetime.fromisoformat(result["status_summary"]["departures"][0]["return_at"]) == start + timedelta(seconds=840)
-    assert result["early_end_status"] == "ended_early"
+    assert result["early_end_status"] == "returned_before_end"
 
 
 @pytest.mark.parametrize("offset,expected", [(300, "on_time"), (301, "late_start"), (900, "late_start"),

@@ -69,7 +69,7 @@ def post_selective_reset_preview(body: SelectiveResetRequest):
 def post_selective_reset(body: SelectiveResetRequest, auth: AuthContext = Depends(require_super_admin)):
     require_recent_auth(auth)
     try:
-        return execute_selective_reset(body.scopes, actor_id=str(auth.user.id))
+        return execute_selective_reset(body.scopes, actor_id=auth.user.admin_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:
@@ -80,7 +80,7 @@ def post_selective_reset(body: SelectiveResetRequest, auth: AuthContext = Depend
 def post_factory_reset(body: FactoryResetRequest, auth: AuthContext = Depends(require_super_admin)):
     require_recent_auth(auth)
     try:
-        return execute_factory_reset(body.confirmation, actor_id=str(auth.user.id))
+        return execute_factory_reset(body.confirmation, actor_id=auth.user.admin_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:
@@ -96,7 +96,9 @@ def post_retention_cleanup(body: RetentionRequest, auth: AuthContext = Depends(r
             observation_days=body.observation_days,
             artifact_days=body.artifact_days,
             dry_run=body.dry_run,
-            actor_id=str(auth.user.id),
+            actor_id=auth.user.admin_id,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc

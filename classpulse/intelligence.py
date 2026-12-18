@@ -75,13 +75,15 @@ class CandidateEvidence:
     behavior_hint: float = 0.0
     previously_confirmed: bool = False
     seated_crowd_contrast: float = 0.0
+    box_height_fraction: float | None = None
 
     def __post_init__(self) -> None:
         if (not self.track_id or not math.isfinite(self.timestamp) or self.timestamp < 0
                 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in
                        (self.detector_confidence, self.role_hint, self.spatial_reliability,
                         self.spatial_hint, self.posture_hint, self.lecture_context_hint,
-                        self.behavior_hint, self.seated_crowd_contrast))):
+                        self.behavior_hint, self.seated_crowd_contrast))
+                or (self.box_height_fraction is not None and not 0.0 < self.box_height_fraction <= 1.0)):
             raise ValueError("candidate evidence values must be within [0, 1]")
 
 
@@ -120,6 +122,7 @@ class RoleIntelligenceConfig:
     switch_margin: float = .12
     switch_confirmation_observations: int = 3
     tracked_continuity_hold_seconds: float = 5.0
+    perspective_ambiguity: bool = False
 
     def __post_init__(self):
         if (self.mode not in {"baseline", "temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}
@@ -153,6 +156,7 @@ class _TemporalObservation:
     competing: bool = False
     continuity_reliable: bool = True
     spatial_reliability: float = 1.0
+    box_height_fraction: float | None = None
 
 
 class TeacherIntelligence:
@@ -514,7 +518,7 @@ class TeacherIntelligence:
             history.append(_TemporalObservation(item.timestamp, bucket, score,
                                                 item.detector_confidence, is_contradiction,
                                                 item.competing, item.continuity_reliable,
-                                                item.spatial_reliability))
+                                                item.spatial_reliability, item.box_height_fraction))
             if cfg.mode == "adaptive_v3":
                 # In adaptive_v3, release confirmed role only after hold timeout or repeated strong contradictions.
                 if (self._current == track_id and self._contradictions[track_id] >= cfg.release_contradiction_bins
@@ -545,10 +549,16 @@ class TeacherIntelligence:
 
         scores: dict[str, float] = {}
         details: dict[str, dict] = {}
+        recent_candidates: dict[str, tuple[float, float, int]] = {}
         for track_id, history in self._temporal.items():
             positives = [row for row in history if not row.contradictory and row.continuity_reliable]
             if positives:
                 scores[track_id] = sum(row.score for row in positives) / len(positives)
+            if cfg.perspective_ambiguity and positives and scores[track_id] >= cfg.minimum_confidence:
+                fresh = [row for row in positives if timestamp - row.timestamp <= cfg.freshness_seconds
+                         and row.box_height_fraction is not None and not row.competing]
+                if fresh and (height := fresh[-1].box_height_fraction) is not None:
+                    recent_candidates[track_id] = height, scores[track_id], len(fresh)
             details[track_id] = {
                 "raw_detector_confidence": current[track_id].detector_confidence if track_id in current else None,
                 "positive_time_bins": len(positives),
@@ -591,6 +601,7 @@ class TeacherIntelligence:
                                    scores, "missing_candidate_observation", details, ranked)
 
         eligible = []
+        perspective_blocked = False
         for track_id, score in scores.items():
             history = self._temporal[track_id]
             positives = [row for row in history if not row.contradictory and row.continuity_reliable]
@@ -604,6 +615,17 @@ class TeacherIntelligence:
             threshold = cfg.release_score if is_cur else cfg.minimum_confidence
             acq_ok = (len(positives) >= cfg.confirmation_observations and span + 1e-9 >= required_span)
             if track_id in current and (is_cur or acq_ok) and score >= threshold:
+                item = current[track_id]
+                height = item.box_height_fraction
+                # Fragmented smaller detections can make a large foreground candidate ambiguous.
+                # These samples suppress acquisition without merging tracks or crediting presence.
+                if (cfg.perspective_ambiguity and not is_cur and not item.teaching_zone
+                        and height is not None and height >= .25
+                        and sum(bins for other, (other_height, other_score, bins) in recent_candidates.items()
+                                if other != track_id and other_height * 2 <= height and score - other_score <= .18) >= 2):
+                    details[track_id]["acquisition_block"] = "competing_candidate_at_different_scale"
+                    perspective_blocked = True
+                    continue
                 eligible.append((track_id, score))
         eligible.sort(key=lambda row: row[1], reverse=True)
         if cfg.mode == "adaptive_v3" and self._current is not None:
@@ -634,6 +656,10 @@ class TeacherIntelligence:
                 if decayed >= cfg.release_score:
                     return TeacherDecision(timestamp, self._current, decayed, "teacher_selected",
                                            scores, "role_continuity_hold", details, ranked)
+            if perspective_blocked:
+                return TeacherDecision(timestamp, None, max(scores.values(), default=0.0),
+                                       "unknown_competing_candidates", scores,
+                                       "competing_candidate_at_different_scale", details, ranked)
             return TeacherDecision(timestamp, None, max(scores.values(), default=0.0),
                                    "candidate_accumulating", scores, "insufficient_teacher_evidence", details, ranked)
 

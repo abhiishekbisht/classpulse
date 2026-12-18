@@ -3,15 +3,19 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import re
+from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ..auth import AuthContext, record_audit, require_admin
 from ..canonical_reports import DEFAULT_POLICY_SNAPSHOT, evaluate_class_start, evaluate_early_end
-
+from ..core.config import ROOT
 from ..exception_reports import ExceptionReportRepository
 from ..lecture_history import LectureHistoryRepository
+from ..report_completion import artifact_verified, output_folder
+from ..repositories import StudioRepository
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -181,6 +185,74 @@ def _parse_dt(val: str | None) -> datetime | None:
         return None
 
 
+def _attach_capture(report: dict, row: dict) -> dict:
+    """Attach only validated frames close to the actual scheduled event."""
+    session_id = report.get("session_id")
+    if not session_id:
+        return report
+    try:
+        sid = UUID(session_id)
+        snapshot = StudioRepository().analysis_snapshot(str(sid)) or {}
+        context = snapshot.get("lecture_context") or {}
+        if (context.get("occurrence_id") != row.get("lecture_occurrence_id") or not snapshot.get("report_ready")
+                or snapshot.get("lifecycle") != "COMPLETED"):
+            return report
+        folder = output_folder(ROOT, snapshot["session_id"])
+        if not artifact_verified(folder, "report.json", snapshot):
+            return report
+        source = json.loads((folder / "report.json").read_text())
+    except (OSError, ValueError, KeyError, TypeError):
+        return report
+    if UUID(source["session_id"]) != sid:
+        return report
+    canonical = (row.get("payload") or {}).get("canonical_evaluation") or {}
+    policy = report.get("policy_snapshot") or DEFAULT_POLICY_SNAPSHOT
+    scheduled_start = _parse_dt(report.get("scheduled_start"))
+    scheduled_end = _parse_dt(report.get("scheduled_end"))
+    if scheduled_start is None or scheduled_end is None:
+        return report
+    offset = float(snapshot.get("schedule_offset_seconds", context.get("recording_offset_seconds", 0.)))
+    if report["report_type"] == "class_start":
+        milestones = {
+            "Scheduled start": 0.,
+            "Arrival grace expiry": policy["arrival_grace_seconds"],
+            "Observed arrival": canonical.get("estimated_arrival_s"),
+            "Arrival confirmed": canonical.get("arrival_confirmed_s"),
+            "Arrival window expiry": policy["arrival_window_seconds"],
+        }
+    else:
+        milestones = {
+            "Last supported presence": canonical.get("last_confirmed_presence_s"),
+            "Observed departure": canonical.get("final_departure_s") or canonical.get("suspected_departure_s"),
+            "Observed return": canonical.get("last_return_s"),
+            "Scheduled end": (scheduled_end - scheduled_start).total_seconds(),
+        }
+    observed_until = _parse_dt(report.get("generated_at"))
+    if observed_until is None:
+        return report
+    evidence = []
+    for label, event in milestones.items():
+        if event is None or event > (observed_until - scheduled_start).total_seconds():
+            continue
+        candidates = [frame for frame in source.get("evidence", [])
+                      if abs(frame["source_timestamp"] + offset - event) <= 2.]
+        if not candidates:
+            continue
+        frame = min(candidates, key=lambda item: abs(item["source_timestamp"] + offset - event))
+        name = frame["path"]
+        if not re.fullmatch(r"evidence-\d{2}\.jpg", name) or not artifact_verified(folder, name, snapshot):
+            continue
+        observation = frame.get("observation") or {}
+        evidence.append(dict(
+            label=label, time=frame["source_timestamp"], event_offset_seconds=event,
+            url=f"/api/monitor/{sid}/evidence/{name}", teacher_confidence=observation.get("teacher_confidence"),
+            person_confidence=observation.get("person_confidence"), box=(observation.get("display") or {}).get("box"),
+            track_id=observation.get("track_id"), presence_state=observation.get("state"),
+            session_id=str(sid), classroom_id=context.get("classroom_id"), provenance="validated_pipeline_capture",
+        ))
+    return dict(report, evidence=evidence or report["evidence"])
+
+
 def _format_class_start(r: dict) -> dict:
     payload = r.get("payload") or {}
     ev = r.get("evidence") or {}
@@ -194,8 +266,8 @@ def _format_class_start(r: dict) -> dict:
     e_dt = _parse_dt(r.get("scheduled_end_at"))
     g_dt = _parse_dt(r.get("confirmed_at") or r.get("updated_at") or r.get("created_at")) or s_dt
     timeline = payload.get("timeline") or []
-    canonical = None
-    if s_dt and e_dt and g_dt and isinstance(timeline, list) and timeline:
+    canonical = payload.get("canonical_evaluation")
+    if canonical is None and s_dt and e_dt and g_dt and isinstance(timeline, list) and timeline:
         canonical = evaluate_class_start(
             report_id=rep_id,
             scheduled_start=s_dt,
@@ -224,7 +296,8 @@ def _format_class_start(r: dict) -> dict:
         "timezone": payload.get("timezone") or "UTC",
         "scheduled_start": r.get("scheduled_start_at"),
         "scheduled_end": r.get("scheduled_end_at"),
-        "actual_start": "Not attended" if is_unattended and not r.get("return_at") else r.get("observed_at"),
+        "actual_start": canonical["estimated_arrival_at"] if canonical and canonical["estimated_arrival_at"] else
+                        ("Not attended" if is_unattended and not r.get("return_at") else r.get("observed_at")),
         "late_minutes": None if is_unattended else late_min,
         "status": (canonical["status"] if canonical else None) or payload.get("status") or ("Not attended" if is_unattended else "Late start"),
         "lifecycle": (canonical["lifecycle"] if canonical else None) or ("FINALIZED" if r.get("confirmed_at") else "PROVISIONAL"),
@@ -234,7 +307,8 @@ def _format_class_start(r: dict) -> dict:
         "window_durations": canonical["window_durations"] if canonical else None,
         "canonical_timeline": canonical["timeline"] if canonical else timeline,
         "confirmed_at": r.get("confirmed_at"),
-        "generated_at": r.get("confirmed_at") or r.get("updated_at") or r.get("created_at"),
+        "generated_at": canonical["generated_at"] if canonical else r.get("updated_at") or r.get("created_at"),
+        "superseded_status": payload.get("superseded_status"),
         "evidence": ev_items,
         "evidence_frame_url": _safe_same_origin_url(ev.get("evidence_frame_url")),
         "review_status": r.get("review_status"),
@@ -253,8 +327,8 @@ def _format_early_end(r: dict) -> dict:
     e_dt = _parse_dt(r.get("scheduled_end_at"))
     g_dt = _parse_dt(r.get("confirmed_at") or r.get("updated_at") or r.get("created_at")) or e_dt
     timeline = payload.get("timeline") or []
-    canonical = None
-    if s_dt and e_dt and g_dt and isinstance(timeline, list) and timeline:
+    canonical = payload.get("canonical_evaluation")
+    if canonical is None and s_dt and e_dt and g_dt and isinstance(timeline, list) and timeline:
         canonical = evaluate_early_end(
             report_id=rep_id,
             scheduled_start=s_dt,
@@ -300,7 +374,7 @@ def _format_early_end(r: dict) -> dict:
         "durations": canonical["durations"] if canonical else None,
         "canonical_timeline": canonical["timeline"] if canonical else timeline,
         "confirmed_at": r.get("confirmed_at"),
-        "generated_at": r.get("confirmed_at") or r.get("updated_at") or r.get("created_at"),
+        "generated_at": canonical["generated_at"] if canonical else r.get("updated_at") or r.get("created_at"),
         "evidence": ev_items,
         "evidence_frame_url": _safe_same_origin_url(ev.get("evidence_frame_url")),
         "review_status": r.get("review_status"),
@@ -335,9 +409,9 @@ def get_class_start_report(report_id: str):
         row = ExceptionReportRepository().get_report(report_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if not row:
+    if not row or row["report_type"] != "Class Start Report":
         raise HTTPException(404, "Class Start Report not found")
-    return _format_class_start(row)
+    return _attach_capture(_format_class_start(row), row)
 
 
 @router.get("/api/reports/early-end")
@@ -353,9 +427,9 @@ def get_early_end_report(report_id: str):
         row = ExceptionReportRepository().get_report(report_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if not row:
+    if not row or row["report_type"] != "Early End Report":
         raise HTTPException(404, "Early End Report not found")
-    return _format_early_end(row)
+    return _attach_capture(_format_early_end(row), row)
 
 
 @router.get("/api/reports/{report_type}/{report_id}/export")
@@ -364,9 +438,11 @@ def export_typed_report(report_type: str, report_id: str, format: str = "pdf"):
         raise HTTPException(404, "Unsupported report type")
     try:
         row = ExceptionReportRepository().get_report(report_id)
-        if not row:
+        expected_type = "Class Start Report" if report_type == "class-start" else "Early End Report"
+        if not row or row["report_type"] != expected_type:
             raise HTTPException(404, "Report not found")
         formatted = _format_class_start(row) if report_type == "class-start" else _format_early_end(row)
+        formatted = _attach_capture(formatted, row)
         ext = format.lower().strip()
         if ext == "json":
             return Response(

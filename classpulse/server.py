@@ -29,6 +29,7 @@ from .core.config import (
     APP_VERSION,
     DEFAULT_IMAGE_SIZE,
     DEFAULT_PROFILE,
+    DEFAULT_RECORDED_PROFILE,
     DEFAULT_SAMPLING_FPS,
     MAX_CONCURRENT_UPLOADS,
     MAX_RECORDING_BYTES,
@@ -56,10 +57,10 @@ webcam = WebcamInferenceManager(ROOT)
 webcam_manager = webcam
 live_feed = LiveFeedManager(ROOT, webcam)
 punctuality_engine = LecturePunctualityEngine()
-scheduled_monitor = ScheduledLectureMonitor(live_feed=live_feed, webcam=webcam, monitor=monitor)
 webcam_session_id: str | None = None
 webcam_snapshot: dict | None = None
 webcam_lock = threading.Lock()
+scheduled_monitor = ScheduledLectureMonitor(live_feed=live_feed, webcam=webcam, monitor=monitor, transition_lock=webcam_lock)
 
 
 def recording_catalog():
@@ -127,6 +128,8 @@ async def lifespan(app):
             yield
         finally:
             scheduled_monitor.stop()
+            if scheduled_monitor.active_session_id and live_feed.active:
+                live_feed.stop(scheduled_monitor.active_session_id, suspend=True)
             if live_feed.active or live_feed.connected:
                 live_feed.disconnect()
             if webcam.active:
@@ -446,14 +449,14 @@ def start_monitor(request: StartRequest, _auth: AuthContext = Depends(require_ad
             session_id = monitor.start(
                 source=request.recording_id,
                 device=request.device,
-                profile_id="hybrid_g",
+                profile_id=DEFAULT_RECORDED_PROFILE,
                 room="Standalone video",
                 mode=request.mode,
                 fps_preset=request.fps_preset,
                 lecture_occurrence_id=request.lecture_occurrence_id,
                 recording_offset_seconds=request.recording_offset_seconds,
             )
-        return {"session_id": session_id, "model_profile": "hybrid_g"}
+        return {"session_id": session_id, "model_profile": DEFAULT_RECORDED_PROFILE}
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, KeyError, OSError) as exc:
@@ -709,15 +712,31 @@ def recover_reports(_auth: AuthContext = Depends(require_admin)):
 
 @app.get("/api/system-info")
 def system_info(_auth: AuthContext = Depends(require_admin)):
-    import os
+    from datetime import datetime, timedelta, timezone
+    import shutil
     import subprocess
+    from sqlalchemy import func, select
+    from sqlalchemy.orm import Session
+    from .models import Classroom, LectureOccurrence
+
     git_commit = "unknown"
     try:
-        git_commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True).strip()
-    except Exception:
-        pass
+        git_commit = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        git_commit = "unknown"
     spec = selected_teacher(ROOT)
-    profile, _, tracking, role_id, role, preferred_device = Monitor.recorded_baseline(ROOT, profile_id="hybrid_g3")
+    profile, _, tracking, role_id, role, preferred_device = Monitor.recorded_baseline(ROOT, profile_id=DEFAULT_RECORDED_PROFILE)
+    now = datetime.now(timezone.utc)
+    with Session(get_engine()) as db:
+        configured = db.scalar(select(func.count()).select_from(Classroom).where(Classroom.camera_stream_url.is_not(None)))
+        upcoming = db.scalar(select(func.count()).select_from(LectureOccurrence).where(
+            LectureOccurrence.scheduled_start_at > now, LectureOccurrence.scheduled_start_at <= now + timedelta(hours=24),
+            LectureOccurrence.lecture_status != "cancelled",
+        ))
+    camera = live_feed.status()
+    disk = shutil.disk_usage(ROOT)
     return {
         "git_commit": git_commit,
         "env": os.getenv("CLASSPULSE_ENV", "development"),
@@ -725,6 +744,11 @@ def system_info(_auth: AuthContext = Depends(require_admin)):
         "artifacts_dir": str((ROOT / "private-data" / "outputs").resolve()),
         "model_profile": profile.identifier,
         "role_mode": role.mode,
+        "operations": {
+            "configured_cameras": configured or 0, "camera_connection_state": camera["connection_state"],
+            "monitoring_session_id": camera["session_id"], "scheduled_occurrence_id": scheduled_monitor.active_occurrence_id,
+            "upcoming_24h": upcoming or 0, "free_bytes": disk.free, "upload_min_free_bytes": MIN_FREE_BYTES,
+        },
         "e02_model": {"version": spec.version, "sha256": spec.sha256, "checkpoint": str(spec.checkpoint)},
         "inference": {
             "imgsz": profile.image_size,
@@ -1094,8 +1118,6 @@ def evidence_frame_file(session_id: str, filename: str, _auth: AuthContext = Dep
     if not re.fullmatch(r"[A-Za-z0-9._-]+\.jpg", filename) or not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
         raise HTTPException(404, "Evidence not found")
     ev_path = Path("data") / "evidence" / session_id / filename
-    if not ev_path.is_file():
-        ev_path = report_path(session_id, "json").parent / filename
-    if not ev_path.is_file():
-        raise HTTPException(404, "Evidence not found")
+    if not ev_path.is_file() or ev_path.is_symlink() or ev_path.parent.is_symlink():
+        return report_evidence(session_id, filename, _auth)
     return FileResponse(ev_path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})

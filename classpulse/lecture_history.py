@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 from datetime import date, datetime, timezone
 import io
+import shutil
 from typing import Any
 import uuid
 from xml.sax.saxutils import escape
@@ -11,9 +12,10 @@ from xml.sax.saxutils import escape
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .core.config import MIN_FREE_BYTES, ROOT
 from .database import get_engine
 from .exception_reports import _report_dict
-from .models import Classroom, ExceptionReport, LectureEvent, LectureOccurrence
+from .models import AnalysisSession, Classroom, ExceptionReport, LectureEvent, LectureOccurrence
 from .punctuality import _event_dict
 
 
@@ -22,6 +24,8 @@ def _uuid(val: str | uuid.UUID) -> uuid.UUID:
 
 
 def _classify_occurrence(occ: LectureOccurrence, exceptions: list[dict[str, Any]], now: datetime) -> tuple[str, str]:
+    if occ.lecture_status == "cancelled":
+        return "cancelled", "Cancelled"
     if occ.lecture_status in {"unattended_cutoff"}:
         bucket = "missed"
     elif occ.lecture_status in {"no_data", "uncertain_role"}:
@@ -33,7 +37,9 @@ def _classify_occurrence(occ: LectureOccurrence, exceptions: list[dict[str, Any]
     else:
         bucket = "completed"
 
-    if exceptions:
+    if any(report.get("violation_code") != "class_start_status"
+           and (report.get("payload") or {}).get("status") not in {"RETURNED_BEFORE_END", "TEMPORARY_ABSENCE_RETURNED"}
+           and report.get("review_status") != "dismissed" for report in exceptions):
         badge = "Provisional violation"
     elif occ.lecture_status in {"no_data", "uncertain_role", "scheduled", "awaiting_arrival"} or occ.criterion_75_status == "PENDING / UNCERTAIN":
         badge = "Insufficient evidence"
@@ -69,13 +75,15 @@ class LectureHistoryRepository:
             if cid is not None:
                 q = q.where(LectureOccurrence.classroom_id == cid)
             occurrences = list(db.scalars(q))
-
-            all_events = list(db.scalars(select(LectureEvent).order_by(LectureEvent.event_at.asc())))
+            occurrence_ids = [occ.id for occ in occurrences]
+            all_events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id.in_(occurrence_ids))
+                                         .order_by(LectureEvent.event_at.asc())))
             events_by_occ: dict[uuid.UUID, list[dict[str, Any]]] = {}
             for ev in all_events:
                 events_by_occ.setdefault(ev.lecture_occurrence_id, []).append(_event_dict(ev))
 
-            all_reps = list(db.scalars(select(ExceptionReport).order_by(ExceptionReport.created_at.asc())))
+            all_reps = list(db.scalars(select(ExceptionReport).where(ExceptionReport.lecture_occurrence_id.in_(occurrence_ids))
+                                       .order_by(ExceptionReport.created_at.asc())))
             reps_by_occ: dict[uuid.UUID, list[dict[str, Any]]] = {}
             for rep in all_reps:
                 reps_by_occ.setdefault(rep.lecture_occurrence_id, []).append(_report_dict(rep))
@@ -183,43 +191,67 @@ class LectureHistoryRepository:
         raise ValueError("Unsupported format; use csv or pdf.")
 
     def list_notifications(self, limit: int = 15) -> list[dict[str, Any]]:
+        per_source = max(1, limit // 3)
         with Session(self.engine) as db:
             reps = list(
                 db.scalars(
                     select(ExceptionReport)
-                    .where(ExceptionReport.review_status == "pending_review")
+                    .where(ExceptionReport.review_status == "pending_review",
+                           ExceptionReport.violation_code != "class_start_status")
                     .order_by(ExceptionReport.updated_at.desc())
-                    .limit(limit)
+                    .limit(per_source)
                 )
             )
             cam_errs = list(
                 db.scalars(
                     select(LectureEvent)
-                    .where(LectureEvent.event_type == "camera_no_data")
+                    .where(LectureEvent.event_type.in_(("camera_no_data", "camera_reconnected", "return")))
                     .order_by(LectureEvent.event_at.desc())
-                    .limit(limit)
+                    .limit(per_source)
                 )
             )
-            rooms = {r.id: r.room_code for r in db.scalars(select(Classroom))}
-            occs = {o.id: o for o in db.scalars(select(LectureOccurrence))}
+            failed = list(db.scalars(select(AnalysisSession)
+                                     .where(AnalysisSession.lifecycle_status == "FAILED", AnalysisSession.completed_at.is_not(None))
+                                     .order_by(AnalysisSession.completed_at.desc()).limit(per_source)))
+            occ_ids = {event.lecture_occurrence_id for event in cam_errs}
+            occs = {o.id: o for o in db.scalars(select(LectureOccurrence).where(LectureOccurrence.id.in_(occ_ids)))}
+            room_ids = {o.classroom_id for o in occs.values()}
+            rooms = {r.id: r.room_code for r in db.scalars(select(Classroom).where(Classroom.id.in_(room_ids)))}
             notes: list[dict[str, Any]] = []
             for rep in reps:
+                payload = rep.payload_json or {}
+                lifecycle = payload.get("lifecycle")
+                status = (payload.get("status") or rep.violation_code).replace("_", " ").lower()
                 notes.append({
                     "kind": "exception",
                     "id": str(rep.id),
-                    "title": f"{rep.report_type}: {rep.violation_code.replace('_', ' ')}",
+                    "title": f"{rep.report_type}: {status}",
                     "detail": f"{rep.room_code} · {rep.subject} ({rep.assigned_faculty})",
                     "at": (rep.updated_at or rep.created_at).isoformat(),
+                    "lifecycle": lifecycle,
                 })
             for ev in cam_errs:
                 occ = occs.get(ev.lecture_occurrence_id)
                 rc = rooms.get(occ.classroom_id) if occ else "Camera"
                 notes.append({
-                    "kind": "camera_failure",
+                    "kind": "camera_failure" if ev.event_type == "camera_no_data" else ev.event_type,
                     "id": str(ev.id),
-                    "title": "Camera no-data / interruption",
+                    "title": {"camera_no_data": "Camera interrupted", "camera_reconnected": "Camera reconnected",
+                              "return": "Teacher role returned"}[ev.event_type],
                     "detail": f"{rc} · {occ.subject if occ else ''} — {ev.detail or ''}",
                     "at": ev.event_at.isoformat(),
                 })
+            for job in failed:
+                if job.completed_at:
+                    stage = str((job.snapshot or {}).get("failure_stage") or "analysis")
+                    notes.append({
+                        "kind": "failed_analysis", "id": str(job.id),
+                        "title": "Report generation failed" if stage.startswith("report_") else "Monitoring job failed",
+                        "detail": stage.replace("_", " "), "at": job.completed_at.isoformat(),
+                    })
             notes.sort(key=lambda x: x["at"], reverse=True)
-            return notes[:limit]
+            result = notes[:limit]
+            if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES:
+                result = [{"kind": "storage_warning", "id": "upload-storage-reserve", "title": "Low available storage",
+                           "detail": "New uploads may be rejected by the disk reserve.", "severity": "warning"}] + result
+            return result[:limit]

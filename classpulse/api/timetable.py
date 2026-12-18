@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ..auth import AuthContext, record_audit, require_admin
+from ..auth import AuthContext, record_audit, require_admin, require_recent_auth, require_super_admin
 
 from ..bulk_import import (
     TIMETABLE_TEMPLATE_HEADERS,
@@ -17,8 +17,24 @@ from ..bulk_import import (
     preview_timetable_import,
 )
 from ..classroom_timetable import TimetableRepository
+from ..core.config import ROOT, load_classpulse_config
+from ..monitoring_policy import MonitoringPolicy, policy_revisions, update_policy
 
 router = APIRouter(dependencies=[Depends(require_admin)])
+
+
+@router.get("/api/timetable/policy")
+def get_monitoring_policy():
+    revisions = policy_revisions(ROOT)
+    if revisions:
+        return revisions[-1]
+    return {"revision": 0, "policy": MonitoringPolicy.from_legacy_config(load_classpulse_config()).model_dump()}
+
+
+@router.put("/api/timetable/policy")
+def put_monitoring_policy(policy: MonitoringPolicy, auth: AuthContext = Depends(require_super_admin)):
+    require_recent_auth(auth)
+    return update_policy(ROOT, policy, auth.user.admin_id)
 
 
 def _punctuality():
@@ -43,9 +59,18 @@ class OccurrenceCreateRequest(BaseModel):
     occurrence_date: str
 
 
+class OccurrenceAssignmentRequest(BaseModel):
+    cancelled: bool = False
+    substitute: str | None = Field(default=None, min_length=1, max_length=160)
+    reason: str = Field(min_length=1, max_length=500)
+
+
 @router.get("/api/timetable/schedules")
-def list_schedules():
-    return {"schedules": TimetableRepository().list_schedules()}
+def list_schedules(classroom_id: str | None = None):
+    try:
+        return {"schedules": TimetableRepository().list_schedules(classroom_id)}
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid classroom ID") from exc
 
 
 @router.post("/api/timetable/schedules", status_code=201)
@@ -86,8 +111,11 @@ def delete_schedule(schedule_id: str, auth: AuthContext = Depends(require_admin)
 
 
 @router.get("/api/timetable/occurrences")
-def list_occurrences():
-    return {"occurrences": TimetableRepository().list_occurrences()}
+def list_occurrences(classroom_id: str | None = None):
+    try:
+        return {"occurrences": TimetableRepository().list_occurrences(classroom_id)}
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid classroom ID") from exc
 
 
 @router.post("/api/timetable/occurrences", status_code=201)
@@ -125,12 +153,31 @@ def occurrence_status(occurrence_id: str):
     return st
 
 
+@router.put("/api/timetable/occurrences/{occurrence_id}/assignment")
+def update_occurrence_assignment(occurrence_id: str, body: OccurrenceAssignmentRequest,
+                                 auth: AuthContext = Depends(require_admin)):
+    reason, substitute = body.reason.strip(), (body.substitute or "").strip()
+    if not reason or body.cancelled == bool(substitute):
+        raise HTTPException(422, "Provide a reason and choose cancellation or substitution")
+    try:
+        return TimetableRepository().reschedule_assignment(
+            occurrence_id, cancelled=body.cancelled, substitute=substitute or None, reason=reason,
+            actor=auth.user.admin_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, "Lecture occurrence not found") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/api/timetable/occurrences/{occurrence_id}/finalize")
 def finalize_occurrence(occurrence_id: str):
     try:
         return _punctuality().finalize_occurrence(occurrence_id)
     except KeyError as exc:
         raise HTTPException(404, "Lecture occurrence not found") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/api/timetable/import/template.{extension}")

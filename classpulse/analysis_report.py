@@ -281,10 +281,11 @@ def generate_report(
         ["Device", str(mod.get("actual_device") or "—"), "Inference Speed", f"{perf.get('inference_fps', '—')} FPS"],
     ]
     if isinstance(lecture_punctuality, dict):
-        summary_rows.append(["Start Status", str(lecture_punctuality.get("start_status") or "—"), "75% Criterion", str(lecture_punctuality.get("criterion_75_status") or "—")])
+        summary_rows.append(["Start Status", str(lecture_punctuality.get("canonical_start_status") or lecture_punctuality.get("start_status") or "—"),
+                             "75% Criterion", str(lecture_punctuality.get("criterion_75_status") or "—")])
         late = lecture_punctuality.get("minutes_late")
         early = lecture_punctuality.get("minutes_early")
-        summary_rows.append(["End Status", str(lecture_punctuality.get("end_status") or "—"),
+        summary_rows.append(["End Status", str(lecture_punctuality.get("canonical_end_status") or lecture_punctuality.get("end_status") or "—"),
                              "Minutes Late", str(late) if late is not None else "—"])
         summary_rows.append(["Minutes Early", str(early) if early is not None else "—",
                              "Scheduled Presence", f"{lecture_punctuality['present_seconds']:.1f}s"])

@@ -23,7 +23,7 @@ class _MockLiveFeed:
         self.started_args = (sid, kwargs)
         return {"active": True}
 
-    def stop(self, sid: str):
+    def stop(self, sid: str, **kwargs):
         self.active = False
         self.stopped_sid = sid
         return {"lifecycle": "COMPLETED"}

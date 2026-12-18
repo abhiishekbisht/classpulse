@@ -105,10 +105,10 @@ function bindTopbarEvents() {
           <div style="padding:12px;border-radius:var(--radius-md);border:1px solid var(--border-subtle);background:var(--bg-inset);margin-bottom:10px;display:grid;gap:6px;">
             <div style="display:flex;justify-content:space-between;gap:8px;">
               <strong style="font-size:0.88rem;">${escapeHtml(n.title || n.event_type || "Alert")}</strong>
-              ${statusBadgeHtml(n.severity || n.status || "warning")}
+              ${statusBadgeHtml(n.severity || n.lifecycle || n.status || "warning")}
             </div>
-            <p style="font-size:0.82rem;color:var(--text-secondary);margin:0;">${escapeHtml(n.message || n.summary || "Review required in Reports.")}</p>
-            <span class="num" style="font-size:0.75rem;color:var(--muted);">${escapeHtml(formatDateTime(n.created_at || n.timestamp))}</span>
+            <p style="font-size:0.82rem;color:var(--text-secondary);margin:0;">${escapeHtml(n.detail || n.message || n.summary || "Review required in Reports.")}</p>
+            <span class="num" style="font-size:0.75rem;color:var(--muted);">${escapeHtml(formatDateTime(n.at || n.created_at || n.timestamp))}</span>
           </div>`
         )
         .join("");
@@ -132,6 +132,7 @@ function bindTopbarEvents() {
     } catch {}
     const inf = sys?.inference || {};
     const e02 = sys?.e02_model || {};
+    const ops = sys?.operations;
     document.getElementById("cp-about-body").innerHTML = `
       <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Build / Git Commit</span><span class="mono">${escapeHtml(sys?.git_commit || "—")} (${escapeHtml(sys?.env || "development")})</span></div>
       <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Vision Pipeline</span><span class="mono">${escapeHtml(sys?.model_profile || h.profile || "hybrid_g3")} (${escapeHtml(sys?.role_mode || h.role_mode || "adaptive_v3")}) · E02 + YOLO11n + ByteTrack</span></div>
@@ -139,6 +140,9 @@ function bindTopbarEvents() {
       <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Model SHA-256</span><span class="mono" style="font-size:0.72rem;">${escapeHtml(String(e02.sha256 || h.checkpoint_sha256 || "").slice(0, 16))}…</span></div>
       <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Inference Config</span><span class="mono">${escapeHtml(String(inf.imgsz || 640))}px · ${escapeHtml(String(inf.sampling_fps || 5))} FPS · NMS ${escapeHtml(String(inf.nms_iou ?? 0.5))} · ${escapeHtml(String(inf.device || h.requested_device || "mps"))}</span></div>
       <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Database</span><span class="mono">${escapeHtml(sys?.database || h.database || "PostgreSQL")} (${escapeHtml(h.database_status || "unknown")})</span></div>
+      ${ops ? `<div>Camera connection ${escapeHtml(ops.camera_connection_state)} · ${ops.configured_cameras} configured</div>
+      <div>${ops.scheduled_occurrence_id ? "Scheduled monitoring active" : "No active scheduled monitoring"} · ${ops.upcoming_24h} lectures in the next 24 hours</div>
+      <div>${(ops.free_bytes / 2 ** 30).toFixed(1)} GiB free · ${(ops.upload_min_free_bytes / 2 ** 30).toFixed(1)} GiB upload reserve</div>` : ""}
       <p style="font-size:0.82rem;color:var(--muted);margin-top:6px;line-height:1.5;">
         Model detections and punctuality flags are provisional observations requiring authorized human review. Timetable faculty names are metadata only and do not represent biometric or facial identity verification.
       </p>

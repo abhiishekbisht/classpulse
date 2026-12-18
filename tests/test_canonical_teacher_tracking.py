@@ -7,13 +7,28 @@ import pytest
 
 from classpulse.detectors import Frame, Prediction, SyntheticDetector
 from classpulse.fusion import Fusion
-from classpulse.intelligence import RoleIntelligenceConfig
+from classpulse.intelligence import CandidateEvidence, RoleIntelligenceConfig, TeacherIntelligence
 from classpulse.session import Session
 from classpulse.tracking import Detection, TrackManager, TrackingConfig, UltralyticsByteTrackAdapter
 
 TEACHER = (10, 20, 50, 100)
 STUDENT = (160, 20, 200, 100)
 
+
+def test_fresh_distant_candidate_fragments_delay_uncalibrated_foreground_acquisition():
+    config = RoleIntelligenceConfig(mode="adaptive_v3", confirmation_span_seconds=.6, evidence_bin_seconds=.2,
+                                    freshness_seconds=1.2, perspective_ambiguity=True)
+    selector = TeacherIntelligence(config=config)
+    for i, t in enumerate((0., .2, .4)):
+        evidence = [CandidateEvidence("near", t, .68, box_height_fraction=.32)]
+        if i < 2:
+            evidence.append(CandidateEvidence(f"far-{i}", t, .62, box_height_fraction=.12))
+        selector.update(t, evidence)
+    decision = selector.update(.6, [CandidateEvidence("near", .6, .68, box_height_fraction=.32)])
+    assert decision.track_id is None
+    assert decision.reason == "competing_candidate_at_different_scale"
+    acquired = selector.update(1.6, [CandidateEvidence("near", 1.6, .68, box_height_fraction=.32)])
+    assert acquired.track_id == "near"
 
 def physical(t, box=TEACHER, score=.89, backend=None, epoch=0):
     return Detection(t, box, 0.0, backend, role="person", role_eligible=False,

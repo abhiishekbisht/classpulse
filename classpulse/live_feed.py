@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from ipaddress import ip_address, ip_network
 from math import isfinite
 import logging
 import os
@@ -27,7 +28,7 @@ ALLOWED_STREAM_SCHEMES = {"rtsp", "rtsps", "rtmp", "http", "https"}
 logger = logging.getLogger(__name__)
 
 
-def sanitize_stream_url(url: str) -> str:
+def sanitize_stream_url(url: str, *, include_query: bool = True) -> str:
     """Strip embedded username/password credentials from stream URLs before logging or storing."""
     raw = (url or "").strip()
     if not raw:
@@ -43,7 +44,7 @@ def sanitize_stream_url(url: str) -> str:
         netloc = f"***@{host}{port}"
     else:
         netloc = f"{host}{port}"
-    return urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, ""))
+    return urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query if include_query else "", ""))
 
 
 def validate_stream_url(url: str) -> str:
@@ -53,6 +54,18 @@ def validate_stream_url(url: str) -> str:
     parsed = urlparse(raw)
     if parsed.scheme.lower() not in ALLOWED_STREAM_SCHEMES or not parsed.hostname:
         raise ValueError("Unsupported stream URL. Use rtsp://, rtsps://, rtmp://, http://, or https://.")
+    networks = os.getenv("CLASSPULSE_CAMERA_NETWORKS", "").strip()
+    production = os.getenv("CLASSPULSE_ENV", "development").lower() == "production"
+    if production or networks:
+        try:
+            target = ip_address(parsed.hostname)
+            allowed = tuple(ip_network(item.strip()) for item in networks.split(",") if item.strip())
+        except ValueError as exc:
+            raise ValueError("Camera access requires a numeric address in a configured camera network.") from exc
+        if not any(target in network for network in allowed):
+            raise ValueError("Camera address is outside the configured camera networks.")
+        if parsed.scheme.lower() not in {"rtsp", "rtsps", "rtmp"}:
+            raise ValueError("Configured camera networks support RTSP, RTSPS and RTMP stream URLs.")
     return raw
 
 
@@ -60,18 +73,13 @@ def _open_capture(url: str) -> cv2.VideoCapture:
     os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;5000000|rw_timeout;5000000")
     # FFmpeg can include an unredacted camera URL in native connection errors.
     os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
-    cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+    timeouts = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000]
+    cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG, timeouts)
     if cap.isOpened():
-        for prop, val in (
-            (cv2.CAP_PROP_BUFFERSIZE, 1),
-            (getattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC", -1), 5000),
-            (getattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC", -1), 5000),
-        ):
-            if prop >= 0:
-                try:
-                    cap.set(prop, val)
-                except cv2.error as exc:
-                    logger.debug("capture_option_failed property=%s error_type=%s", prop, type(exc).__name__)
+        try:
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        except cv2.error as exc:
+            logger.debug("capture_buffer_option_failed error_type=%s", type(exc).__name__)
     return cap
 
 
@@ -137,7 +145,7 @@ class LiveFeedManager:
 
     def connect(self, stream_url: str) -> dict[str, Any]:
         validated = validate_stream_url(stream_url)
-        sanitized = sanitize_stream_url(validated).partition("?")[0]
+        sanitized = sanitize_stream_url(validated, include_query=False)
         with self._lock:
             if self._state.active:
                 raise RuntimeError("Stop active live feed analysis before reconnecting.")
@@ -173,11 +181,22 @@ class LiveFeedManager:
             self._state.last_error = None
             return self.status()
 
-    def start(self, identifier: str, *, stream_url: str | None = None, mode: str = "live", lecture_occurrence_id: str | None = None) -> dict[str, Any]:
+    def start(
+        self, identifier: str, *, stream_url: str | None = None, mode: str = "live",
+        lecture_occurrence_id: str | None = None, scheduled_at: datetime | None = None,
+    ) -> dict[str, Any]:
+        started = perf_counter()
         if stream_url:
             validated = validate_stream_url(stream_url)
             if not self.connected or self._stream_url != validated:
-                self.connect(validated)
+                try:
+                    self.connect(validated)
+                except ConnectionError:
+                    if scheduled_at is None:
+                        raise
+                    with self._lock:
+                        self._stream_url = validated
+                        self._state.connection_state = "reconnecting"
         with self._lock:
             if self._state.active:
                 raise RuntimeError("Live feed analysis is already running.")
@@ -197,6 +216,15 @@ class LiveFeedManager:
                 if not found:
                     raise ValueError("Selected lecture occurrence was not found.")
                 occ_d, cls_d = found
+                if occ_d.get("status") == "cancelled":
+                    raise ValueError("The selected lecture is cancelled")
+                assigned = cls_d.get("camera_stream_url")
+                if not assigned:
+                    raise ValueError("The scheduled classroom has no assigned stream")
+                configured, connected = urlparse(assigned), urlparse(self._stream_url)
+                if ((configured.scheme, configured.hostname, configured.port, configured.path, configured.params)
+                        != (connected.scheme, connected.hostname, connected.port, connected.path, connected.params)):
+                    raise ValueError("The connected stream differs from the classroom's assigned camera")
                 classroom_id = occ_d["classroom_id"]
                 if cls_d.get("calibration"):
                     geometry = CameraCalibration.from_dict(cls_d["calibration"])
@@ -211,15 +239,37 @@ class LiveFeedManager:
                     "scheduled_end_at": occ_d["scheduled_end_at"],
                 }
             self._presence = LivePresenceLedger()
-            self._schedule_offset = ((datetime.now(timezone.utc) -
+            wall_now = scheduled_at or datetime.now(timezone.utc)
+            if scheduled_at is None:
+                started = perf_counter()
+            self._schedule_offset = ((wall_now -
                                       datetime.fromisoformat(lecture_context["scheduled_start_at"])).total_seconds()
                                      if lecture_context else 0.)
             self._schedule_synced = -1.
             self._schedule_event = None
+            from .punctuality import LecturePunctualityEngine
+            self._punctuality = LecturePunctualityEngine() if lecture_context else None
             persist(lambda: repo.create_analysis(
                 identifier, None, model_profile="hybrid_g", source_type="live_feed",
                 classroom_id=classroom_id, lecture_occurrence_id=lecture_occurrence_id,
             ), session_id=identifier, stage="session_registration")
+            previous = repo.analysis_snapshot(identifier) if scheduled_at is not None else None
+            elapsed = 0.
+            self._next_sequence = 0
+            if previous:
+                if previous.get("lifecycle") != "RUNNING":
+                    raise RuntimeError("This scheduled monitoring job has already finished")
+                if previous.get("lecture_context") != lecture_context:
+                    raise ValueError("A changed lecture needs a new monitoring job")
+                count, self._next_sequence, last_sample = repo.observation_checkpoint(identifier)
+                checkpoint = float(previous["elapsed"])
+                elapsed = max(checkpoint + .001, last_sample + .001,
+                              self._schedule_offset - float(previous["schedule_offset_seconds"]))
+                if previous.get("presence_ledger"):
+                    self._presence.restore(previous["presence_ledger"], checkpoint)
+                self._schedule_offset = float(previous["schedule_offset_seconds"])
+                previous.update(observation_count=count, presence_ledger=self._presence.snapshot(elapsed),
+                                elapsed=elapsed, duration=elapsed)
             snapshot = {
                 "session_id": identifier,
                 "source_id": None,
@@ -227,9 +277,10 @@ class LiveFeedManager:
                 "sanitized_url": sanitized,
                 "lecture_context": lecture_context,
                 "schedule_offset_seconds": self._schedule_offset,
-                "connection_state": "connected",
+                "connection_state": self._state.connection_state,
                 "reconnect_attempts": 0,
                 "lifecycle": "RUNNING",
+                "scheduled_monitoring": scheduled_at is not None,
                 "duration": 0.0,
                 "elapsed": 0.0,
                 "frame_width": self._state.width,
@@ -250,15 +301,16 @@ class LiveFeedManager:
                     "dropped_preview_frames": 0,
                 },
             }
+            if previous:
+                snapshot = dict(previous, connection_state=self._state.connection_state)
             self._snapshot = snapshot
             try:
                 self._engine.start(device="mps", camera_label=sanitized,
                                    classroom_context=bool(lecture_context), geometry=geometry)
-                self._capture_started_at = perf_counter()
+                self._capture_started_at = started - elapsed
                 persist(lambda: repo.save_snapshot(snapshot), session_id=identifier, stage="session_persistence")
                 self._state.active = True
                 self._state.session_id = identifier
-                self._state.connection_state = "connected"
                 self._state.reconnect_attempts = 0
                 self._state.last_error = None
                 self._worker = threading.Thread(target=self._run_loop, args=(identifier, channel), daemon=True)
@@ -273,13 +325,13 @@ class LiveFeedManager:
             return self.status()
 
     def _sync_lecture(self, identifier, elapsed, ledger, *, final=False):
-        if not self._snapshot or not self._snapshot.get("lecture_context"):
+        if not self._punctuality or not self._snapshot or not self._snapshot.get("lecture_context"):
             return
+        engine = self._punctuality
         event = ledger["arrival_at"], ledger["departures"]
         if final or elapsed - self._schedule_synced >= 1 or event != self._schedule_event:
-            from .punctuality import LecturePunctualityEngine
             occurrence_id = self._snapshot["lecture_context"]["occurrence_id"]
-            persist(lambda: LecturePunctualityEngine().sync_presence(
+            persist(lambda: engine.sync_presence(
                 occurrence_id, identifier, ledger, elapsed, offset=self._schedule_offset, final=final,
             ), session_id=identifier, stage="scheduled_punctuality")
             self._schedule_synced, self._schedule_event = elapsed, event
@@ -316,7 +368,7 @@ class LiveFeedManager:
     def _run_loop(self, identifier: str, channel: PreviewChannel) -> None:
         repo = StudioRepository()
         started_at = self._capture_started_at
-        seq = 0
+        seq = self._next_sequence
         sample_interval = 0.2  # 5 FPS target
         backoff = 1.0
         try:
@@ -436,7 +488,8 @@ class LiveFeedManager:
         except PipelineFailure as persist_error:
             log_failure(identifier, "failed_status_persistence", persist_error)
 
-    def stop(self, identifier: str | None = None) -> dict[str, Any] | None:
+    def stop(self, identifier: str | None = None, *, suspend: bool = False,
+             finalized_at: datetime | None = None) -> dict[str, Any] | None:
         with self._lock:
             if identifier is not None and self._state.session_id != identifier:
                 raise KeyError("Live feed session is not active")
@@ -454,7 +507,7 @@ class LiveFeedManager:
 
         with self._lock:
             snapshot = dict(self._snapshot) if self._snapshot else None
-        if active_id and snapshot and snapshot.get("lifecycle") != "FAILED":
+        if active_id and snapshot and not suspend and snapshot.get("lifecycle") != "FAILED":
             try:
                 elapsed = snapshot["elapsed"]
                 ledger = self._presence.snapshot(elapsed)
@@ -462,7 +515,8 @@ class LiveFeedManager:
                                 report_status="generating", report_ready=False,
                                 expected_observation_count=snapshot.get("observation_count", 0))
                 context = snapshot.get("lecture_context")
-                final = bool(context and datetime.now(timezone.utc) >= datetime.fromisoformat(context["scheduled_end_at"]))
+                final = bool(context and (finalized_at or datetime.now(timezone.utc))
+                             >= datetime.fromisoformat(context["scheduled_end_at"]))
                 snapshot["finalize_scheduled"] = final
                 staged = snapshot
                 persist(lambda: StudioRepository().save_snapshot(staged),

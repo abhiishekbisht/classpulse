@@ -1008,6 +1008,7 @@ class Session:
                             behavior_hint=beh_hint,
                             previously_confirmed=prev_conf,
                             seated_crowd_contrast=seated_contrast,
+                            box_height_fraction=min(1., (bottom - top) / height) if bottom > top else None,
                         )
                     )
                     if not valid_role_candidate:

@@ -45,3 +45,14 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m compileall -q classpulse
 # Full test suite (start RTSP fixture in another terminal first: bash scripts/rtsp_fixture.sh)
 CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 .venv/bin/python -m pytest -q
 ```
+
+## Production camera and monitoring configuration
+
+- Set `CLASSPULSE_ENV=production` and `CLASSPULSE_CAMERA_NETWORKS` to the approved camera CIDRs. Use numeric RTSP, RTSPS, or RTMP camera addresses in that scope. Keep camera credentials in the existing credential reference store. Apply an egress allowlist at the network boundary as well, including for redirects handled by the decoder.
+- Serve production over HTTPS through a local reverse proxy. Preserve WebSocket upgrades and streaming for Studio. Secure cookies stay enabled in production. Run one Uvicorn worker because the application owns a single camera/inference slot and a local scheduler lease.
+- Set the institutional timezone on timetable entries. Recurring schedules materialize when they become due in that timezone. Link the camera to the appropriate classroom and verify the assignment before the scheduled period.
+- Start and upgrade with the existing virtual environment and PostgreSQL backup procedure. Verify `/api/health`, an authenticated system dialog, and a local loopback camera session after startup. The scheduled worker resumes a still-active session from its durable snapshot and marks the interruption as No Data. Back up private report artifacts together with the database before a production upgrade. See [SECURITY.md](SECURITY.md).
+
+- A super-admin can change bounded punctuality settings under **Timetable → Monitoring policy** after recent authentication. Changes are stored with the administrator and timestamp in the private runtime policy file and apply to new captures. Back up that file with local runtime configuration.
+- To record a substitution or cancel a future lecture without deleting it, use `PUT /api/timetable/occurrences/{occurrence_id}/assignment` with a reason and either `substitute` or `cancelled: true`. The change is audited. A recurring occurrence can be materialized first when an individual date needs cancellation.
+- Preview retention under **Data & Storage Management** before authorizing cleanup. Verified published reports and evidence remain available. Exported observation CSVs remain the archive for pruned samples, even if Studio's live observation index no longer includes the old rows.

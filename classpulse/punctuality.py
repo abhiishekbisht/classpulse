@@ -15,9 +15,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from .calibration import CameraCalibration
+from .canonical_reports import CanonicalReportInputs, evaluate_class_start, evaluate_early_end
+from .core.config import load_classpulse_config
 from .database import get_engine
 from .exception_reports import ExceptionReportRepository
-from .models import Classroom, LectureEvent, LectureOccurrence
+from .models import AnalysisSession, Classroom, LectureEvent, LectureOccurrence
 from .pipeline_errors import log_failure, persist
 from .policy import Policy
 from .presence import VERSION, State, SUPPORTED, append_interval, interval_totals, official_seconds, project_intervals
@@ -75,7 +77,7 @@ def _occurrence_status_dict(occ: LectureOccurrence, room_code: str | None, event
     early_event = next((event for event in events if event.event_type == "early_end"), None)
     if occ.early_end_status == "ended_early" and early_event is not None:
         early_seconds = max(0., (occ.scheduled_end_at - early_event.event_at).total_seconds())
-    elif occ.early_end_status == "ended_on_time":
+    elif occ.early_end_status in {"ended_on_time", "returned_before_end"}:
         early_seconds = 0.
     return {
         "occurrence_id": str(occ.id),
@@ -107,6 +109,8 @@ def _occurrence_status_dict(occ: LectureOccurrence, room_code: str | None, event
         "early_end_status": occ.early_end_status,
         "start_status": (occ.status_summary or {}).get("start_status", occ.lecture_status),
         "end_status": occ.early_end_status,
+        "canonical_start_status": (occ.status_summary or {}).get("class_start_status"),
+        "canonical_end_status": (occ.status_summary or {}).get("canonical_end_status"),
         "inferred_seconds": (occ.status_summary or {}).get("inferred_seconds", 0.0),
         "status_summary": occ.status_summary or {},
         "events": [_event_dict(e) for e in events],
@@ -129,7 +133,22 @@ class LecturePunctualityEngine:
     """Evaluates lecture start, departure/return, early-end, and 75% presence rules with idempotent events."""
 
     def __init__(self, policy: Policy | None = None) -> None:
-        self.policy = policy or Policy()
+        cfg = load_classpulse_config()
+        punctuality = cfg["punctuality"]
+        self.policy = policy or Policy(
+            grace=punctuality["on_time_grace_min"] * 60,
+            attendance_deadline=punctuality["not_attended_after_min"] * 60,
+            end_grace=punctuality["early_end_cutoff_min"] * 60,
+            minimum_ratio=punctuality["presence_criterion"],
+        )
+        self.report_policy = {
+            "arrival_grace_seconds": self.policy.grace,
+            "arrival_window_seconds": self.policy.attendance_deadline,
+            "arrival_confirmation_seconds": cfg["presence"]["arrival_confirm_sec"],
+            "early_end_cutoff_seconds": self.policy.end_grace,
+            "departure_confirmation_seconds": cfg["presence"]["departure_confirm_sec"],
+            "presence_criterion": self.policy.minimum_ratio,
+        }
         self.engine = get_engine()
 
     @staticmethod
@@ -192,7 +211,7 @@ class LecturePunctualityEngine:
             start_sec = max(start_sec, intervals[-1]["end"])
         append_interval(intervals, start_sec, end_sec, "unknown" if state == "uncertain" else state)
 
-    def _update_ratios(self, occ: LectureOccurrence, now_ts: datetime) -> None:
+    def _update_ratios(self, occ: LectureOccurrence, now_ts: datetime, *, minimum_ratio: float | None = None) -> None:
         dur = max(1.0, (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds())
         present = float(occ.present_seconds or 0.0)
         absent = float(occ.absent_seconds or 0.0)
@@ -204,7 +223,8 @@ class LecturePunctualityEngine:
         upper = min(1.0, (present + uncertain + no_data + unobserved) / dur)
         occ.presence_ratio = round(ratio, 4)
         occ.presence_ratio_upper = round(upper, 4)
-        occ.criterion_75_status = "YES" if ratio >= self.policy.minimum_ratio else ("NO" if upper < self.policy.minimum_ratio else "PENDING / UNCERTAIN")
+        minimum = self.policy.minimum_ratio if minimum_ratio is None else minimum_ratio
+        occ.criterion_75_status = "YES" if ratio >= minimum else ("NO" if upper < minimum else "PENDING / UNCERTAIN")
 
     def _sync_exception_reports(
         self,
@@ -225,6 +245,10 @@ class LecturePunctualityEngine:
             presence_ratio=occ.presence_ratio,
             presence_ratio_upper=occ.presence_ratio_upper,
         )
+        if summary.get("canonical_evaluated_at"):
+            self._sync_canonical_reports(db, occ, room, summary, common)
+            self._sync_presence_exception(db, occ, summary, common)
+            return
         if occ.lecture_status == "late_start":
             ExceptionReportRepository.upsert_with_session(
                 db,
@@ -267,6 +291,11 @@ class LecturePunctualityEngine:
                     evidence_json={"departure_index": idx, "doorway_seen_at": summary.get("doorway_seen_at"), "return_at": dep.get("return_at")},
                     payload_json={"status": "Ended early" if ret_at is None else "Early departure (returned)", "minutes_early": round((occ.scheduled_end_at - dep_at).total_seconds() / 60.0, 2)},
                 )
+        self._sync_presence_exception(db, occ, summary, common)
+
+    def _sync_presence_exception(
+        self, db: Session, occ: LectureOccurrence, summary: dict[str, Any], common: ExceptionReportContext,
+    ) -> None:
         if occ.criterion_75_status == "NO" and summary.get("healthy_frames", 0) > 0:
             ExceptionReportRepository.upsert_with_session(
                 db,
@@ -278,6 +307,87 @@ class LecturePunctualityEngine:
                 confirmed_at=datetime.now(timezone.utc),
                 evidence_json={"present_seconds": occ.present_seconds, "absent_seconds": occ.absent_seconds, "uncertain_seconds": occ.uncertain_seconds, "no_data_seconds": occ.no_data_seconds},
                 payload_json={"status": "Presence below 75%", "presence_ratio": occ.presence_ratio, "presence_ratio_upper": occ.presence_ratio_upper},
+            )
+
+    def _sync_canonical_reports(
+        self, db: Session, occ: LectureOccurrence, room: Classroom | None,
+        summary: dict[str, Any], common: ExceptionReportContext,
+    ) -> None:
+        evaluated = datetime.fromisoformat(summary["canonical_evaluated_at"])
+        session_id = summary.get("presence_session_id")
+        sid = _uuid(session_id) if session_id else None
+        source = db.get(AnalysisSession, sid) if sid else None
+        def relative(value: datetime | None) -> float | None:
+            return (value - occ.scheduled_start_at).total_seconds() if value is not None else None
+
+        def stamp(seconds: float | None) -> datetime | None:
+            return occ.scheduled_start_at + timedelta(seconds=seconds) if seconds is not None else None
+
+        policy = summary.setdefault("policy_snapshot", dict(self.report_policy))
+        inputs = CanonicalReportInputs(
+            report_id=str(occ.id), scheduled_start=occ.scheduled_start_at,
+            scheduled_end=occ.scheduled_end_at, generated_at=evaluated, timeline=summary["intervals"], policy=policy,
+        )
+        provenance = {
+            "pipeline": source.model_profile if source else None,
+            "model_version": (source.snapshot or {}).get("model_version") if source else None,
+            "sha256": (source.snapshot or {}).get("model_sha256") if source else None,
+        }
+        prior_start = summary.get("class_start_status")
+        start = evaluate_class_start(
+            **inputs, estimated_arrival_s=relative(occ.first_observed_at),
+            confirmed_role_s=relative(occ.role_confirmed_at), arrival_confirmed_s=relative(occ.role_confirmed_at),
+            prior_status=summary.get("superseded_start_status") or prior_start,
+        )
+        end = evaluate_early_end(**inputs)
+        if prior_start == "NOT_ATTENDED_WITHIN_WINDOW" and start["status"] == "VERY_LATE_ARRIVAL":
+            summary["superseded_start_status"] = prior_start
+        summary.update(class_start_status=start["status"], canonical_end_status=end["status"])
+        occ.early_end_status = {
+            "ENDED_EARLY_DID_NOT_RETURN": "ended_early",
+            "RETURNED_BEFORE_END": "returned_before_end",
+            "ENDED_ON_TIME": "ended_on_time",
+            "PROVISIONAL_EARLY_DEPARTURE": "provisional_early_departure",
+            "INCOMPLETE_MONITORING": "needs_review",
+            "UNCERTAIN": "needs_review",
+        }.get(end["status"], "in_progress")
+        departures = summary.get("departures") or []
+        final_departure = stamp(end["final_departure_s"])
+        occ.final_departure_at = final_departure
+        if end["status"] == "ENDED_EARLY_DID_NOT_RETURN" and final_departure is not None:
+            self._emit_event_idempotent(db, occ.id, sid, "early_end", final_departure, confirmed_at=evaluated)
+
+        def payload(result: dict[str, Any]) -> dict[str, Any]:
+            return dict(canonical_evaluation=result, status=result["status"], lifecycle=result["lifecycle"],
+                        session_id=session_id, schedule_id=str(occ.schedule_id) if occ.schedule_id else None,
+                        timezone=occ.timezone, camera_label=room.camera_label if room else None,
+                        policy_snapshot=policy, model_provenance=provenance)
+
+        if start["status"] != "PENDING":
+            data = payload(start)
+            data.update(delay_seconds=start["actual_arrival_delay_s"],
+                        superseded_status=summary.get("superseded_start_status"))
+            violation = {
+                "LATE_START": "late_start", "VERY_LATE_ARRIVAL": "late_start",
+                "NOT_ATTENDED_WITHIN_WINDOW": "unattended_lecture",
+            }.get(start["status"], "class_start_status")
+            ExceptionReportRepository.upsert_with_session(
+                db, **common, report_key="canonical_class_start",
+                report_type="Class Start Report", violation_code=violation, payload_json=data,
+                observed_at=stamp(start["estimated_arrival_s"]), confirmed_at=occ.role_confirmed_at,
+                return_at=occ.subsequent_arrival_at,
+            )
+        if departures or end["temporary_absences"] or end["suspected_departure_s"] is not None:
+            last_departure = departures[-1] if departures else {}
+            observed = final_departure or stamp(end["suspected_departure_s"])
+            if observed is None and last_departure.get("at"):
+                observed = datetime.fromisoformat(last_departure["at"])
+            ExceptionReportRepository.upsert_with_session(
+                db, **common, report_key="canonical_early_end",
+                report_type="Early End Report", violation_code="early_departure",
+                payload_json=payload(end), observed_at=observed,
+                confirmed_at=evaluated if final_departure is not None else None,
+                return_at=stamp(end["last_return_s"]),
             )
 
     def record_observation(
@@ -550,7 +660,9 @@ class LecturePunctualityEngine:
                 return _occurrence_status_dict(occ, room.room_code if room else None, events)
             duration = (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds()
             until = duration if final else min(duration, max(0., elapsed + offset))
+            policy = summary.setdefault("policy_snapshot", dict(self.report_policy))
             timeline = project_intervals(ledger["intervals"], until, offset=offset)
+            previous_intervals = summary.get("intervals") or []
             totals = interval_totals(timeline)
             present = official_seconds(totals)
             summary.update(
@@ -563,7 +675,17 @@ class LecturePunctualityEngine:
             occ.uncertain_seconds, occ.no_data_seconds = totals["unknown"], totals["no_data"]
             def clock(seconds):
                 return occ.scheduled_start_at.astimezone(timezone.utc) + timedelta(seconds=seconds)
-            deadline = min(duration, self.policy.attendance_deadline)
+            if not final and timeline and timeline[-1]["state"] == "no_data":
+                gap_start = timeline[-1]["start"]
+                if until - gap_start >= 2.5:
+                    self._emit_event_idempotent(db, oid, sid, "camera_no_data", clock(gap_start),
+                                                event_key=f"camera_no_data:{gap_start:.3f}")
+            elif (not final and timeline and previous_intervals and previous_intervals[-1]["state"] == "no_data"
+                    and previous_intervals[-1]["end"] - previous_intervals[-1]["start"] >= 2.5):
+                gap = previous_intervals[-1]
+                self._emit_event_idempotent(db, oid, sid, "camera_reconnected", clock(timeline[-1]["start"]),
+                                            event_key=f"camera_reconnected:{gap['start']:.3f}")
+            deadline = min(duration, policy["arrival_window_seconds"])
             cutoff = interval_totals(project_intervals(timeline, deadline))
             unattended = until >= deadline and abs(cutoff["absent"] - deadline) <= 1e-6
             source_arrival = ledger.get("arrival_at")
@@ -581,9 +703,9 @@ class LecturePunctualityEngine:
                 occ.delay_seconds = delay
                 for kind, stamp in (("first_observation", arrived), ("role_confirmed", confirmed)):
                     self._emit_event_idempotent(db, oid, sid, kind, stamp, confirmed_at=confirmed, delay_seconds=delay)
-                if delay <= self.policy.grace:
+                if delay <= policy["arrival_grace_seconds"]:
                     status = "on_time"
-                elif delay <= self.policy.attendance_deadline:
+                elif delay <= policy["arrival_window_seconds"]:
                     status = "late_start"
                 elif unattended or occ.lecture_status in {"unattended_cutoff", "late_arrival_after_cutoff"}:
                     status = "late_arrival_after_cutoff"
@@ -634,30 +756,15 @@ class LecturePunctualityEngine:
                     self._emit_event_idempotent(db, oid, sid, "return", returned, event_key=f"return:{key}",
                                                 confirmed_at=returned_confirmed)
             summary["departures"] = departures
-            occ.final_departure_at = (datetime.fromisoformat(departures[-1]["at"])
-                                      if departures and not departures[-1]["return_at"] else None)
-            early = next((dep for dep in departures
-                          if (occ.scheduled_end_at - datetime.fromisoformat(dep["at"])).total_seconds()
-                          > self.policy.end_grace), None)
-            if early:
-                occ.early_end_status = "ended_early"
-                self._emit_event_idempotent(
-                    db, oid, sid, "early_end", datetime.fromisoformat(early["at"]),
-                    confirmed_at=datetime.fromisoformat(early["confirmed_at"]),
-                )
-            elif final:
-                threshold = max(0., duration - self.policy.end_grace)
-                occ.early_end_status = ("ended_on_time" if any(
-                    span["end"] >= threshold and State(span["state"]) in SUPPORTED for span in timeline
-                ) else "needs_review")
-            self._update_ratios(occ, clock(until))
+            summary["canonical_evaluated_at"] = clock(until).isoformat()
+            self._update_ratios(occ, clock(until), minimum_ratio=policy["presence_criterion"])
             if not final and until < duration and occ.criterion_75_status != "YES":
                 occ.criterion_75_status = "PENDING / UNCERTAIN"
             if final:
                 self._emit_event_idempotent(db, oid, sid, "lecture_ended", occ.scheduled_end_at,
                                             confirmed_at=datetime.now(timezone.utc))
-            occ.status_summary = summary
             self._sync_exception_reports(db, occ, room, summary)
+            occ.status_summary = summary
             events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at)))
             return _occurrence_status_dict(occ, room.room_code if room else None, events)
 
@@ -666,25 +773,28 @@ class LecturePunctualityEngine:
         sid = _uuid(session_id) if session_id else None
         fin_ts = (finalized_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
         with Session(self.engine) as db, db.begin():
-            occ = db.get(LectureOccurrence, oid)
+            occ = db.get(LectureOccurrence, oid, with_for_update=True)
             if not occ:
                 raise KeyError(occurrence_id)
             room = db.get(Classroom, occ.classroom_id)
             if (occ.status_summary or {}).get("finalized"):
                 events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at)))
                 return _occurrence_status_dict(occ, room.room_code if room else None, events)
+            if fin_ts < occ.scheduled_end_at:
+                raise ValueError("The scheduled lecture is still in progress")
             dur = max(1.0, (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds())
             summary = dict(occ.status_summary or {})
             if summary.get("presence_version") == VERSION:
                 timeline = project_intervals(summary["intervals"], dur)
-                summary.update(intervals=timeline, finalized=True)
+                summary.update(intervals=timeline, finalized=True, canonical_evaluated_at=occ.scheduled_end_at.isoformat())
                 occ.no_data_seconds = interval_totals(timeline)["no_data"]
                 if not occ.early_end_status:
                     occ.early_end_status = "needs_review"
-                occ.status_summary = summary
-                self._update_ratios(occ, occ.scheduled_end_at)
+                self._update_ratios(occ, occ.scheduled_end_at,
+                                    minimum_ratio=(summary.get("policy_snapshot") or {}).get("presence_criterion"))
                 self._emit_event_idempotent(db, oid, sid, "lecture_ended", occ.scheduled_end_at, confirmed_at=fin_ts)
                 self._sync_exception_reports(db, occ, room, summary)
+                occ.status_summary = summary
                 events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at)))
                 return _occurrence_status_dict(occ, room.room_code if room else None, events)
             self._update_ratios(occ, max(fin_ts, occ.scheduled_end_at))
@@ -736,6 +846,7 @@ class ScheduledLectureMonitor:
         monitor: Any,
         poll_interval_seconds: float = 15.0,
         now_fn: Callable[[], datetime] | None = None,
+        transition_lock=None,
     ) -> None:
         self.live_feed = live_feed
         self.webcam = webcam
@@ -744,10 +855,12 @@ class ScheduledLectureMonitor:
         self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
         self.engine = get_engine()
         self.punctuality = LecturePunctualityEngine()
+        self.transition_lock = transition_lock or threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.active_occurrence_id: str | None = None
         self.active_session_id: str | None = None
+        self._materialized_minute: datetime | None = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -762,58 +875,98 @@ class ScheduledLectureMonitor:
             self._thread.join(timeout=3.0)
 
     def tick(self) -> None:
-        now = self.now_fn()
+        with self.transition_lock:
+            self._tick(self.now_fn())
+
+    def _tick(self, now: datetime) -> None:
         if self.active_occurrence_id and self.active_session_id:
+            occurrence_id, session_id = self.active_occurrence_id, self.active_session_id
             with Session(self.engine) as db:
-                occ = db.get(LectureOccurrence, _uuid(self.active_occurrence_id))
-                if occ is None or now >= occ.scheduled_end_at:
-                    try:
-                        if self.live_feed.active:
-                            self.live_feed.stop(self.active_session_id)
-                        self.live_feed.disconnect()
-                        if occ is not None:
-                            occurrence_id = self.active_occurrence_id
-                            persist(lambda: self.punctuality.finalize_occurrence(
-                                occurrence_id, finalized_at=now, session_id=self.active_session_id),
-                                session_id=self.active_session_id or occurrence_id, stage="scheduled_punctuality")
-                    except Exception as exc:
-                        log_failure(self.active_session_id or self.active_occurrence_id, "scheduled_finalization", exc)
-                        return
-                    self.active_occurrence_id = None
-                    self.active_session_id = None
-            return
+                occ = db.get(LectureOccurrence, _uuid(occurrence_id))
+                if occ is not None and occ.lecture_status != "cancelled" and now < occ.scheduled_end_at:
+                    return
+                finalize = occ is not None and occ.lecture_status != "cancelled"
+            try:
+                if self.live_feed.active:
+                    self.live_feed.stop(session_id, finalized_at=now)
+                self.live_feed.disconnect()
+                if finalize:
+                    persist(lambda: self.punctuality.finalize_occurrence(
+                        occurrence_id, finalized_at=now, session_id=session_id),
+                        session_id=session_id, stage="scheduled_punctuality")
+            except Exception as exc:
+                log_failure(session_id, "scheduled_finalization", exc)
+                return
+            self.active_occurrence_id = self.active_session_id = None
 
         if self.live_feed.active or self.webcam.active or (self.monitor.worker and self.monitor.worker.is_alive()):
             return
 
+        self._recover_expired(now)
+        minute = now.replace(second=0, microsecond=0)
+        if self._materialized_minute != minute:
+            from .classroom_timetable import TimetableRepository
+            TimetableRepository().materialize_due_recurring(now)
+            self._materialized_minute = minute
         with Session(self.engine) as db:
-            due = db.scalar(
-                select(LectureOccurrence)
-                .where(LectureOccurrence.scheduled_start_at <= now, LectureOccurrence.scheduled_end_at > now)
-                .order_by(LectureOccurrence.scheduled_start_at.asc())
-            )
-            if not due:
+            due = db.execute(
+                select(LectureOccurrence, Classroom)
+                .join(Classroom, Classroom.id == LectureOccurrence.classroom_id)
+                .where(LectureOccurrence.scheduled_start_at <= now, LectureOccurrence.scheduled_end_at > now,
+                       LectureOccurrence.lecture_status != "cancelled", Classroom.camera_stream_url.is_not(None))
+                .order_by(LectureOccurrence.scheduled_start_at, LectureOccurrence.id)
+            ).all()
+            for occurrence, room in due:
+                if not room.camera_stream_url:
+                    continue
+                occ_id = str(occurrence.id)
+                job_id = uuid.uuid5(uuid.NAMESPACE_URL, f"classpulse/scheduled-monitoring/{occ_id}")
+                summary = occurrence.status_summary or {}
+                if summary.get("finalized") or summary.get("presence_session_id") not in (None, str(job_id)):
+                    continue
+                old_job = db.get(AnalysisSession, job_id)
+                if old_job and old_job.lifecycle_status not in {"CREATED", "RUNNING"}:
+                    continue
+                try:
+                    resolved_url = resolve_stream_credentials(room.camera_stream_url, room.camera_credential_ref)
+                    self.live_feed.start(job_id.hex, stream_url=resolved_url, lecture_occurrence_id=occ_id,
+                                         scheduled_at=now)
+                except PermissionError as exc:
+                    log_failure(occ_id, "scheduled_credentials", exc)
+                    continue
+                except Exception as exc:
+                    log_failure(job_id.hex, "scheduled_start", exc)
+                    continue
+                self.active_occurrence_id = occ_id
+                self.active_session_id = job_id.hex
                 return
-            room = db.get(Classroom, due.classroom_id)
-            if not room or not room.camera_stream_url:
-                return
-            occ_id = str(due.id)
-            raw_url = room.camera_stream_url
-            cred_ref = room.camera_credential_ref
 
-        try:
-            resolved_url = resolve_stream_credentials(raw_url, cred_ref)
-        except PermissionError as exc:
-            log_failure(occ_id, "scheduled_credentials", exc)
-            return
+    def _recover_expired(self, now: datetime) -> None:
+        from .report_completion import complete_analysis_report
+        from .repositories import StudioRepository
 
-        sid = uuid.uuid4().hex
-        try:
-            self.live_feed.start(sid, stream_url=resolved_url, lecture_occurrence_id=occ_id)
-            self.active_occurrence_id = occ_id
-            self.active_session_id = sid
-        except Exception as exc:
-            log_failure(sid, "scheduled_start", exc)
+        with Session(self.engine) as db:
+            rows = db.scalars(select(AnalysisSession).join(
+                LectureOccurrence, AnalysisSession.lecture_occurrence_id == LectureOccurrence.id,
+            ).where(AnalysisSession.lifecycle_status.in_(("RUNNING", "FINALIZING")),
+                    AnalysisSession.source_type == "live_feed",
+                    AnalysisSession.snapshot["scheduled_monitoring"].astext == "true",
+                    LectureOccurrence.lecture_status != "cancelled", LectureOccurrence.scheduled_end_at <= now))
+            snapshots = [dict(row.snapshot) for row in rows if row.snapshot]
+        repo = StudioRepository()
+        for snapshot in snapshots:
+            sid = snapshot["session_id"]
+            try:
+                if snapshot["lifecycle"] == "RUNNING":
+                    elapsed = snapshot["elapsed"]
+                    ledger = snapshot.get("presence_ledger") or {"intervals": [], "departures": []}
+                    snapshot.update(lifecycle="FINALIZING", analysis_complete=True, finalize_scheduled=True,
+                                    presence_ledger=ledger, report_ready=False, report_status="generating",
+                                    expected_observation_count=repo.observation_count(sid), duration=elapsed)
+                    persist(lambda: repo.save_snapshot(snapshot), session_id=sid, stage="scheduled_recovery")
+                complete_analysis_report(self.live_feed.root, sid)
+            except Exception as exc:
+                log_failure(sid, "scheduled_recovery", exc)
 
     def _loop(self) -> None:
         while not self._stop.is_set():

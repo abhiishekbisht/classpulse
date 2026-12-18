@@ -207,6 +207,13 @@ class StudioRepository:
         with self.engine.connect() as conn:
             return int(conn.scalar(select(func.count()).select_from(Observation).where(Observation.analysis_session_id == _sid(session_id))) or 0)
 
+    def observation_checkpoint(self, session_id: str) -> tuple[int, int, float]:
+        from sqlalchemy import func
+        stmt = select(func.count(), func.max(Observation.source_frame_index), func.max(Observation.elapsed_seconds))
+        with self.engine.connect() as conn:
+            count, seq, elapsed = conn.execute(stmt.where(Observation.analysis_session_id == _sid(session_id))).one()
+        return int(count), int(seq) + 1 if seq is not None else 0, float(elapsed or 0.)
+
     def analysis_snapshot(self, session_id: str) -> dict | None:
         with Session(self.engine) as db:
             row = db.scalar(select(AnalysisSession).where(AnalysisSession.id == _sid(session_id)))

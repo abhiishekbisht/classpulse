@@ -9,7 +9,7 @@ from typing import Any
 import uuid
 from xml.sax.saxutils import escape
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -102,18 +102,13 @@ class ExceptionReportRepository:
             created_at=now,
             updated_at=now,
         )
+        excluded = stmt.excluded
+        mutable = ("violation_code", "observed_at", "confirmed_at", "return_at", "presence_ratio",
+                   "presence_ratio_upper", "evidence_json", "payload_json")
         stmt = stmt.on_conflict_do_update(
             constraint="uq_exception_reports_occ_key",
-            set_={
-                "observed_at": stmt.excluded.observed_at,
-                "confirmed_at": stmt.excluded.confirmed_at,
-                "return_at": stmt.excluded.return_at,
-                "presence_ratio": stmt.excluded.presence_ratio,
-                "presence_ratio_upper": stmt.excluded.presence_ratio_upper,
-                "evidence_json": stmt.excluded.evidence_json,
-                "payload_json": stmt.excluded.payload_json,
-                "updated_at": now,
-            },
+            set_={**{name: getattr(excluded, name) for name in mutable}, "updated_at": now},
+            where=or_(*(getattr(ExceptionReport, name).is_distinct_from(getattr(excluded, name)) for name in mutable)),
         )
         db.execute(stmt)
 

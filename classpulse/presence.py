@@ -296,6 +296,18 @@ class LivePresenceLedger:
         self.revisions: list[PresenceRevision] = []
         self.present = False
 
+    def restore(self, ledger: PresenceLedger, elapsed: float) -> None:
+        """Resume from committed intervals and start an unobserved gap at the checkpoint."""
+        self.samples.intervals = project_intervals(ledger["intervals"], elapsed)
+        self.samples.pending = elapsed, State.NO_DATA
+        self.arrival_at = ledger["arrival_at"]
+        self.arrival_confirmed_at = ledger["arrival_confirmed_at"]
+        self.departures = [item.copy() for item in ledger["departures"]]
+        self.revisions = list(ledger["revisions"])
+        self.present = bool(self.arrival_at is not None and not (
+            self.departures and self.departures[-1]["return_at"] is None
+        ))
+
     def observe(self, row: ObservationRow) -> None:
         stamp = row["elapsed"]
         state = observation_state(row)

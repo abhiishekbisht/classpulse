@@ -96,6 +96,7 @@
       "switch_margin": 0.12,
       "switch_confirmation_observations": 3,
       "tracked_continuity_hold_seconds": 8.0,
+      "perspective_ambiguity": true,
       "release_contradiction_bins": 2,
       "freshness_seconds": 3.0,
       "release_score": 0.22,

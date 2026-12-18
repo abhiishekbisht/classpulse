@@ -7,8 +7,11 @@ canonical presence timeline without frontend HH:MM arithmetic.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, TypedDict
+
+from .presence import PresenceInterval, interval_totals, project_intervals
 
 PRESENT_STATES = {"present", "confirmed_present", "model_supported_role"}
 INFERRED_STATES = {"inferred", "inferred_present", "temporarily_lost"}
@@ -27,6 +30,15 @@ DEFAULT_POLICY_SNAPSHOT = {
 }
 
 
+class CanonicalReportInputs(TypedDict):
+    report_id: str
+    scheduled_start: datetime
+    scheduled_end: datetime
+    generated_at: datetime
+    timeline: Sequence[Mapping[str, Any]]
+    policy: dict[str, float]
+
+
 def _normalize_state(state: str) -> str:
     s = (state or "").strip().lower()
     if s in PRESENT_STATES:
@@ -41,35 +53,17 @@ def _normalize_state(state: str) -> str:
 
 
 def clip_timeline(
-    timeline: list[dict[str, Any]],
+    timeline: Sequence[Mapping[str, Any]],
     duration_s: float,
     *,
     max_elapsed_s: float | None = None,
-) -> list[dict[str, Any]]:
-    """Clip and coalesce timeline intervals to [0, min(duration_s, max_elapsed_s)]."""
+) -> list[PresenceInterval]:
+    """Project observations onto elapsed time, including gaps as missing footage."""
     upper = duration_s if max_elapsed_s is None else min(duration_s, max(0.0, max_elapsed_s))
-    clipped: list[dict[str, Any]] = []
-    for seg in sorted(timeline, key=lambda x: float(x["start"])):
-        s = max(0.0, float(seg["start"]))
-        e = min(upper, float(seg["end"]))
-        if e <= s:
-            continue
-        st = _normalize_state(str(seg.get("state", "unknown")))
-        if clipped and clipped[-1]["state"] == st and abs(clipped[-1]["end"] - s) <= 1e-6:
-            clipped[-1]["end"] = e
-        else:
-            clipped.append({"start": s, "end": e, "state": st})
-    return clipped
-
-
-def _sum_states(timeline: list[dict[str, Any]], start: float = 0.0, end: float | None = None) -> dict[str, float]:
-    totals = {"present": 0.0, "inferred": 0.0, "absent": 0.0, "unknown": 0.0, "no_data": 0.0}
-    for seg in timeline:
-        s = max(start, float(seg["start"]))
-        e = float(seg["end"]) if end is None else min(end, float(seg["end"]))
-        if e > s:
-            totals[seg["state"]] += e - s
-    return {k: round(v, 3) for k, v in totals.items()}
+    intervals = [PresenceInterval(start=float(seg["start"]), end=float(seg["end"]),
+                                  state=_normalize_state(str(seg.get("state", "unknown"))))
+                 for seg in sorted(timeline, key=lambda row: float(row["start"]))]
+    return project_intervals(intervals, upper)
 
 
 def evaluate_class_start(
@@ -78,7 +72,7 @@ def evaluate_class_start(
     scheduled_start: datetime,
     scheduled_end: datetime,
     generated_at: datetime,
-    timeline: list[dict[str, Any]],
+    timeline: Sequence[Mapping[str, Any]],
     policy: dict[str, float] | None = None,
     first_observable_s: float | None = None,
     estimated_arrival_s: float | None = None,
@@ -94,7 +88,7 @@ def evaluate_class_start(
     clipped = clip_timeline(timeline, duration_s, max_elapsed_s=elapsed_gen_s)
 
     win_end = min(duration_s, pol["arrival_window_seconds"])
-    win_totals = _sum_states(clipped, 0.0, win_end)
+    win_totals = interval_totals(project_intervals(clipped, min(win_end, elapsed_gen_s)))
     covered_s = win_totals["present"] + win_totals["inferred"] + win_totals["absent"] + win_totals["unknown"]
     coverage_ratio = round(covered_s / win_end, 4) if win_end > 0 else 0.0
 
@@ -117,7 +111,25 @@ def evaluate_class_start(
             if first_sup is not None:
                 est_arr = round(first_sup["start"], 3)
 
-    if est_arr is not None and (arr_conf is not None or already_present_at_start or any(seg["state"] in SUPPORTED_STATES for seg in clipped)):
+    qualified_arrival = None
+    if est_arr is not None:
+        start = None
+        for segment in clipped:
+            if segment["state"] not in SUPPORTED_STATES:
+                start = None
+                continue
+            if segment["end"] <= est_arr:
+                continue
+            if start is None:
+                start = max(est_arr, segment["start"])
+            confirmed = start if already_present_at_start and start == 0. else start + pol["arrival_confirmation_seconds"]
+            if segment["end"] + 1e-6 >= confirmed:
+                qualified_arrival = start
+                arr_conf = max(confirmed, arr_conf or 0.)
+                break
+
+    if qualified_arrival is not None:
+        est_arr = qualified_arrival
         if est_arr <= pol["arrival_grace_seconds"] + 1e-6:
             status = "ON_TIME"
             lifecycle = "FINALIZED"
@@ -138,7 +150,7 @@ def evaluate_class_start(
         elif win_totals["no_data"] > 0 and coverage_ratio < 0.5:
             status = "INSUFFICIENT_FOOTAGE"
             lifecycle = "PROVISIONAL"
-        elif win_totals["unknown"] > 0:
+        elif win_totals["unknown"] > 0 or est_arr is not None:
             status = "UNCERTAIN"
             lifecycle = "PROVISIONAL"
         elif win_totals["no_data"] > 0:
@@ -179,7 +191,7 @@ def evaluate_early_end(
     scheduled_start: datetime,
     scheduled_end: datetime,
     generated_at: datetime,
-    timeline: list[dict[str, Any]],
+    timeline: Sequence[Mapping[str, Any]],
     policy: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Evaluate canonical Early End Report, temporary absences, returns, and final departure."""
@@ -187,7 +199,7 @@ def evaluate_early_end(
     duration_s = max(0.0, (scheduled_end - scheduled_start).total_seconds())
     elapsed_gen_s = max(0.0, (generated_at - scheduled_start).total_seconds())
     clipped = clip_timeline(timeline, duration_s, max_elapsed_s=elapsed_gen_s)
-    totals = _sum_states(clipped, 0.0, duration_s)
+    totals = interval_totals(clipped)
 
     cutoff_s = max(0.0, duration_s - pol["early_end_cutoff_seconds"])
     period_ended = elapsed_gen_s + 1e-6 >= duration_s
@@ -198,54 +210,56 @@ def evaluate_early_end(
     suspected_or_final_departure_s: float | None = None
     last_supported_end_s: float | None = None
 
-    for idx, seg in enumerate(clipped):
+    pending_absences: list[PresenceInterval] = []
+    for seg in clipped:
         if seg["state"] in SUPPORTED_STATES:
+            if pending_absences:
+                temp_absences.append({
+                    "departure_s": round(pending_absences[0]["start"], 3),
+                    "return_s": round(seg["start"], 3),
+                    "duration_s": round(sum(span["end"] - span["start"] for span in pending_absences), 3),
+                })
+                pending_absences.clear()
             seen_presence = True
             last_supported_end_s = seg["end"]
-            continue
-        if not seen_presence:
-            continue
-        if seg["state"] == "absent":
-            has_later_presence = any(later["state"] in SUPPORTED_STATES for later in clipped[idx + 1 :])
-            if has_later_presence:
-                next_pres = next(later for later in clipped[idx + 1 :] if later["state"] in SUPPORTED_STATES)
-                temp_absences.append({
-                    "departure_s": round(seg["start"], 3),
-                    "return_s": round(next_pres["start"], 3),
-                    "duration_s": round(seg["end"] - seg["start"], 3),
-                })
-            else:
-                suspected_or_final_departure_s = round(seg["start"], 3)
+        elif seen_presence and seg["state"] == "absent":
+            pending_absences.append(seg)
+
+    if pending_absences:
+        tail = pending_absences[-1]
+        if tail["end"] - tail["start"] >= pol["departure_confirmation_seconds"]:
+            suspected_or_final_departure_s = round(tail["start"], 3)
 
     temp_absence_s = round(sum(a["duration_s"] for a in temp_absences), 3)
     last_return_s = temp_absences[-1]["return_s"] if temp_absences else None
 
-    monitoring_incomplete = (elapsed_gen_s + 1e-6 < duration_s) or (
-        bool(clipped) and clipped[-1]["state"] == "no_data" and clipped[-1]["end"] >= min(duration_s, elapsed_gen_s) - 1e-6
-    )
-
+    confirmed_final = bool(suspected_or_final_departure_s is not None and period_ended
+                           and clipped[-1]["state"] == "absent" and clipped[-1]["end"] >= duration_s - 1e-6)
+    final_early_s = 0.0
     if suspected_or_final_departure_s is not None and suspected_or_final_departure_s < cutoff_s - 1e-6:
-        final_early_s = round(duration_s - suspected_or_final_departure_s, 3)
-        if period_ended and not monitoring_incomplete:
+        if confirmed_final:
+            final_early_s = round(duration_s - suspected_or_final_departure_s, 3)
             status = "ENDED_EARLY_DID_NOT_RETURN"
             lifecycle = "FINALIZED"
+        elif period_ended:
+            status = "INCOMPLETE_MONITORING" if clipped[-1]["state"] == "no_data" else "UNCERTAIN"
+            lifecycle = "PROVISIONAL"
         else:
             status = "PROVISIONAL_EARLY_DEPARTURE"
             lifecycle = "PROVISIONAL"
-    elif temp_absences:
-        final_early_s = 0.0
-        status = "RETURNED_BEFORE_END" if period_ended else "TEMPORARY_ABSENCE_RETURNED"
-        lifecycle = "FINALIZED" if period_ended else "PROVISIONAL"
-    elif totals["no_data"] > 0 and monitoring_incomplete:
-        final_early_s = 0.0
+    elif period_ended and (not clipped or clipped[-1]["state"] == "no_data"):
         status = "INCOMPLETE_MONITORING"
         lifecycle = "PROVISIONAL"
-    elif totals["unknown"] > 0 and (last_supported_end_s is None or last_supported_end_s < cutoff_s):
-        final_early_s = 0.0
+    elif temp_absences:
+        status = "RETURNED_BEFORE_END" if period_ended else "TEMPORARY_ABSENCE_RETURNED"
+        lifecycle = "FINALIZED" if period_ended else "PROVISIONAL"
+    elif clipped and clipped[-1]["state"] == "no_data":
+        status = "INCOMPLETE_MONITORING"
+        lifecycle = "PROVISIONAL"
+    elif last_supported_end_s is None or (totals["unknown"] > 0 and last_supported_end_s < cutoff_s):
         status = "UNCERTAIN"
         lifecycle = "PROVISIONAL"
     else:
-        final_early_s = 0.0
         status = "ENDED_ON_TIME" if period_ended else "IN_PROGRESS"
         lifecycle = "FINALIZED" if period_ended else "PENDING"
 
@@ -260,7 +274,8 @@ def evaluate_early_end(
         "scheduled_duration_s": round(duration_s, 3),
         "policy_snapshot": pol,
         "last_confirmed_presence_s": round(last_supported_end_s, 3) if last_supported_end_s is not None else None,
-        "final_departure_s": suspected_or_final_departure_s,
+        "final_departure_s": suspected_or_final_departure_s if confirmed_final else None,
+        "suspected_departure_s": suspected_or_final_departure_s,
         "final_early_departure_s": final_early_s,
         "temporary_absences": temp_absences,
         "temporary_absence_seconds": temp_absence_s,

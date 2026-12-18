@@ -11,6 +11,7 @@ APP_VERSION = "1.0.0"
 ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULT_PROFILE = "hybrid_g"
+DEFAULT_RECORDED_PROFILE = "hybrid_g3"
 DEFAULT_IMAGE_SIZE = 640
 DEFAULT_SAMPLING_FPS = 5
 
@@ -23,9 +24,7 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
 
 PRODUCTION_MODE = os.environ.get("CLASSPULSE_ENV", "development").lower() == "production"
 DEMO_MODE = os.environ.get("CLASSPULSE_DEMO_MODE", "0").strip() == "1" and not PRODUCTION_MODE
-DEV_HTTP_COOKIES = (
-    os.environ.get("CLASSPULSE_DEV_HTTP_COOKIES", "0" if PRODUCTION_MODE else "1") == "1"
-)
+DEV_HTTP_COOKIES = not PRODUCTION_MODE and os.environ.get("CLASSPULSE_DEV_HTTP_COOKIES", "1") == "1"
 SESSION_COOKIE_NAME = "classpulse_session"
 CSRF_COOKIE_NAME = "classpulse_csrf"
 SESSION_IDLE_MINUTES = int(os.environ.get("CLASSPULSE_SESSION_IDLE_MINUTES", "30"))
@@ -88,6 +87,12 @@ def load_classpulse_config(path: Path | None = None) -> dict[str, dict[str, floa
                                 cfg[section][k] = float(v)
         except Exception:
             pass
+    if path is None:
+        from ..monitoring_policy import MonitoringPolicy, policy_revisions
+
+        revisions = policy_revisions(ROOT)
+        if revisions:
+            MonitoringPolicy.model_validate(revisions[-1]["policy"]).apply(cfg)
     return cfg
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .calibration import CameraCalibration
 from .pipeline_errors import log_failure, persist
-from .core.config import load_classpulse_config
+from .core.config import DEFAULT_RECORDED_PROFILE, load_classpulse_config
 from .detectors import LocalDetector, ModelSpec
 from .fusion import Fusion
 from .session import Session, StudioSessionPersistence
@@ -92,7 +92,9 @@ class Monitor:
         with catalog.analysis(source) as pinned:
             duration, native_fps = pinned.duration, pinned.frame_rate
         spec = selected_teacher(self.root)
-        profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root, profile_id=profile_id or "hybrid_g3")
+        profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(
+            self.root, profile_id=profile_id or DEFAULT_RECORDED_PROFILE,
+        )
         preset_name, target_fps = self.resolve_sampling_fps(fps_preset)
         profile = replace(profile, sampling_fps=target_fps)
         requested_device = device or preferred_device
@@ -107,6 +109,8 @@ class Monitor:
             if not found:
                 raise ValueError("Selected lecture occurrence was not found.")
             occ, cls_row = found
+            if occ.get("status") == "cancelled":
+                raise ValueError("The selected lecture is cancelled")
             classroom_id = occ["classroom_id"]
             room = cls_row.get("room_code") or room
             if cls_row.get("calibration"):

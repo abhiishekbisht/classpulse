@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .calibration import CameraCalibration
 from .database import get_engine
 from .live_feed import sanitize_stream_url, validate_stream_url
-from .models import Classroom, LectureOccurrence, TimetableSchedule
+from .models import Classroom, LectureOccurrence, SecurityAuditLog, TimetableSchedule
 
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
@@ -66,7 +66,7 @@ def _classroom_dict(row: Classroom) -> dict[str, Any]:
         "room_code": row.room_code,
         "department": row.department,
         "camera_label": row.camera_label,
-        "camera_stream_url": sanitize_stream_url(row.camera_stream_url or "") if row.camera_stream_url else None,
+        "camera_stream_url": sanitize_stream_url(row.camera_stream_url, include_query=False) if row.camera_stream_url else None,
         "has_live_camera": bool(row.camera_stream_url),
         "camera_credential_ref": row.camera_credential_ref,
         "calibration": row.calibration_json,
@@ -109,6 +109,7 @@ def _occurrence_dict(row: LectureOccurrence, room_code: str | None = None, depar
         "timezone": row.timezone,
         "scheduled_start_at": row.scheduled_start_at.isoformat(),
         "scheduled_end_at": row.scheduled_end_at.isoformat(),
+        "status": row.lecture_status,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
@@ -239,10 +240,13 @@ class TimetableRepository:
             return b.schedule_date.weekday() == a_dow
         return False
 
-    def list_schedules(self) -> list[dict[str, Any]]:
+    def list_schedules(self, classroom_id: str | None = None) -> list[dict[str, Any]]:
         with Session(self.engine) as db:
             rooms = {r.id: r.room_code for r in db.scalars(select(Classroom))}
-            rows = list(db.scalars(select(TimetableSchedule).order_by(TimetableSchedule.created_at.desc())))
+            stmt = select(TimetableSchedule).order_by(TimetableSchedule.created_at.desc())
+            if classroom_id:
+                stmt = stmt.where(TimetableSchedule.classroom_id == _uuid(classroom_id))
+            rows = list(db.scalars(stmt))
             return [_schedule_dict(r, rooms.get(r.classroom_id)) for r in rows]
 
     def create_schedule(
@@ -343,10 +347,13 @@ class TimetableRepository:
                 raise KeyError(schedule_id)
             db.delete(row)
 
-    def list_occurrences(self) -> list[dict[str, Any]]:
+    def list_occurrences(self, classroom_id: str | None = None) -> list[dict[str, Any]]:
         with Session(self.engine) as db:
             rooms = {r.id: (r.room_code, r.department) for r in db.scalars(select(Classroom))}
-            rows = list(db.scalars(select(LectureOccurrence).order_by(LectureOccurrence.scheduled_start_at.desc())))
+            stmt = select(LectureOccurrence).order_by(LectureOccurrence.scheduled_start_at.desc())
+            if classroom_id:
+                stmt = stmt.where(LectureOccurrence.classroom_id == _uuid(classroom_id))
+            rows = list(db.scalars(stmt))
             return [_occurrence_dict(r, *rooms.get(r.classroom_id, (None, None))) for r in rows]
 
     def get_occurrence_with_classroom(self, occurrence_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
@@ -362,7 +369,7 @@ class TimetableRepository:
     def create_occurrence_from_schedule(self, schedule_id: str, occurrence_date: str) -> dict[str, Any]:
         occ_date = date.fromisoformat(occurrence_date)
         with Session(self.engine, expire_on_commit=False) as db, db.begin():
-            sched = db.get(TimetableSchedule, _uuid(schedule_id))
+            sched = db.get(TimetableSchedule, _uuid(schedule_id), with_for_update=True)
             if not sched:
                 raise KeyError(schedule_id)
             room = db.get(Classroom, sched.classroom_id)
@@ -370,6 +377,11 @@ class TimetableRepository:
                 raise KeyError(str(sched.classroom_id))
             if sched.schedule_kind == "recurring" and sched.day_of_week is not None and occ_date.weekday() != sched.day_of_week:
                 raise ValueError("Selected date does not match the recurring schedule's day of week.")
+            existing = db.scalar(select(LectureOccurrence).where(
+                LectureOccurrence.schedule_id == sched.id, LectureOccurrence.occurrence_date == occ_date,
+            ))
+            if existing:
+                return _occurrence_dict(existing, room.room_code, room.department)
             occ_start, occ_end = _occurrence_bounds(occ_date, sched.start_time, sched.end_time, sched.timezone)
             overlap_occ = db.scalar(
                 select(LectureOccurrence).where(
@@ -395,9 +407,56 @@ class TimetableRepository:
             db.refresh(occ)
             return _occurrence_dict(occ, room.room_code, room.department)
 
+    def materialize_due_recurring(self, now: datetime) -> None:
+        """Materialize a recurring period on its institutional date once it becomes due."""
+        with Session(self.engine) as db:
+            schedules = db.scalars(select(TimetableSchedule).where(TimetableSchedule.schedule_kind == "recurring"))
+            due: list[tuple[str, str]] = []
+            for schedule in schedules:
+                day = now.astimezone(_zone(schedule.timezone)).date()
+                if day.weekday() != schedule.day_of_week:
+                    continue
+                start, end = _occurrence_bounds(day, schedule.start_time, schedule.end_time, schedule.timezone)
+                if start <= now < end:
+                    due.append((str(schedule.id), day.isoformat()))
+        for schedule_id, day in due:
+            try:
+                self.create_occurrence_from_schedule(schedule_id, day)
+            except (KeyError, ValueError) as exc:
+                from .pipeline_errors import log_failure
+                log_failure(schedule_id, "schedule_materialization", exc)
+
     def delete_occurrence(self, occurrence_id: str) -> None:
         with Session(self.engine) as db, db.begin():
             row = db.get(LectureOccurrence, _uuid(occurrence_id))
             if not row:
                 raise KeyError(occurrence_id)
             db.delete(row)
+
+    def reschedule_assignment(
+        self, occurrence_id: str, *, cancelled: bool, substitute: str | None, reason: str, actor: str,
+    ) -> dict[str, Any]:
+        with Session(self.engine) as db, db.begin():
+            row = db.get(LectureOccurrence, _uuid(occurrence_id), with_for_update=True)
+            if row is None:
+                raise KeyError(occurrence_id)
+            if row.scheduled_start_at <= datetime.now(timezone.utc) or row.lecture_status not in {"scheduled", "cancelled"}:
+                raise ValueError("Changes are available only before the scheduled start")
+            room = db.get(Classroom, row.classroom_id)
+            before = {"status": row.lecture_status, "faculty": row.assigned_faculty}
+            if cancelled:
+                row.lecture_status = "cancelled"
+            elif substitute:
+                if row.lecture_status == "cancelled":
+                    raise ValueError("A cancelled occurrence cannot be assigned a substitute")
+                row.assigned_faculty = substitute
+            else:
+                raise ValueError("Choose cancellation or provide a substitute lecturer")
+            after = {"status": row.lecture_status, "faculty": row.assigned_faculty}
+            if before != after:
+                db.add(SecurityAuditLog(
+                    actor_admin_id=actor, action="occurrence_assignment", outcome="success",
+                    resource_type="lecture_occurrence", resource_id=occurrence_id,
+                    detail_json={"before": before, "after": after, "reason": reason},
+                ))
+            return _occurrence_dict(row, room.room_code if room else None, room.department if room else None)

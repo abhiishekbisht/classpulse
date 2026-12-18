@@ -24,6 +24,8 @@ from .models import (
     Recording,
     SecurityAuditLog,
 )
+from .pipeline_errors import log_failure
+from .report_completion import artifact_verified, output_folder
 
 ROOT = Path(__file__).resolve().parents[1]
 _RESET_LOCK = threading.Lock()
@@ -298,10 +300,10 @@ def execute_selective_reset(scopes: list[str], *, actor_id: str | None = None, r
                 deleted_rows["recordings"] = db.execute(delete(Recording)).rowcount or 0
             db.add(
                 SecurityAuditLog(
-                    actor_user_id=actor_id,
-                    event_type="selective_data_reset",
+                    actor_admin_id=actor_id,
+                    action="selective_data_reset",
                     outcome="success",
-                    details={"scopes": sorted(selected), "deleted_rows": deleted_rows},
+                    detail_json={"scopes": sorted(selected), "deleted_rows": deleted_rows},
                 )
             )
         if "temp_files" in selected:
@@ -336,10 +338,10 @@ def execute_factory_reset(confirmation: str, *, actor_id: str | None = None, roo
                 deleted_rows[name] = db.execute(delete(model)).rowcount or 0
             db.add(
                 SecurityAuditLog(
-                    actor_user_id=actor_id,
-                    event_type="factory_data_reset",
+                    actor_admin_id=actor_id,
+                    action="factory_data_reset",
                     outcome="success",
-                    details={"backup": backup["filename"], "deleted_rows": deleted_rows},
+                    detail_json={"backup": backup["filename"], "deleted_rows": deleted_rows},
                 )
             )
         cleanup_temp_files(root, dry_run=False)
@@ -356,7 +358,7 @@ def retention_cleanup(
     actor_id: str | None = None,
     root: Path = ROOT,
 ) -> dict[str, Any]:
-    """Bounded retention cleanup for old raw observations and stale outputs (never active/unfinished sessions)."""
+    """Prune archived raw rows with a verified CSV and stale temporary outputs."""
     from datetime import timedelta
     if observation_days < 1 or artifact_days < 1:
         raise ValueError("Retention days must be >= 1.")
@@ -364,81 +366,66 @@ def retention_cleanup(
     obs_cutoff = now - timedelta(days=observation_days)
     art_cutoff = now - timedelta(days=artifact_days)
 
-    engine = get_engine()
-    with Session(engine) as db:
-        eligible_sids = list(
-            db.scalars(
-                select(AnalysisSession.id).where(
-                    AnalysisSession.lifecycle_status == "COMPLETED",
-                    AnalysisSession.created_at < obs_cutoff,
-                )
-            )
-        )
-        obs_rows = (
-            int(db.scalar(select(func.count(Observation.id)).where(Observation.analysis_session_id.in_(eligible_sids))) or 0)
-            if eligible_sids
-            else 0
-        )
-        stale_art_sids = list(
-            db.scalars(
-                select(AnalysisSession.id).where(
-                    AnalysisSession.lifecycle_status == "COMPLETED",
-                    AnalysisSession.created_at < art_cutoff,
-                )
-            )
-        )
-
-    reclaimable_bytes = 0
-    art_files = 0
-    outputs_root = root / "private-data" / "outputs"
-    for sid in stale_art_sids:
-        odir = outputs_root / str(sid)
-        if odir.is_dir():
-            b, c = _dir_stats(odir)
-            reclaimable_bytes += b
-            art_files += c
-
-    removed_obs = 0
-    removed_files = 0
-    if not dry_run:
+    if not _RESET_LOCK.acquire(blocking=False):
+        raise RuntimeError("Another storage maintenance operation is active.")
+    try:
+        engine = get_engine()
         with Session(engine) as db, db.begin():
-            if eligible_sids:
-                removed_obs = (
-                    db.execute(delete(Observation).where(Observation.analysis_session_id.in_(eligible_sids))).rowcount or 0
-                )
-            db.add(
-                SecurityAuditLog(
-                    actor_user_id=actor_id,
-                    event_type="retention_cleanup",
-                    outcome="success",
-                    details={
-                        "observation_days": observation_days,
-                        "artifact_days": artifact_days,
-                        "removed_observations": removed_obs,
-                        "eligible_sessions": len(eligible_sids),
-                    },
-                )
+            query = select(AnalysisSession).where(
+                AnalysisSession.lifecycle_status == "COMPLETED",
+                AnalysisSession.created_at < max(obs_cutoff, art_cutoff),
             )
-        for sid in stale_art_sids:
-            odir = outputs_root / str(sid)
-            if odir.is_dir():
-                for f in list(odir.rglob("*")):
-                    if f.is_file() and f.name != "report.json":
-                        try:
-                            f.unlink()
-                            removed_files += 1
-                        except OSError:
-                            pass
+            if not dry_run:
+                query = query.with_for_update(skip_locked=True)
+            eligible_sids = []
+            temp_outputs: list[tuple[str, Path, int]] = []
+            for row in db.scalars(query):
+                snapshot = row.snapshot or {}
+                if snapshot.get("evaluation_identity") or not snapshot.get("report_validation"):
+                    continue
+                identifier = snapshot["session_id"]
+                try:
+                    folder = output_folder(root, identifier)
+                except ValueError as exc:
+                    log_failure(str(row.id), "retention_path", exc)
+                    continue
+                if row.created_at < obs_cutoff and artifact_verified(folder, "observations.csv", snapshot):
+                    eligible_sids.append(row.id)
+                if row.created_at < art_cutoff:
+                    for path in folder.glob(".*.tmp-*"):
+                        if not path.is_symlink() and path.is_file():
+                            size = path.stat().st_size
+                            temp_outputs.append((identifier, path, size))
+            obs_rows = int(db.scalar(select(func.count(Observation.id)).where(
+                Observation.analysis_session_id.in_(eligible_sids))) or 0) if eligible_sids else 0
+            removed_obs = removed_files = failed_files = 0
+            if not dry_run:
+                if eligible_sids:
+                    removed_obs = db.execute(delete(Observation).where(
+                        Observation.analysis_session_id.in_(eligible_sids))).rowcount or 0
+                for identifier, path, _ in temp_outputs:
+                    try:
+                        path.unlink(missing_ok=True)
+                        removed_files += 1
+                    except OSError as exc:
+                        failed_files += 1
+                        log_failure(identifier, "retention_cleanup", exc)
+                db.add(SecurityAuditLog(
+                    actor_admin_id=actor_id, action="retention_cleanup",
+                    outcome="partial" if failed_files else "success",
+                    detail_json={"observation_days": observation_days, "artifact_days": artifact_days,
+                                 "removed_observations": removed_obs, "removed_artifact_files": removed_files,
+                                 "failed_artifact_files": failed_files},
+                ))
 
-    return {
-        "dry_run": dry_run,
-        "observation_days": observation_days,
-        "artifact_days": artifact_days,
-        "eligible_observation_sessions": len(eligible_sids),
-        "estimated_observation_rows": obs_rows,
-        "removed_observations": removed_obs,
-        "eligible_artifact_sessions": len(stale_art_sids),
-        "estimated_artifact_files": art_files,
-        "estimated_reclaimable_bytes": reclaimable_bytes,
-        "removed_artifact_files": removed_files,
-    }
+        return {
+            "dry_run": dry_run, "observation_days": observation_days, "artifact_days": artifact_days,
+            "eligible_observation_sessions": len(eligible_sids), "estimated_observation_rows": obs_rows,
+            "removed_observations": removed_obs,
+            "eligible_artifact_sessions": len({identifier for identifier, _, _ in temp_outputs}),
+            "estimated_artifact_files": len(temp_outputs),
+            "estimated_reclaimable_bytes": sum(size for _, _, size in temp_outputs),
+            "removed_artifact_files": removed_files, "failed_artifact_files": failed_files,
+        }
+    finally:
+        _RESET_LOCK.release()

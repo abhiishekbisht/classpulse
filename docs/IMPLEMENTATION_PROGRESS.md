@@ -204,3 +204,22 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
   - `node --check classpulse/static/js/*.js` and `.venv/bin/python -m compileall -q classpulse tests scripts ml`: passed.
   - Full `pytest` suite with live MediaMTX + FFmpeg RTSP: **`264 passed, 10 subtests passed, 0 failed`** (`51.93s`).
 - **Remaining Limitation:** Teacher identity remains inferred from video role evidence (`UNVERIFIED_ROLE_INFERENCE_ONLY`); independent college CCTV accuracy remains unverified without human-reviewed ground truth.
+
+## Final readiness work — starting checkpoint `6f01cd0`
+
+- Current phase A. The clean `main` tree already contains Phases 15–24 and follow-up annotation, storage, G3, and report work. Last recorded acceptance was 264 tests and 10 subtests with the local RTSP fixture.
+- Verified the authorized Day25 and Mar31 source IDs in the active catalog. Preparing a read-only replay of the current code at 5 requested FPS with the saved genuine detector outputs. Full neural benchmarks and private artifacts are preserved.
+- Exact operation from the repository root is `.venv/bin/python private-data/audits/final_readiness/replay.py "$PWD" "$PWD" baseline Day25 Mar31`. Logs and per-recording results go to `private-data/audits/final_readiness/`. Resume the same command if interrupted. It skips completed clips.
+- Next implementation step is to trace the scheduled report from the presence ledger through the report write and verify the final-departure behavior against a confirmed departure followed by return.
+- Candidate B uses a fresh competing role candidate at a substantially different image scale to keep unconfirmed foreground acquisitions uncertain. The tracked teacher's continuity and the raw model outputs remain unchanged by this rule. Running the same replay command with label `candidate` records the comparison without rerunning inference.
+
+### Verified readiness batch
+
+- Starting checkpoint `6f01cd0` preserved. The readiness checkpoint is the commit containing this entry.
+- The architecture audit and read-only replays are complete. G3 suppressed the first Mar31 foreground acquisition. The later role track was selected at 4.4044 s, compared with 10.4104 s at the starting checkpoint. Day25 intervals were identical. This diagnostic does not establish independently verified accuracy.
+- Verified canonical report writes, exact 2,580 s and 2,880 s scenario totals, late and early-end policy boundaries, scheduled job resume, timezone-aware recurring periods, camera assignment boundaries, authenticated exports, status and evidence linkage, policy editing, and isolated retention.
+- Final regressions passed **274 tests and 10 subtests** with the loopback RTSP fixture, isolated `classpulse_test`, and a test-only upload reserve. Type-check results stayed at 108 legacy errors and no new diagnostics. Compile, JavaScript syntax, and diff checks passed.
+- Chrome verification passed for Reports on four viewports. The timetable form saved a policy revision through an isolated API and showed the same revision after reopening.
+- Real MPS reconnect acceptance completed over 65.86 wall seconds, producing 254 persisted observations and 9.99 seconds of No Data through the outage. The validated report set is available for test session `dd02fdcd968048559a1eac385576ad91`. Logs and static comparisons are under `private-data/audits/final_readiness/`.
+- Pending. Long-term and multi-camera capacity on the institutional network remain unverified. Institutional calendar/version imports and independently verified college CCTV accuracy remain open. The verified release archive and full benchmark were preserved.
+- Exact resume point. Read [FINAL_ACCEPTANCE_REPORT.md](FINAL_ACCEPTANCE_REPORT.md), check the Git checkpoint containing this entry, and continue with the remaining institutional calendar and maintenance work. Use the existing authorized sources and avoid repeating the verified benchmark and reconnect run.
