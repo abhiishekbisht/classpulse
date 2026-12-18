@@ -78,6 +78,8 @@ class SpatialContext:
         if not self.available:
             return SpatialEvidence(False,self.reason)
         cal=self.calibration
+        if cal is None:
+            return SpatialEvidence(False, "calibration_unavailable")
         point,reliability=box_footpoint(box,width,height)
         zones={"teaching_zone":cal.teaching_zone,"teacher_desk":cal.teacher_desk,
                "seating_zone":cal.seating_zone,"classroom_boundary":cal.classroom_boundary,
@@ -99,7 +101,7 @@ class SpatialContext:
             zone_delta={name:dt for name in history[-1][1]}
         history.append((timestamp,memberships,zone_delta))
         self._last_seen[track_id]=timestamp
-        totals={name:sum(row[2].get(name,0.0) for row in history) for name in zones}
+        totals: dict[str,float]={name:float(sum(row[2].get(name,0.0) for row in history)) for name in zones}
         dist=_distance_to_polygon(point,cal.teaching_zone)
         student_polys=cal.student_seating_areas or ((cal.seating_zone,) if cal.seating_zone else ())
         student_dist=min((d for p in student_polys if (d:=_distance_to_polygon(point,p)) is not None),default=None)

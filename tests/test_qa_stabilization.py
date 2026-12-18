@@ -1,8 +1,10 @@
 """Regression & stabilization tests covering QA findings BUG-01..BUG-04 and Phase 2-10 edge cases."""
 import uuid
 from fastapi.testclient import TestClient
+import pytest
 
 from classpulse.server import app
+from classpulse.recordings import RecordingError, UploadCoordinator
 
 
 def _demo_client() -> TestClient:
@@ -113,6 +115,19 @@ def test_classroom_timetable_calibration_and_consolidated_exports(monkeypatch):
         assert csv_res.status_code == 200
     finally:
         client.delete(f"/api/classrooms/{cid}")
+
+
+def test_upload_reservation_preserves_disk_safety_and_low_storage_rejection(monkeypatch, tmp_path):
+    coordinator = UploadCoordinator()
+    monkeypatch.setattr(
+        "classpulse.recordings.shutil.disk_usage",
+        lambda _path: type("Usage", (), {"free": 100})(),
+    )
+    with pytest.raises(RecordingError) as exc:
+        coordinator.begin(tmp_path, 50, 60, max_concurrent=2)
+    assert exc.value.status == 507
+    assert coordinator.state()["active"] == 0
+    assert not list(tmp_path.iterdir()) or all(path.name != ".partial-test" for path in tmp_path.iterdir())
 
 
 def test_live_feed_and_upload_validation(monkeypatch):

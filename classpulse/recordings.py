@@ -166,7 +166,10 @@ class RecordingCatalog:
                                                             size=path.stat().st_size, source=source,
                                                             local_test_permitted=local_test_permitted,
                                                             original_filename=original_filename)
-        return self.get(item.id.hex), duplicate
+        row = self.get(item.id.hex)
+        if row is None:
+            raise RecordingError(409, "Recording registration was not retained.")
+        return row, duplicate
 
     def register_benchmark(self, path: Path, checksum: str) -> dict:
         """Register locally authorized evaluation footage in place for the CLI."""
@@ -176,10 +179,15 @@ class RecordingCatalog:
             if is_previously_restricted(self.root, checksum):
                 raise RecordingError(403, "The benchmark recording was previously restricted.")
             item, _ = self._insert(path, "benchmark", checksum, local_test_permitted=True)
+        if item is None:
+            raise RecordingError(409, "Benchmark recording registration was not retained.")
         if item["checksum"] != checksum:
             raise RecordingError(409, "Registered benchmark recording bytes changed.")
         if item["processing_status"] != "validated":
-            item = self.validate(item["id"])
+            validated = self.validate(item["id"])
+            if validated is None:
+                raise RecordingError(409, "Benchmark recording validation was not retained.")
+            item = validated
         return item
 
     def generate_blank(self):
@@ -270,6 +278,7 @@ class RecordingCatalog:
                 raise RecordingError(503, "Install requirements-ml.txt in the dashboard environment to validate video.") from exc
             if fingerprint(stream) != before:
                 raise RecordingError(409, "Recording changed during validation. Retry with a stable file.")
+            result: dict[str, object] = {str(key): value for key, value in result.items()}
             result.update(checksum=checksum, fingerprint=before)
             self.repository.save_validation(ident, result)
         return self.get(ident)

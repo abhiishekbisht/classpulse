@@ -164,7 +164,8 @@ def build_official_report_fields(record: dict[str, Any]) -> dict[str, Any]:
     """Build normalized competition-contract report fields from a ledger revision."""
     report = record.get("report") or {}
     context = record.get("context") or {}
-    occ = context.get("occurrence") if isinstance(context.get("occurrence"), dict) else {}
+    occurrence = context.get("occurrence")
+    occ = occurrence if isinstance(occurrence, dict) else {}
     merged = {**occ, **context}
     anchor_info = _occurrence_anchor(merged)
     anchor_start = anchor_info[0] if anchor_info else None
@@ -175,7 +176,8 @@ def build_official_report_fields(record: dict[str, Any]) -> dict[str, Any]:
     duration_s = report.get("duration", merged.get("duration"))
     if duration_s is None and anchor_start is not None and anchor_end is not None:
         duration_s = (anchor_end - anchor_start).total_seconds()
-    totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
+    totals_value = report.get("totals")
+    totals = totals_value if isinstance(totals_value, dict) else {}
     present_s = report.get("present_seconds", totals.get("present"))
     present_min = round(present_s / 60.0, 2) if isinstance(present_s, (int, float)) else None
     duration_min = round(duration_s / 60.0, 2) if isinstance(duration_s, (int, float)) else None
@@ -213,7 +215,8 @@ def build_official_report_fields(record: dict[str, Any]) -> dict[str, Any]:
     if criterion is None and report_type == "Final lecture summary":
         criterion = status
 
-    neg_ctx = context.get("negative_evidence") if isinstance(context.get("negative_evidence"), dict) else {}
+    negative_evidence = context.get("negative_evidence")
+    neg_ctx = negative_evidence if isinstance(negative_evidence, dict) else {}
     neg_field_validated = bool(neg_ctx.get("field_validated", False))
     adverse_provisional = bool(
         (report_type == "Class Start Report" and status == "Not attended")

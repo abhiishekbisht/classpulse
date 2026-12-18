@@ -289,7 +289,7 @@ def mfa_enroll(
         secret = pyotp.random_base32()
         user.mfa_secret_enc = encrypt_mfa_secret(secret)
         user.updated_at = utcnow()
-        uri = pyotp.TOTP(secret).provisioning_uri(name=user.admin_id, issuer_name="ClassPulse")
+        uri = pyotp.totp.TOTP(secret).provisioning_uri(name=user.admin_id, issuer_name="ClassPulse")
         record_audit(
             "mfa_enrollment_started",
             "success",

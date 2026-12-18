@@ -57,9 +57,16 @@ class TimestampNormalizer:
         elif stamp.kind is TimestampKind.FRAME_INDEX:
             if stamp.frame_rate is None or not isfinite(stamp.frame_rate) or stamp.frame_rate <= 0:
                 raise ValueError("frame timestamps require a positive frame_rate")
+            if not isinstance(raw, (int, float)):
+                raise ValueError("frame timestamps require a numeric value")
             absolute = float(raw) / stamp.frame_rate
         else:
-            absolute = float(raw)
+            if isinstance(raw, (int, float)):
+                absolute = float(raw)
+            elif isinstance(raw, str):
+                absolute = float(raw)
+            else:
+                raise ValueError("timestamp value must be numeric or an ISO string")
             if stamp.kind is TimestampKind.UNIX_SECONDS:
                 utc = datetime.fromtimestamp(absolute, timezone.utc)
         if not isfinite(absolute) or absolute < 0:
@@ -182,7 +189,7 @@ class PacedFrameIterator:
         from time import monotonic, sleep
 
         wall_origin: float | None = None
-        source_origin: float | None = None
+        source_origin = 0.0
         for packet in self._frames:
             t = float(getattr(packet, "timestamp", 0.0))
             if self.pace_factor > 0:

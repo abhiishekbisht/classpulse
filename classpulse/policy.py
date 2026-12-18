@@ -77,10 +77,11 @@ class Lecture:
             for i in self.intervals if i.start < now
         ]
         totals = interval_totals(timeline)
-        totals['unknown'] += max(0, now - sum(totals.values()))
+        known_seconds = sum(float(value) for value in totals.values() if isinstance(value, (int, float)))
+        totals['unknown'] += max(0, now - known_seconds)
         window_end = min(now, p.attendance_deadline)
-        unknown_start = sum(max(0, min(i.end, window_end)-i.start) for i in self.intervals if i.state in (State.UNKNOWN, State.NO_DATA))
-        covered_start = sum(max(0, min(i.end, window_end)-i.start) for i in self.intervals)
+        unknown_start = float(sum(max(0, min(i.end, window_end)-i.start) for i in self.intervals if i.state in (State.UNKNOWN, State.NO_DATA)))
+        covered_start = float(sum(max(0, min(i.end, window_end)-i.start) for i in self.intervals))
         unknown_start += max(0, window_end-covered_start)
         reports = []
         seen = self.first_seen if self.confirmed_at is not None and self.confirmed_at <= now else None

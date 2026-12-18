@@ -4,6 +4,28 @@ from classpulse.intelligence import CandidateEvidence, RoleIntelligenceConfig, T
 from classpulse.tracking import Detection, TrackManager, TrackingConfig, UltralyticsByteTrackAdapter
 
 
+def test_adaptive_v3_initial_acquisition_requires_sustained_evidence():
+    cfg = RoleIntelligenceConfig(
+        mode="adaptive_v3",
+        minimum_confidence=0.45,
+        confirmation_observations=3,
+        evidence_bin_seconds=0.2,
+        confirmation_span_seconds=0.8,
+        role_continuity_hold_seconds=3.0,
+        release_score=0.22,
+        retention_confidence_floor=0.22,
+    )
+    intel = TeacherIntelligence(config=cfg)
+    evidence = CandidateEvidence("T0001", 0.0, 0.70, role_hint=1.0)
+    assert intel.update(0.0, [evidence]).status == "candidate_accumulating"
+    evidence = CandidateEvidence("T0001", 0.4, 0.70, role_hint=1.0)
+    assert intel.update(0.4, [evidence]).status == "candidate_accumulating"
+    evidence = CandidateEvidence("T0001", 0.8, 0.70, role_hint=1.0)
+    decision = intel.update(0.8, [evidence])
+    assert decision.status == "teacher_selected"
+    assert decision.track_id == "T0001"
+
+
 def test_track_manager_recovers_missed_and_renumbered_track_within_occlusion_window():
     cfg = TrackingConfig(allow_track_recovery=True, occlusion_tolerance_seconds=2.0)
     tm = TrackManager(config=cfg)

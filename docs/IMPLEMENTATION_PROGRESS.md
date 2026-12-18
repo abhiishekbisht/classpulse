@@ -95,3 +95,15 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - **Known remaining work:** Phase 20 role-selection accuracy is unresolved; Mar31 can initially select a bystander and there is insufficient human-verified ground truth to claim accuracy. Legacy static diagnostics remain and require systematic category-by-category cleanup.
 - **Next implementation step:** Resume Phase 20 only after the roadmap's exact requirements are reviewed, with authorized replay windows and existing benchmark evidence. Reproducible verification command:
   `CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 CLASSPULSE_UPLOAD_MIN_FREE_BYTES=1073741824 .venv/bin/python -m pytest -q`
+
+## Recovery and Phase 20 checkpoint — 2026-12-18
+
+- **Recovery commit:** `7022057` (`fix: finalize interrupted report and monitoring recovery`) preserved and committed the verified Phase 15–19 implementation.
+- **Historical report audit:** `scripts/audit_historical_reports.py` classified **70 invalid** and **378 historical** report records. The inventory identifies the 35 invalid G3 and 35 earlier benchmark report sets separately through benchmark-result metadata. No historical artifacts were rewritten.
+- **Upload configuration:** `CLASSPULSE_UPLOAD_MIN_FREE_BYTES` is the supported reserve setting. `CLASSPULSE_TEST_UPLOAD_RESERVE_BYTES` is unsupported and obsolete. Production protection remains active; tests use controlled disk-usage fixtures and the isolated `_test` PostgreSQL database.
+- **Workspace static analysis:** 117 files analyzed, 22 files affected, 92 workspace-policy errors. Strict mode under an identical source scope: 117 files analyzed, 102 files affected, 6,767 errors.
+- **Static repair work:** Production typing repairs covered detector result iteration, PyOTP public module imports, spatial optional calibration, ledger/session occurrence maps, frame-folder registration, inference profile/person values, recording registration and validation payloads, policy totals, reporting totals/context, timebase numeric inputs, and evaluation means.
+- **Phase 20 candidate:** Hybrid G3 initial acquisition now requires three sustained observations across 0.8 seconds instead of two observations across 0.4 seconds. This is evidence-based suppression of premature bystander acquisition, not a claim of improved accuracy.
+- **Phase 20 verification:** 7 focused acquisition and upload tests passed. Mar31 and Day25 replay could not re-run through the catalog because the historical recording IDs are absent from the current recording catalog. Cached authorized predictions and existing replay summaries remain preserved for comparison.
+- **Full verification:** 246 passed, 10 subtests passed, 0 failed in 23.92 seconds with the active MediaMTX/FFmpeg RTSP fixture, isolated `_test` PostgreSQL database, and upload reserve set to 1 GiB only for test execution.
+- **Compile/diff verification:** `compileall` and `git diff --check` passed.

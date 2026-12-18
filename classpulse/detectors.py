@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -165,7 +166,7 @@ class LocalDetector:
         options = {"imgsz": self.resolution} if self.resolution else {}
         results = predict(frame.image, conf=self.threshold, iou=self.nms_iou,
                           device=self.device, verbose=False, **options)
-        result = next(iter(results), None)
+        result = next(iter(results), None) if isinstance(results, Iterable) else None
         elapsed_ms = (perf_counter() - started) * 1000
         speed = getattr(result, "speed", {}) or {}
         self.last_timing = {"preprocessing_ms": speed.get("preprocess"),

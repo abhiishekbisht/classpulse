@@ -69,7 +69,7 @@ def evaluate(frames, threshold=.6, nms=.6, match_iou=.5, *, profile_digest=None)
         profile_digest=profile_digest,
         sensitivity=sens,
         specificity=spec,
-        balanced_accuracy=mean((sens,spec)) if None not in (sens,spec) else None,
+        balanced_accuracy=mean((float(sens), float(spec))) if sens is not None and spec is not None else None,
     )
 
 

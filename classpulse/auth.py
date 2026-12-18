@@ -280,7 +280,7 @@ def verify_totp_or_recovery(db, user: AdminUser, code: str) -> tuple[bool, str]:
     cleaned = (code or "").strip()
     if user.mfa_secret_enc and re.fullmatch(r"\d{6}", cleaned):
         secret = _mfa_fernet().decrypt(user.mfa_secret_enc.encode("utf-8")).decode("utf-8")
-        totp = pyotp.TOTP(secret)
+        totp = pyotp.totp.TOTP(secret)
         # Check current, -1, and +1 timestep for replay protection
         matched_step = None
         base_step = int(time.time() // totp.interval)

@@ -89,12 +89,14 @@ def _run(p, args, source, occurrence, offset):
     profile_data = json.loads(PROFILE_PATH.read_text())
     tracking_data = json.loads(TRACKING_PROFILE_PATH.read_text())
     tracking_id = args.tracking_profile or tracking_data.get('defaults',{}).get('baseline')
+    tracking_config = TrackingConfig()
     try:
         tracking_config = TrackingConfig(**tracking_data['profiles'][tracking_id])
     except (KeyError, TypeError, ValueError) as exc:
         p.error(f'Invalid tracking profile {tracking_id!r}: {exc}')
     role_data = json.loads(ROLE_PROFILE_PATH.read_text())
     role_id = args.role_profile or role_data.get('defaults',{}).get('baseline')
+    role_config = RoleIntelligenceConfig()
     try:
         role_config = RoleIntelligenceConfig(**role_data['profiles'][role_id])
     except (KeyError, TypeError, ValueError) as exc:
@@ -152,6 +154,9 @@ def _run(p, args, source, occurrence, offset):
         person_nms_iou = args.person_nms_iou if args.person_nms_iou is not None else person_data.get('nms_iou',nms_iou)
         person_resolution = args.person_resolution if args.person_resolution is not None else person_data.get('image_size',resolution)
         person_device = args.person_device or requested_device
+        person_threshold = float(person_threshold)
+        person_nms_iou = float(person_nms_iou)
+        person_resolution = int(person_resolution)
         if not 0 < person_threshold <= 1 or not 0 <= person_nms_iou <= 1:
             p.error('Person candidate confidence must be in (0, 1]; person NMS IoU must be in [0, 1]')
         if not 32 <= person_resolution <= 2048 or person_resolution % 32:
@@ -219,9 +224,15 @@ def _run(p, args, source, occurrence, offset):
                           primary_sha256=digest,generic_person=person_measurement)
     profile_fingerprint = hashlib.sha256(json.dumps(profile_record,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     print(f"Inference model: {spec.identifier}@{spec.version}; device: {requested_device} (requested)")
-    person = (LocalDetector(person_spec, person_threshold, person_device,
-                            candidate_threshold=person_threshold,resolution=person_resolution,
-                            nms_iou=person_nms_iou) if person_spec else None)
+    person = None
+    if (person_spec is not None and person_threshold is not None
+            and person_nms_iou is not None and person_resolution is not None
+            and isinstance(person_device, str)):
+        person = LocalDetector(
+            person_spec, person_threshold, person_device,
+            candidate_threshold=person_threshold, resolution=person_resolution,
+            nms_iou=person_nms_iou,
+        )
     fusion = Fusion(detector, person, cadence=person_cadence, resolution=resolution,
                    nms=None if args.diagnostic_candidates else nms_iou,
                    role_confirmation_confidence=role_confidence,

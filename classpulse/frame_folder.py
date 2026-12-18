@@ -102,7 +102,10 @@ def import_frame_folder(
     )
     if local_test_permitted:
         validated = catalog.validate(row["id"])
-        row = {**catalog.get(row["id"]), "validation": validated}
+        registered = catalog.get(row["id"])
+        if registered is None:
+            raise RuntimeError("Frame-folder recording registration disappeared after validation")
+        row = {**registered, "validation": validated}
     row["frame_count"] = written
     row["fps"] = float(fps)
     row["ordered_first_frame"] = frames[0].name

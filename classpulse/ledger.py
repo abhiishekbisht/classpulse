@@ -331,7 +331,8 @@ class Ledger:
         if not session_id:
             return
         now = datetime.now(timezone.utc).isoformat()
-        occ = snapshot.get("occurrence") if isinstance(snapshot.get("occurrence"), dict) else {}
+        occurrence = snapshot.get("occurrence")
+        occ: dict = occurrence if isinstance(occurrence, dict) else {}
         encoded = json.dumps(snapshot, allow_nan=False)
         with self.transaction() as db:
             existing = db.execute("SELECT created_at_utc FROM sessions WHERE session_id=?", (session_id,)).fetchone()

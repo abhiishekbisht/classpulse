@@ -46,3 +46,11 @@ Added `.vscode/settings.json`, `pyrightconfig.json`, `scripts/typecheck.sh` and 
 - `git diff --check` passed.
 - Phase 14A targeted regressions: **104 passed, 3 subtests passed**. The final role-check group passed all **34 tests**.
 - The detailed diagnostic JSON and per-file, severity, rule and category groups are stored under `private-data/audits/canonical_phases_15_19/`.
+
+## Recovery static-analysis checkpoint — 2026-12-18
+
+- Workspace Pyright policy: 117 files analyzed, 22 affected files, 92 errors.
+- Strict Pyright policy under the same include/exclude scope: 117 files analyzed, 102 affected files, 6,767 errors.
+- Strict and workspace counts are not directly comparable to older archived strict counts because historical comparisons used revision-specific project roots and source states.
+- The workspace total decreased from 161 to 92 after genuine production typing repairs. The remaining 92 diagnostics are concentrated in test fixtures, research/benchmark modules, and dynamic third-party interfaces.
+- Machine-readable workspace and strict outputs should be regenerated with `scripts/typecheck.sh --outputjson` and the temporary strict project pattern recorded in this file.
