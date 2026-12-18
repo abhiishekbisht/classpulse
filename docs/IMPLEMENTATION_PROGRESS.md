@@ -186,3 +186,21 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - **Full Regression & Static Checks:**
   - `node --check classpulse/static/js/*.js` and `.venv/bin/python -m compileall -q classpulse tests scripts ml` passed.
   - Full `pytest` suite with live MediaMTX + FFmpeg RTSP: **`261 passed, 10 subtests passed, 0 failed`** (`48.82s`).
+
+## Class Start & Early End Report Integration — 2026-12-18
+
+- **Starting Commit:** `2a6a895` (continuing from `731ad8c` + automated hybrid detection improvements).
+- **Canonical Event & Lifecycle Logic ([canonical_reports.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/canonical_reports.py)):**
+  - Implemented `evaluate_class_start()` supporting `ON_TIME`, `LATE_START`, `VERY_LATE_ARRIVAL`, `NOT_ATTENDED_WITHIN_WINDOW`, `UNCERTAIN`, `INSUFFICIENT_FOOTAGE`, and `PENDING`, with `PENDING`/`PROVISIONAL`/`FINALIZED`/`SUPERSEDED` lifecycle, policy snapshot (`300s` grace, `900s` arrival window, `10s` confirmation, `300s` early-end cutoff, `120s` departure confirmation), arrival coverage, and future-event bounds relative to `generated_at`.
+  - Implemented `evaluate_early_end()` separating temporary absences/returns (`temporary_absence_seconds`) from final early departure (`final_early_departure_s`), supporting multiple departure/return cycles, `ENDED_ON_TIME`, `RETURNED_BEFORE_END`, `PROVISIONAL_EARLY_DEPARTURE`, `ENDED_EARLY_DID_NOT_RETURN`, `INCOMPLETE_MONITORING`, and `UNCERTAIN`.
+- **Secure Report & Export API ([api/reports.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/api/reports.py), [exception_reports.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/exception_reports.py)):**
+  - Enriched `GET /api/reports/class-start/{id}`, `GET /api/reports/early-end/{id}`, and `GET /api/reports/{report_type}/{id}/export?format=pdf|csv|json` behind `require_admin` (`401` unauthenticated), validating same-origin `/api/` or `/static/` evidence URLs (`javascript:` stripped), preserving `UNVERIFIED_ROLE_INFERENCE_ONLY`, and including canonical timeline, policy snapshot, and evidence metadata in PDF/CSV/JSON exports.
+- **Scoped CSS, Urbanist Fonts & Safe DOM Renderer ([reports_cards.css](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/css/reports_cards.css), [reports_cards.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/reports_cards.js), [reports.html](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/templates/reports.html), [reports.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/reports.js)):**
+  - Namespaced all report card styles under `.cp-rpt-card` using existing self-hosted `urbanist.css` / `urbanist-latin*.woff2` fonts (`1440x900`, `1280x800`, `768x1024`, `390x844` responsive).
+  - Replaced unsafe HTML interpolation with `createElement`/`textContent` DOM construction, graceful `"Evidence unavailable"` fallbacks, canonical multi-state timeline rendering (`present`, `inferred`, `absent`, `unknown`, `no_data`), and in-page **View Card** inspection + period/status filters on `/reports`.
+- **Browser, Export & Regression Verification:**
+  - Playwright Chrome on `/reports` across `1440x900`, `1280x800`, `768x1024`, `390x844`: `REPORTS_PLAYWRIGHT_OK fonts= True errors= 0 5xx= 0`, `401` verified for unauthenticated access, `0` horizontal overflow.
+  - [test_canonical_class_start_and_early_end.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_canonical_class_start_and_early_end.py) + [test_canonical_presence.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_canonical_presence.py): `21 passed` (including all 10 Class Start cases, mandatory `09:00–09:55` `420s` temp absence / `0s` final early departure / `2,880s` presence example, `2,580s` acceptance, and PDF/CSV/JSON exports).
+  - `node --check classpulse/static/js/*.js` and `.venv/bin/python -m compileall -q classpulse tests scripts ml`: passed.
+  - Full `pytest` suite with live MediaMTX + FFmpeg RTSP: **`264 passed, 10 subtests passed, 0 failed`** (`51.93s`).
+- **Remaining Limitation:** Teacher identity remains inferred from video role evidence (`UNVERIFIED_ROLE_INFERENCE_ONLY`); independent college CCTV accuracy remains unverified without human-reviewed ground truth.

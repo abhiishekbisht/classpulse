@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Reports &amp; History — ClassPulse 1.0.0{% endblock %}
 {% block head_extra %}
+<link rel="stylesheet" href="/static/css/urbanist.css" />
 <link rel="stylesheet" href="/static/css/reports.css" />
+<link rel="stylesheet" href="/static/css/reports_cards.css" />
 {% endblock %}
 {% block content %}
 <div class="page-wrap">
@@ -23,9 +25,27 @@
 
   <div class="panel" style="padding:12px 16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
     <input id="cp-rep-date" type="date" />
-    <select id="cp-rep-room" style="min-width:160px;"><option value="">All classrooms</option></select>
-    <input id="cp-rep-fac" type="search" placeholder="Filter by faculty…" style="min-width:180px;" />
+    <select id="cp-rep-room" style="min-width:150px;"><option value="">All classrooms</option></select>
+    <input id="cp-rep-period" type="search" placeholder="Filter by period / subject…" style="min-width:170px;" />
+    <input id="cp-rep-fac" type="search" placeholder="Filter by scheduled teacher…" style="min-width:170px;" />
+    <select id="cp-rep-status" style="min-width:150px;">
+      <option value="">All statuses</option>
+      <option value="ON_TIME">On time</option>
+      <option value="LATE_START">Late start</option>
+      <option value="NOT_ATTENDED_WITHIN_WINDOW">Not attended</option>
+      <option value="ENDED_EARLY_DID_NOT_RETURN">Ended early</option>
+      <option value="RETURNED_BEFORE_END">Returned before end</option>
+      <option value="pending_review">Pending review</option>
+      <option value="confirmed">Confirmed</option>
+    </select>
     <button type="button" class="btn btn-sm btn-primary" id="cp-rep-apply">Apply Filters</button>
+  </div>
+
+  <div id="cp-rep-detail-wrap" style="display:none;margin-bottom:16px;">
+    <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+      <button type="button" class="btn btn-xs" id="cp-rep-detail-close">Close Report Card</button>
+    </div>
+    <div id="cp-rep-detail-card"></div>
   </div>
 
   <div class="panel" style="overflow-x:auto;padding:12px;" id="cp-rep-table-wrap">Loading reports…</div>
@@ -47,5 +67,6 @@
 </div>
 {% endblock %}
 {% block scripts %}
+<script src="/static/js/reports_cards.js"></script>
 <script type="module" src="/static/js/reports.js"></script>
 {% endblock %}

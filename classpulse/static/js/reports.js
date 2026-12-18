@@ -16,11 +16,45 @@ function currentFilters() {
   const f = {};
   const d = document.getElementById("cp-rep-date").value;
   const r = document.getElementById("cp-rep-room").value;
+  const p = (document.getElementById("cp-rep-period")?.value || "").trim();
   const fac = document.getElementById("cp-rep-fac").value.trim();
+  const st = document.getElementById("cp-rep-status")?.value || "";
   if (d) f.date = d;
   if (r) f.classroom_id = r;
+  if (p) f.period = p;
   if (fac) f.faculty = fac;
+  if (st) f.status = st;
   return f;
+}
+
+function matchesCardFilters(item, f) {
+  if (f.period && !String(item.subject || item.period || "").toLowerCase().includes(f.period.toLowerCase())) return false;
+  if (f.status) {
+    const st = String(item.status || "").toLowerCase();
+    const rev = String(item.review_status || "").toLowerCase();
+    if (!st.includes(f.status.toLowerCase()) && rev !== f.status.toLowerCase()) return false;
+  }
+  return true;
+}
+
+async function openCanonicalCard(kind, id) {
+  const wrap = document.getElementById("cp-rep-detail-wrap");
+  const cardEl = document.getElementById("cp-rep-detail-card");
+  if (!wrap || !cardEl) return;
+  wrap.style.display = "block";
+  cardEl.textContent = "Loading report card…";
+  try {
+    const res = await fetch(`/api/reports/${kind}/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = await res.json();
+    if (window.ClassPulseReports) {
+      if (kind === "class-start") window.ClassPulseReports.classStart(cardEl, payload);
+      else window.ClassPulseReports.earlyEnd(cardEl, payload);
+    }
+    wrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (err) {
+    cardEl.textContent = `Unable to load report (${err?.message || "request failed"}).`;
+  }
 }
 
 const reportLabels = {
@@ -111,13 +145,15 @@ function render() {
   const wrap = document.getElementById("cp-rep-table-wrap");
 
   if (mode === "class_start") {
-    if (!classStartReports.length) {
+    const f = currentFilters();
+    const visibleStart = classStartReports.filter((x) => matchesCardFilters(x, f));
+    if (!visibleStart.length) {
       wrap.innerHTML = `<div class="empty-state"><p>No late starts or non-attended classes yet.</p></div>`;
       return;
     }
-    wrap.innerHTML = `<div class="rpt-grid">${classStartReports
+    wrap.innerHTML = `<div class="rpt-grid">${visibleStart
       .map((r) => {
-        const isAbsent = r.status === "Not attended";
+        const isAbsent = r.status === "Not attended" || r.status === "NOT_ATTENDED_WITHIN_WINDOW";
         const pillCls = isAbsent ? "rpt-pill--absent" : "rpt-pill--late";
         return `
           <article class="rpt-card">
@@ -136,7 +172,10 @@ function render() {
             </div>
             ${r.evidence_frame_url ? `<img class="rpt-card__thumb" src="${escapeHtml(r.evidence_frame_url)}" alt="Evidence frame" />` : ""}
             <div class="rpt-card__foot">
-              <button type="button" class="btn btn-xs" data-rep-id="${escapeHtml(r.id)}">Review</button>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-xs btn-primary" data-card-kind="class-start" data-card-id="${escapeHtml(r.id)}">View Card</button>
+                <button type="button" class="btn btn-xs" data-rep-id="${escapeHtml(r.id)}">Review</button>
+              </div>
               <div style="display:flex;gap:6px;">
                 <a href="/api/reports/class-start/${encodeURIComponent(r.id)}/export?format=pdf" class="btn btn-xs">PDF</a>
                 <a href="/api/reports/class-start/${encodeURIComponent(r.id)}/export?format=csv" class="btn btn-xs">CSV</a>
@@ -147,16 +186,19 @@ function render() {
         `;
       })
       .join("")}</div>`;
+    wrap.querySelectorAll("[data-card-id]").forEach((btn) => btn.addEventListener("click", () => openCanonicalCard(btn.dataset.cardKind, btn.dataset.cardId)));
     wrap.querySelectorAll("[data-rep-id]").forEach((btn) => btn.addEventListener("click", () => openReport(btn.dataset.repId)));
     return;
   }
 
   if (mode === "early_end") {
-    if (!earlyEndReports.length) {
+    const f = currentFilters();
+    const visibleEnd = earlyEndReports.filter((x) => matchesCardFilters(x, f));
+    if (!visibleEnd.length) {
       wrap.innerHTML = `<div class="empty-state"><p>No early departures recorded yet.</p></div>`;
       return;
     }
-    wrap.innerHTML = `<div class="rpt-grid">${earlyEndReports
+    wrap.innerHTML = `<div class="rpt-grid">${visibleEnd
       .map((r) => {
         const pillCls = r.returned_at ? "rpt-pill--returned" : "rpt-pill--early";
         return `
@@ -177,7 +219,10 @@ function render() {
             </div>
             ${r.evidence_frame_url ? `<img class="rpt-card__thumb" src="${escapeHtml(r.evidence_frame_url)}" alt="Evidence frame" />` : ""}
             <div class="rpt-card__foot">
-              <button type="button" class="btn btn-xs" data-rep-id="${escapeHtml(r.id)}">Review</button>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-xs btn-primary" data-card-kind="early-end" data-card-id="${escapeHtml(r.id)}">View Card</button>
+                <button type="button" class="btn btn-xs" data-rep-id="${escapeHtml(r.id)}">Review</button>
+              </div>
               <div style="display:flex;gap:6px;">
                 <a href="/api/reports/early-end/${encodeURIComponent(r.id)}/export?format=pdf" class="btn btn-xs">PDF</a>
                 <a href="/api/reports/early-end/${encodeURIComponent(r.id)}/export?format=csv" class="btn btn-xs">CSV</a>
@@ -188,6 +233,7 @@ function render() {
         `;
       })
       .join("")}</div>`;
+    wrap.querySelectorAll("[data-card-id]").forEach((btn) => btn.addEventListener("click", () => openCanonicalCard(btn.dataset.cardKind, btn.dataset.cardId)));
     wrap.querySelectorAll("[data-rep-id]").forEach((btn) => btn.addEventListener("click", () => openReport(btn.dataset.repId)));
     return;
   }
@@ -427,6 +473,9 @@ async function boot() {
     render();
   });
   document.getElementById("cp-rep-apply").addEventListener("click", loadData);
+  document.getElementById("cp-rep-detail-close")?.addEventListener("click", () => {
+    document.getElementById("cp-rep-detail-wrap").style.display = "none";
+  });
   document.getElementById("cp-rd-close").addEventListener("click", () => (document.getElementById("cp-rep-drawer").style.display = "none"));
 
   await loadData();

@@ -152,24 +152,47 @@ class ExceptionReportRepository:
             db.refresh(row)
             return _report_dict(row)
 
-    def export_report(self, report_id: str, fmt: str) -> tuple[bytes, str, str]:
+    def export_report(self, report_id: str, fmt: str, *, formatted: dict[str, Any] | None = None) -> tuple[bytes, str, str]:
         rep = self.get_report(report_id)
         if not rep:
             raise KeyError(report_id)
+        data = formatted or rep
         ext = fmt.lower().strip()
+        prefix = str(data.get("report_id") or f"exception_{rep['id'][:8]}")
         if ext == "json":
-            return json.dumps(rep, indent=2).encode("utf-8"), "application/json", f"exception_{rep['id'][:8]}.json"
+            return json.dumps(data, indent=2).encode("utf-8"), "application/json", f"{prefix}.json"
         if ext == "csv":
             buf = io.StringIO()
             fields = [
-                "id", "report_type", "violation_code", "room_code", "subject", "assigned_faculty",
-                "scheduled_start_at", "scheduled_end_at", "observed_at", "confirmed_at", "return_at",
-                "presence_ratio", "presence_ratio_upper", "review_status", "review_note",
+                "report_id", "report_type", "status", "lifecycle", "room_code", "subject",
+                "faculty_name", "identity_verification_status", "scheduled_start", "scheduled_end",
+                "actual_start", "late_minutes", "departure_at", "left_early_minutes", "returned_at",
+                "temporary_absence_seconds", "review_status", "generated_at",
             ]
+            row = {
+                "report_id": data.get("report_id") or rep["id"],
+                "report_type": data.get("report_type") or rep["report_type"],
+                "status": data.get("status") or rep["violation_code"],
+                "lifecycle": data.get("lifecycle") or "PROVISIONAL",
+                "room_code": data.get("room_code") or rep.get("room_code"),
+                "subject": data.get("subject") or rep.get("subject"),
+                "faculty_name": data.get("faculty_name") or rep.get("assigned_faculty"),
+                "identity_verification_status": data.get("identity_verification_status") or "UNVERIFIED_ROLE_INFERENCE_ONLY",
+                "scheduled_start": data.get("scheduled_start") or rep.get("scheduled_start_at"),
+                "scheduled_end": data.get("scheduled_end") or rep.get("scheduled_end_at"),
+                "actual_start": data.get("actual_start") or rep.get("observed_at"),
+                "late_minutes": data.get("late_minutes"),
+                "departure_at": data.get("departure_at") or rep.get("observed_at"),
+                "left_early_minutes": data.get("left_early_minutes"),
+                "returned_at": data.get("returned_at") or rep.get("return_at"),
+                "temporary_absence_seconds": data.get("temporary_absence_seconds"),
+                "review_status": rep.get("review_status"),
+                "generated_at": data.get("generated_at") or rep.get("updated_at"),
+            }
             writer = csv.DictWriter(buf, fieldnames=fields)
             writer.writeheader()
-            writer.writerow({k: rep.get(k) for k in fields})
-            return buf.getvalue().encode("utf-8"), "text/csv", f"exception_{rep['id'][:8]}.csv"
+            writer.writerow(row)
+            return buf.getvalue().encode("utf-8"), "text/csv", f"{prefix}.csv"
         if ext == "pdf":
             from reportlab.lib.styles import getSampleStyleSheet
             from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
@@ -181,15 +204,33 @@ class ExceptionReportRepository:
                 story.append(Paragraph(escape(str(text)), styles[style]))
                 story.append(Spacer(1, 7))
 
-            p(f"ClassPulse — {rep['report_type']}", "Title")
-            p(f"Report ID: {rep['id']} | Violation: {rep['violation_code']} | Review: {rep['review_status']}")
-            p("Lecture & Classroom Metadata (Faculty is timetable metadata only)", "Heading2")
-            for k in ("room_code", "subject", "assigned_faculty", "scheduled_start_at", "scheduled_end_at", "observed_at", "confirmed_at", "return_at", "presence_ratio", "presence_ratio_upper"):
-                p(f"{k}: {rep.get(k)}")
-            p("Timestamped Evidence", "Heading2")
-            p(json.dumps(rep.get("evidence") or {}, indent=2))
-            p("Human Review", "Heading2")
-            p(f"Status: {rep['review_status']} | Note: {rep.get('review_note') or 'None'}")
+            p(f"ClassPulse — {data.get('report_type') or rep['report_type']}", "Title")
+            p(f"Report ID: {prefix} | Status: {data.get('status') or rep['violation_code']} | Lifecycle: {data.get('lifecycle', 'PROVISIONAL')} | Review: {rep['review_status']}")
+            p("Class & Timetable Metadata (Scheduled teacher is timetable metadata only; role inferred from video)", "Heading2")
+            for k in ("room_code", "subject", "faculty_name", "scheduled_start", "scheduled_end", "actual_start", "late_minutes", "departure_at", "left_early_minutes", "returned_at", "temporary_absence_seconds"):
+                val = data.get(k) if k in data else rep.get(k)
+                if val is not None:
+                    p(f"{k}: {val}")
+            if data.get("canonical_timeline"):
+                p("Canonical Timeline Intervals", "Heading2")
+                for seg in data["canonical_timeline"]:
+                    p(f"[{seg.get('start')}s - {seg.get('end')}s] {seg.get('state')}")
+            if data.get("policy_snapshot"):
+                p("Policy Snapshot", "Heading2")
+                p(json.dumps(data["policy_snapshot"]))
+            p("Evidence & Coverage", "Heading2")
+            ev_list = data.get("evidence") or []
+            if isinstance(ev_list, list) and ev_list:
+                for ev in ev_list:
+                    if isinstance(ev, dict):
+                        p(f"{ev.get('label')} | time={ev.get('time')} | teacher_conf={ev.get('teacher_confidence')} | person_conf={ev.get('person_confidence')}")
+            elif isinstance(ev_list, dict) and ev_list:
+                p(json.dumps(ev_list))
+            else:
+                p("Evidence unavailable (no captured frames attached).")
+            p("Limitations & Human Review", "Heading2")
+            p("Identity: UNVERIFIED_ROLE_INFERENCE_ONLY. Unknown/missing footage intervals are not counted as confirmed absence.")
+            p(f"Review Status: {rep['review_status']} | Note: {rep.get('review_note') or 'None'}")
             SimpleDocTemplate(buf).build(story)
-            return buf.getvalue(), "application/pdf", f"exception_{rep['id'][:8]}.pdf"
+            return buf.getvalue(), "application/pdf", f"{prefix}.pdf"
         raise ValueError("Unsupported format; use json, csv, or pdf.")
