@@ -72,12 +72,17 @@ def _model_health():
         profile_path = ROOT / "configs/inference_profiles.json"
         data = json.loads(profile_path.read_text())
         load_profiles(profile_path)
+        profile, _, tracking, role_id, role, preferred_device = Monitor.recorded_baseline(ROOT, profile_id="hybrid_g3")
         return {"status": "ready", "issues": [], "selected_model": spec.version,
                 "checkpoint_sha256": spec.sha256,
-                "requested_device": data.get("defaults", {}).get("preferred_device", "cpu"),
-                "profile": "hybrid_g"}
+                "requested_device": preferred_device,
+                "profile": profile.identifier,
+                "role_mode": role.mode,
+                "imgsz": profile.image_size,
+                "sampling_fps": profile.sampling_fps,
+                "allow_track_recovery": tracking.allow_track_recovery}
     except Exception as exc:
-        return {"status": "degraded", "issues": [str(exc)], "profile": "hybrid_g"}
+        return {"status": "degraded", "issues": [str(exc)], "profile": "hybrid_g3"}
 
 
 def _verify_demo_loopback_bind() -> None:
@@ -652,6 +657,36 @@ def list_sessions(
 @app.post("/api/reports/recover")
 def recover_reports(_auth: AuthContext = Depends(require_admin)):
     return StudioRepository().recover_historical_reports()
+
+
+@app.get("/api/system-info")
+def system_info(_auth: AuthContext = Depends(require_admin)):
+    import os
+    import subprocess
+    git_commit = "unknown"
+    try:
+        git_commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True).strip()
+    except Exception:
+        pass
+    spec = selected_teacher(ROOT)
+    profile, _, tracking, role_id, role, preferred_device = Monitor.recorded_baseline(ROOT, profile_id="hybrid_g3")
+    return {
+        "git_commit": git_commit,
+        "env": os.getenv("CLASSPULSE_ENV", "development"),
+        "database": os.getenv("CLASSPULSE_DB_NAME", "classpulse"),
+        "artifacts_dir": str((ROOT / "private-data" / "outputs").resolve()),
+        "model_profile": profile.identifier,
+        "role_mode": role.mode,
+        "e02_model": {"version": spec.version, "sha256": spec.sha256, "checkpoint": str(spec.checkpoint)},
+        "inference": {
+            "imgsz": profile.image_size,
+            "sampling_fps": profile.sampling_fps,
+            "nms_iou": profile.nms_iou,
+            "role_confirmation_confidence": profile.role_confirmation_confidence,
+            "device": preferred_device,
+            "allow_track_recovery": tracking.allow_track_recovery,
+        },
+    }
 
 
 @app.get("/api/monitor/{identifier}/detections")

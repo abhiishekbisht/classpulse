@@ -2,6 +2,7 @@
 """Resumable 36-video genuine classroom benchmark runner for ClassPulse AI."""
 from __future__ import annotations
 
+import argparse
 import gc
 import hashlib
 import json
@@ -9,7 +10,6 @@ import os
 import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
 
 import cv2
@@ -60,11 +60,13 @@ def _collect_videos() -> list[dict]:
             continue
         seen_sha.add(sha)
         cap = cv2.VideoCapture(str(path))
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-        nframes = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        cap.release()
+        try:
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+            nframes = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        finally:
+            cap.release()
         dur = round(nframes / fps, 2) if fps > 0 else 0.0
         manifest.append({
             "video_id": path.stem,
@@ -85,9 +87,42 @@ def _collect_videos() -> list[dict]:
     return manifest
 
 
+def _iter_video_frames(cap: cv2.VideoCapture, fps: float, stride: int):
+    fidx = 0
+    sidx = 0
+    while True:
+        ok, img = cap.read()
+        if not ok:
+            break
+        if fidx % stride == 0:
+            ts = fidx / fps
+            yield Frame(identifier=sidx, timestamp=ts, image=img, source_pts_seconds=ts)
+            sidx += 1
+        fidx += 1
+
+
+def _make_frame_collector(confs: list[float]):
+    stats: dict[str, float | int | None] = {"yes": 0, "total": 0, "first_conf_ts": None}
+
+    def _on_frame(_pkt, obs, _d):
+        stats["total"] = int(stats["total"] or 0) + 1
+        if obs.get("role_confirmed"):
+            stats["yes"] = int(stats["yes"] or 0) + 1
+            if stats["first_conf_ts"] is None and obs.get("source_video_seconds") is not None:
+                stats["first_conf_ts"] = float(obs["source_video_seconds"])
+            if obs.get("confidence") is not None:
+                confs.append(float(obs["confidence"]))
+
+    return stats, _on_frame
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--profile", default="hybrid_g2")
+    parser.add_argument("--results-file", default="private-data/external-testing/results/36_video_benchmark.json")
+    args = parser.parse_args()
     manifest_path = ROOT / "private-data/external-testing/manifests/36_video_manifest.json"
-    results_path = ROOT / "private-data/external-testing/results/36_video_benchmark.json"
+    results_path = ROOT / args.results_file
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     results_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -106,7 +141,7 @@ def main() -> None:
 
     spec = ModelSpec.from_config(json.loads((ROOT / "configs/selected-model.json").read_text()), ROOT)
     pspec = ModelSpec.from_config(json.loads((ROOT / "configs/person_detector.json").read_text()), ROOT)
-    prof, tid, tcfg, rid, rcfg, dev = Monitor.recorded_baseline(ROOT, profile_id="hybrid_g2")
+    prof, _tid, tcfg, _rid, rcfg, _dev = Monitor.recorded_baseline(ROOT, profile_id=args.profile)
     repo = StudioRepository()
 
     results = list(existing.values())
@@ -121,49 +156,33 @@ def main() -> None:
         period = 1.0 / sample_fps
 
         cap = cv2.VideoCapture(str(vpath))
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        if not cap.isOpened():
+            cap.release()
+            print(f"[{idx}/{len(manifest)}] Failed to open video: {item['filename']}")
+            continue
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
         stride = max(1, round(fps / sample_fps))
-
-        def _frame_gen():
-            fidx = 0
-            sidx = 0
-            while True:
-                ok, img = cap.read()
-                if not ok:
-                    break
-                if fidx % stride == 0:
-                    ts = fidx / fps
-                    yield Frame(identifier=sidx, timestamp=ts, image=img, source_pts_seconds=ts)
-                    sidx += 1
-                fidx += 1
 
         tdet = LocalDetector(spec, prof.role_confirmation_confidence, "mps", candidate_threshold=prof.candidate_confidence, resolution=prof.image_size, nms_iou=prof.nms_iou)
         pdet = LocalDetector(pspec, 0.25, "mps", candidate_threshold=0.25, resolution=prof.image_size, nms_iou=0.70)
-        fus = Fusion(tdet, person=pdet, cadence=1, nms=prof.nms_iou, preserve_teacher_candidates=True, role_confirmation_confidence=prof.role_confirmation_confidence, sampling_period=period, model_checksum=spec.sha256)
-        sess = Session(ROOT / "private-data/runtime", dur, period, fus, threshold=prof.candidate_confidence, role_confirmation_threshold=prof.role_confirmation_confidence, tracking_association_iou=prof.tracking_association_iou, tracking_config=tcfg, role_intelligence_config=rcfg, role_profile_id="hybrid_g2", room=f"Benchmark ({item['source']})")
-        sess.backend_tracker = UltralyticsByteTrackAdapter(track_high_thresh=0.35, track_low_thresh=0.10, new_track_thresh=0.25)
+        fus = Fusion(tdet, person=pdet, cadence=1, nms=prof.nms_iou, preserve_teacher_candidates=(args.profile != "hybrid_g3"), role_confirmation_confidence=prof.role_confirmation_confidence, sampling_period=period, model_checksum=spec.sha256)
+        sess = Session(ROOT / "private-data/runtime", dur, period, fus, threshold=prof.candidate_confidence, role_confirmation_threshold=prof.role_confirmation_confidence, tracking_association_iou=prof.tracking_association_iou, tracking_config=tcfg, role_intelligence_config=rcfg, role_profile_id=args.profile, room=f"Benchmark ({item['source']})")
+        sess.backend_tracker = UltralyticsByteTrackAdapter(
+            track_high_thresh=0.35,
+            track_low_thresh=0.10,
+            new_track_thresh=0.25,
+            track_buffer_seconds=2.5 if tcfg.allow_track_recovery else None,
+            frame_rate=sample_fps,
+        )
         sess.metadata.update(source_mode="recorded_neural", standalone=True, benchmark_source=item["source"], sanitized_url=item["filename"])
 
-        obs_yes = 0
-        obs_total = 0
         confs: list[float] = []
-        first_conf_ts = None
-
-        def _on_frame(pkt, obs, _d):
-            nonlocal obs_yes, obs_total, first_conf_ts
-            obs_total += 1
-            if obs.get("role_confirmed"):
-                obs_yes += 1
-                if first_conf_ts is None:
-                    first_conf_ts = obs.get("source_video_seconds")
-                if obs.get("confidence") is not None:
-                    confs.append(float(obs["confidence"]))
-
-        sess.on_frame = _on_frame
-        repo.create_analysis(sess.id, None, model_profile="hybrid_g2")
+        stats, on_frame_cb = _make_frame_collector(confs)
+        sess.on_frame = on_frame_cb
+        repo.create_analysis(sess.id, None, model_profile=args.profile)
         t0 = time.perf_counter()
         try:
-            snap = sess.run(_frame_gen())
+            snap = sess.run(_iter_video_frames(cap, fps, stride))
         finally:
             cap.release()
         elapsed = time.perf_counter() - t0
@@ -173,6 +192,9 @@ def main() -> None:
         snap["report_status"] = "ready"
         repo.save_snapshot(snap)
 
+        obs_yes = int(stats["yes"] or 0)
+        obs_total = int(stats["total"] or 0)
+        first_conf_ts = stats["first_conf_ts"]
         row = {
             **item,
             "status": "completed",
@@ -182,7 +204,7 @@ def main() -> None:
             "teacher_yes_frames": obs_yes,
             "predicted_presence_pct": round(100.0 * obs_yes / max(1, obs_total), 2),
             "mean_confidence_pct": round(100.0 * sum(confs) / len(confs), 2) if confs else None,
-            "first_confirmed_ts": round(first_conf_ts, 2) if first_conf_ts is not None else None,
+            "first_confirmed_ts": round(float(first_conf_ts), 2) if first_conf_ts is not None else None,
             "processing_seconds": round(elapsed, 2),
             "effective_fps": round(obs_total / max(0.001, elapsed), 2),
             "rss_mb": _rss_mb(),
@@ -190,7 +212,9 @@ def main() -> None:
             "report_pdf_path": f"private-data/outputs/{sess.id}/report.pdf",
         }
         results.append(row)
-        results_path.write_text(json.dumps({"count": len(results), "results": results}, indent=2))
+        tmp_res = results_path.with_suffix(".tmp")
+        tmp_res.write_text(json.dumps({"count": len(results), "results": results}, indent=2))
+        os.replace(tmp_res, results_path)
         print(f"[{idx}/{len(manifest)}] {item['filename']:28s} dur={dur:6.1f}s | YES={obs_yes:4d}/{obs_total:4d} ({row['predicted_presence_pct']:5.1f}%) | eff_fps={row['effective_fps']:5.1f} | RSS={row['rss_mb']}MB")
 
         gc.collect()

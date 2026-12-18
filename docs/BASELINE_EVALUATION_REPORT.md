@@ -217,3 +217,15 @@ To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:
 - **Browser E2E Verification (`127.0.0.1:8010`, Playwright Chrome):** `initial_rows=200`, `'Showing 200 of 283'`, `load_more=True`, `rows_after_load_more=283`, `day25_matches=1`, `mar31_matches=2`, `drawer_open=True`, `page_errors=[]`.
 - **Full Regression Suite (with live MediaMTX + FFmpeg RTSP streaming `9KWX452cEvk.mp4`):**
   `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v` → **`208 passed, 10 subtests passed, 0 failed`** (`21.01s`), including [test_reports_pagination_recovery.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_reports_pagination_recovery.py).
+
+### G. Production `Monitor` Re-Analysis (`Mar31` & `Day25`) & 35-Video `hybrid_g3` Benchmark
+- **Production `Monitor` Re-Analysis (`hybrid_g3`, `5 FPS`, `640px`, `mps`, preserving original reports):**
+  - `Mar31_CamD_1_Credits.mp4` (`session=f06c8daf-4424-4a8d-a2e2-8ebccb7d5fad`): **`present = 305.30s / 337.60s (90.43%)`**, `unknown=32.30s`, `absent=0.00s` (vs original `52.15s` / `15.45%` in `52e6f5eb-5206-4d13-8e09-18bd956a5960`).
+  - `Day25_CamD_1.mp4` (`session=a0f49243-ca34-438a-9aa0-940283905e8d`): **`present = 435.43s / 481.15s (90.50%)`**, `unknown=45.71s`, `absent=0.00s` (vs original `131.63s` / `27.36%` in `15f186e5-edf2-4347-8e09-18bd956a5960`).
+- **35-Video `hybrid_g3` Benchmark (`320.6` min total, `21m 16s` wall-clock, `2.0 FPS` for >120s / `5.0 FPS` for <=120s):**
+  - **14 Mass DOE lessons:** `74.9%–94.3%` YES (`26.0–30.5` eff_fps, `172.8–316.1 MB` RSS; vs `19.4%–46.8%` under `hybrid_g2`).
+  - **14 OUC-CGE clips:** `53.9%–96.0%` YES (`24.0–29.7` eff_fps, `292.0–397.9 MB` RSS; vs `7.7%–94.0%` under `hybrid_g2`).
+  - **2 EVENT-CLASS clips:** `ev_18M_gear_flat.mp4` `95.3%` (vs `64.0%`), `ev_8M_theta_flat.mp4` `16.0%` (vs `6.0%`) at `30.3–30.6` eff_fps.
+  - **5 MIT OCW lectures:** `87.5%–98.0%` YES (`30.5–34.0` eff_fps, `147.8–157.9 MB` RSS; vs `25.6%–74.2%` under `hybrid_g2`).
+  - **Fix Included:** Resolved `StopIteration` in `TeacherIntelligence.support_start` ([intelligence.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/intelligence.py#L594-L604)) when `_temporal[track_id]` retained no non-contradictory rows during `role_continuity_hold`.
+- **System Info Endpoint:** Added `GET /api/system-info` ([server.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/server.py)) and wired it into the Info modal ([auth_shell.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/auth_shell.js)) so operators can verify the active Git commit, `hybrid_g3` / `adaptive_v3`, E02 SHA-256, `640px`, `5 FPS`, `mps`, and DB name.

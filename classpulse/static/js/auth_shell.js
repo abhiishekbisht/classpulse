@@ -119,13 +119,22 @@ function bindTopbarEvents() {
   });
 
   const aboutModal = document.getElementById("cp-about-modal");
-  document.getElementById("cp-about-btn")?.addEventListener("click", () => {
+  document.getElementById("cp-about-btn")?.addEventListener("click", async () => {
     const h = currentHealth || {};
+    let sys = null;
+    try {
+      const r = await fetch("/api/system-info", { credentials: "same-origin" });
+      if (r.ok) sys = await r.json();
+    } catch {}
+    const inf = sys?.inference || {};
+    const e02 = sys?.e02_model || {};
     document.getElementById("cp-about-body").innerHTML = `
-      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Vision Pipeline</span><span class="mono">${escapeHtml(h.profile || "hybrid_g")} · E02 + YOLO11n + ByteTrack</span></div>
-      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Selected Model</span><span class="mono">${escapeHtml(h.selected_model || "teacher_yolo11n_E02_recovered_v1")}</span></div>
-      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Database</span><span class="mono">${escapeHtml(h.database || "PostgreSQL")} (${escapeHtml(h.database_status || "unknown")})</span></div>
-      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Compute Device</span><span class="mono">${escapeHtml(h.requested_device || "mps")}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Build / Git Commit</span><span class="mono">${escapeHtml(sys?.git_commit || "—")} (${escapeHtml(sys?.env || "development")})</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Vision Pipeline</span><span class="mono">${escapeHtml(sys?.model_profile || h.profile || "hybrid_g3")} (${escapeHtml(sys?.role_mode || h.role_mode || "adaptive_v3")}) · E02 + YOLO11n + ByteTrack</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Selected Model</span><span class="mono">${escapeHtml(e02.version || h.selected_model || "teacher_yolo11n_E02_recovered_v1")}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Model SHA-256</span><span class="mono" style="font-size:0.72rem;">${escapeHtml(String(e02.sha256 || h.checkpoint_sha256 || "").slice(0, 16))}…</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Inference Config</span><span class="mono">${escapeHtml(String(inf.imgsz || 640))}px · ${escapeHtml(String(inf.sampling_fps || 5))} FPS · NMS ${escapeHtml(String(inf.nms_iou ?? 0.5))} · ${escapeHtml(String(inf.device || h.requested_device || "mps"))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Database</span><span class="mono">${escapeHtml(sys?.database || h.database || "PostgreSQL")} (${escapeHtml(h.database_status || "unknown")})</span></div>
       <p style="font-size:0.82rem;color:var(--muted);margin-top:6px;line-height:1.5;">
         Model detections and punctuality flags are provisional observations requiring authorized human review. Timetable faculty names are metadata only and do not represent biometric or facial identity verification.
       </p>

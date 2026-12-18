@@ -594,8 +594,13 @@ class TeacherIntelligence:
     def support_start(self, track_id: str) -> float:
         """Earliest retained direct evidence for the current role decision."""
         if self.config.mode in {"temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}:
-            return next(row.timestamp for row in self._temporal[track_id]
-                        if not row.contradictory and not row.competing and row.continuity_reliable)
+            rows = self._temporal.get(track_id) or ()
+            for row in rows:
+                if not row.contradictory and not row.competing and row.continuity_reliable:
+                    return row.timestamp
+            if rows:
+                return rows[0].timestamp
+            return self._last_confirmed_ts if self._last_confirmed_ts is not None else 0.0
         return self._history[track_id][0][0]
 
     def reset_role(self) -> None:
