@@ -33,10 +33,14 @@ class Monitor:
         inference_path = root/'configs'/'inference_profiles.json'
         profile_data = json.loads(inference_path.read_text())
         baseline_id, profiles = load_profiles(inference_path)
-        if profile_id in {"hybrid_e", "hybrid_g"}:
+        if profile_id in {"hybrid_e", "hybrid_g", "hybrid_g2"}:
             base_prof = profiles.get("fps_5") or profiles[baseline_id]
             inference = replace(base_prof, identifier=profile_id, role_confirmation_confidence=0.35, sampling_fps=5)
             chosen_id = profile_id
+        elif profile_id == "hybrid_g3":
+            base_prof = profiles.get("fps_5") or profiles[baseline_id]
+            inference = replace(base_prof, identifier="hybrid_g3", nms_iou=0.50, role_confirmation_confidence=0.449, sampling_fps=5)
+            chosen_id = "hybrid_g3"
         else:
             chosen_id = profile_id if (profile_id and profile_id in profiles) else baseline_id
             inference = profiles[chosen_id]
@@ -44,6 +48,8 @@ class Monitor:
         tracking_data = json.loads((root/'configs'/'tracking_profiles.json').read_text())
         tracking_id = tracking_data['defaults']['baseline']
         tracking = TrackingConfig(**tracking_data['profiles'][tracking_id])
+        if chosen_id == "hybrid_g3":
+            tracking = replace(tracking, allow_track_recovery=True)
         role_data = json.loads((root/'configs'/'role_intelligence_profiles.json').read_text())
         role_id = chosen_id if chosen_id in role_data['profiles'] else role_data['defaults']['baseline']
         role = RoleIntelligenceConfig(**role_data['profiles'][role_id])
@@ -65,7 +71,7 @@ class Monitor:
             with catalog.analysis(source) as pinned:
                 duration = pinned.duration
             spec = selected_teacher(self.root)
-            profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root, profile_id="hybrid_g2")
+            profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root, profile_id=profile_id or "hybrid_g3")
             preset_name, target_fps = self.resolve_sampling_fps(fps_preset)
             from dataclasses import replace
             profile = replace(profile, sampling_fps=target_fps)
@@ -163,7 +169,13 @@ class Monitor:
             session.root = self.root
             self.channels = {session.id: channel}
             from .tracking import UltralyticsByteTrackAdapter
-            session.backend_tracker = UltralyticsByteTrackAdapter(track_high_thresh=.35, track_low_thresh=.10, new_track_thresh=.25)
+            session.backend_tracker = UltralyticsByteTrackAdapter(
+                track_high_thresh=.35,
+                track_low_thresh=.10,
+                new_track_thresh=.25,
+                track_buffer_seconds=2.5 if tracking.allow_track_recovery else None,
+                frame_rate=float(target_fps),
+            )
             session.metadata.update(tracker="Ultralytics ByteTrack + anonymous temporal tracker", person_model=person_spec.identifier, analysis_mode=mode, source_id=source, source_mode="recorded_neural",
                                     monitoring_mode="recorded_neural", standalone=not bool(lecture_context),
                                     lecture_context=lecture_context)

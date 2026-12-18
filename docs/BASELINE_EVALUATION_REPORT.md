@@ -187,3 +187,20 @@ To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:
 - **Final Regression Suite (with live MediaMTX + FFmpeg RTSP streaming `9KWX452cEvk.mp4`):**
   - `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v`: **`198 passed, 10 subtests passed, 0 failed`** (`31.63s`), including 4 new tests in [test_hybrid_g3.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_hybrid_g3.py) and `test_scheduled_rtsp_monitor_real_stream_smoke`.
 - **Remaining Limitations:** `420` Mass DOE review frames (`private-data/external-testing/annotations/mass_doe_pending_review/`) remain unreviewed (`reviewed: false`); `35`-video full rerun under `hybrid_g3` + `nms=0.50` and `15/30`-minute continuous live RTSP soak benchmarks remain pending for final submission.
+
+### E. `Mar31_CamD_1_Credits.mp4` Presence-Duration Root Cause & Correction
+- **Recording & Original Failed Session:** `46730e3c-6593-4d65-91c2-dc760c635e68` (`2fe16bc5999c4903927b480b5ef98955.mp4`, `337.60s`), original session `52e6f5eb-5206-4d13-8e09-18bd956a5960` (`model_profile: hybrid_g`, `target_sampling_fps: 9.99`, `role_confirmation_threshold: 0.35`).
+- **Original Failed Output (`observations.csv` + `report.json`):** `present=52.15s` (`15.45%`), `unknown=285.45s`, `absent=0.0s`, `no_data=0.0s` (`role_confirmed=521/3373` = `15.4%`), despite **`2,792 / 3,373` (`82.8%`)** sampled frames having genuine raw E02 teacher confidence `>= 0.449` (and `2,947 / 3,373` `>= 0.352`).
+- **Exact Root Cause:**
+  1. `TrackManager._frame` (`tracking.py`) allowed `unmatched_people` (`role="person"`) to enter `owners`/`backend_owners` and `motion()` checks against active `teacher_candidate` tracks, causing repeated `contested` / `ambiguous` / `fragment` track resets (`19` track ID resets in `12s` while ByteTrack kept `bt-1` continuously) and a `ZeroDivisionError` guard gap in `TrackManager.motion` when `step <= 0`.
+  2. `TrackManager._frame` prioritized `near_tied` stale tracks over a unique `same_backend` ByteTrack match.
+  3. `Monitor.recorded_baseline` (`monitor.py`) defaulted to `hybrid_g2` without `allow_track_recovery=True`, `nms=0.50`, or FPS-scaled `track_buffer_seconds=2.5`.
+- **Fixes Applied (`tracking.py`, `monitor.py`):**
+  - Prevented `role != "teacher_candidate"` detections from matching, contesting, or resetting `teacher_candidate` tracks when `allow_track_recovery=True`; prioritized unique `same_backend` ByteTrack matches (`+1.0` sort key); guarded `step <= 0` in `TrackManager.motion`.
+  - Promoted `hybrid_g3` (`nms_iou=0.50`, `role_confirmation_confidence=0.449`, `allow_track_recovery=True`, `mode="adaptive_v3"`, FPS-scaled `track_buffer_seconds=2.5`) as the production default in `Monitor.start` / `Monitor.recorded_baseline` while keeping `hybrid_g` and `hybrid_g2` reproducible.
+- **Before vs. After on `Mar31_CamD_1_Credits.mp4` (`337.60s`, `640px`, `mps`, `E02` SHA-256 `2b5dbf47...`):**
+  - Original (`hybrid_g` @ `10 FPS`): **`52.15s` (`15.45%`)**
+  - Corrected (`hybrid_g3` @ `2 FPS`): **`303.50s` (`89.9%`)**, `607/676` selected, `8.0 appFPS`
+  - Corrected (`hybrid_g3` @ `5 FPS`): **`304.40s` (`90.2%`)**, `1522/1688` selected, `11` track IDs across `337.6s`, `8.1 appFPS`
+- **Temporal Regression Coverage ([test_temporal_presence_regression.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_temporal_presence_regression.py)):** Added `7` tests covering 338s fluctuating confidence (`95%` ↔ `40%`), `300s/38s` (`88.76%`) interval reconciliation, student near teacher non-transfer, extended tracking loss expiration, camera disconnect `No Data`, and `2 FPS` vs `5 FPS` sampling invariance.
+- **Full Regression Suite (with live MediaMTX + FFmpeg RTSP streaming `9KWX452cEvk.mp4`):** `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v` → **`205 passed, 10 subtests passed, 0 failed`** (`20.92s`).

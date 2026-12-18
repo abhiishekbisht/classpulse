@@ -266,6 +266,8 @@ class TrackManager:
             return True, False
         prior = track.observations[-2]
         step = last.timestamp-prior.timestamp
+        if step <= 0:
+            return True, False
         vx = ((box[0]+box[2])-(prior.box[0]+prior.box[2]))/(2*w*step)
         vy = ((box[1]+box[3])-(prior.box[1]+prior.box[3]))/(2*h*step)
         residual = hypot(dx-vx*dt, dy-vy*dt)
@@ -299,21 +301,32 @@ class TrackManager:
             if not all(map(isfinite, d.box)) or r <= x or b <= y or not 0 <= d.confidence <= 1:
                 raise ValueError("Invalid detection")
             if d.backend_track_id is not None:
-                backend_owners.setdefault(d.backend_track_id, []).append(i)
+                if not self.config.allow_track_recovery or d.role == "teacher_candidate":
+                    backend_owners.setdefault(d.backend_track_id, []).append(i)
             options = []
             for key, track in self.tracks.items():
+                if self.config.allow_track_recovery and d.role != "teacher_candidate" and any(o.confidence > 0 for o in track.observations):
+                    continue
                 overlap = intersection_over_union(track.observations[-1].box, d.box)
                 compatible, moving = self.motion(track, d)
-                if compatible and overlap >= self.iou_threshold:
-                    options.append((overlap, key, moving))
-                    owners.setdefault(key, []).append(i)
-                elif d.backend_track_id is not None and d.backend_track_id in track.backend_ids:
+                same_backend = (
+                    d.backend_track_id is not None
+                    and d.backend_track_id in track.backend_ids
+                )
+                if (compatible and overlap >= self.iou_threshold) or (
+                    self.config.allow_track_recovery and d.role == "teacher_candidate" and same_backend
+                ):
+                    options.append((max(overlap, 0.01 if same_backend else 0.0) + (1.0 if (self.config.allow_track_recovery and same_backend) else 0.0), key, moving))
+                    if not self.config.allow_track_recovery or d.role == "teacher_candidate":
+                        owners.setdefault(key, []).append(i)
+                elif same_backend:
                     retired.add(key)
                     changed_backend.add(i)
+            options.sort(reverse=True)
             matches.append(options)
             near_tied = (len(options) > 1 and options[0][0] - options[1][0]
                          <= self.config.reassociation_ambiguity_margin)
-            if d.ambiguous or near_tied or (options and i in changed_backend):
+            if (not self.config.allow_track_recovery and d.ambiguous) or near_tied or (options and i in changed_backend):
                 contested.add(i)
             for j in range(i):
                 if self.config.allow_track_recovery and (rows[j].role != "teacher_candidate" or d.role != "teacher_candidate"):
