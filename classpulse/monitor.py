@@ -65,7 +65,7 @@ class Monitor:
             with catalog.analysis(source) as pinned:
                 duration = pinned.duration
             spec = selected_teacher(self.root)
-            profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root, profile_id="hybrid_g")
+            profile, tracking_id, tracking, role_id, role, preferred_device = self.recorded_baseline(self.root, profile_id="hybrid_g2")
             preset_name, target_fps = self.resolve_sampling_fps(fps_preset)
             from dataclasses import replace
             profile = replace(profile, sampling_fps=target_fps)
@@ -128,7 +128,8 @@ class Monitor:
                 tracking_association_iou=profile.tracking_association_iou,
                 tracking_config=tracking, role_intelligence_config=role,
                 role_profile_id=role_id, evidence_allowed=False,
-                persistence=StudioSessionPersistence(), detection_store=DetectionStore())
+                persistence=StudioSessionPersistence(), detection_store=DetectionStore(),
+                defer_completion=True)
             from .progressive import PreviewChannel
             channel = PreviewChannel(session.id, mode)
             if lecture_context:
@@ -216,16 +217,37 @@ class Monitor:
     def execute(session,frames):
         try:
             session.run(frames)
-            if session.phase.value == "COMPLETED":
+            if session.phase.value in ("FINALIZING", "COMPLETED"):
                 session.preview_channel.flush()
                 from .analysis_report import generate_report
-                if session.metadata.get("analysis_mode") == "fast":
-                    from .server import export_annotated_mp4
-                    export_annotated_mp4(session.id)
-                generate_report(session.root, session.id, session.preview_channel)
-        except Exception:
+                mp4_ready = None
+                mp4_status = None
+                try:
+                    generate_report(session.root, session.id, session.preview_channel)
+                    if session.metadata.get("analysis_mode") == "fast":
+                        from .server import export_annotated_mp4
+                        export_annotated_mp4(session.id)
+                        mp4_ready = True
+                        mp4_status = "ready"
+                    session.finalize_completion(
+                        report_ready=True,
+                        report_status="ready",
+                        annotated_mp4_ready=mp4_ready,
+                        annotated_mp4_status=mp4_status,
+                    )
+                except Exception as exc:
+                    import logging
+                    logging.getLogger(__name__).exception("Report generation failed for session %s", session.id)
+                    session.finalize_completion(
+                        report_ready=False,
+                        report_status="failed",
+                        report_error=str(exc),
+                    )
+        except Exception as exc:
             import logging
             logging.getLogger(__name__).exception("Monitoring session %s failed",session.id)
+            if hasattr(session, "finalize_completion"):
+                session.finalize_completion(report_ready=False, report_status="failed", report_error=str(exc))
         finally:
             session.preview_channel.finish(session.phase.value)
             close=getattr(session.fusion,"close",None)
@@ -233,6 +255,12 @@ class Monitor:
                 close()
             import gc
             gc.collect()
+            try:
+                import torch
+                if hasattr(torch, "mps") and torch.backends.mps.is_available():
+                    torch.mps.empty_cache()
+            except Exception:
+                pass
 
     def stop(self, identifier):
         with self.lock:

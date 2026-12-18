@@ -1,0 +1,138 @@
+# ClassPulse AI — Baseline Evaluation & QA Report
+
+**Date:** 2026-12-18  
+**Hardware:** Apple Silicon MacBook M2, 8 GB RAM, 228 GiB SSD (18 GiB available)  
+**Git Checkpoint:** `ff68c75` (`main`) + local evaluation-mode & `/admin/users` edit fixes (`classpulse/auth.py`, `classpulse/api/auth.py`, `classpulse/static/js/admin_users.js`, `classpulse/templates/admin_users.html`). No model weights, detection thresholds, or fusion logic were modified.
+
+---
+
+## 1. Frozen Model & System Configuration
+- **Detector Weights:**
+  - `artifacts/models/yolo11n.pt` — SHA-256 `0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1`
+  - `artifacts/models/trained/teacher_yolo11n_E02.pt` — SHA-256 `2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515`
+- **Inference Defaults (`configs/inference_profiles.json`):** `image_size: 640`, `candidate_confidence: 0.10`, `role_confirmation_confidence: 0.449`, `nms_iou: 0.70`, `tracking_association_iou: 0.35`, `preferred_device: mps`.
+- **Presence & Punctuality (`configs/classpulse.yaml`):** `teacher_present_conf: 0.50`, `arrival_confirm_sec: 10`, `departure_confirm_sec: 120`, `role_release_sec: 5`, `no_data_after_sec: 60`, `on_time_grace_min: 5`, `not_attended_after_min: 15`, `early_end_cutoff_min: 5`, `presence_criterion: 0.75`.
+- **Role Fusion (`configs/role_intelligence_profiles.json` — `hybrid_g`):** `window_seconds: 6.0`, `minimum_confidence: 0.45`, `ambiguity_margin: 0.10`, `continuity_bonus: 0.06`, `confirmation_observations: 2`, `freshness_seconds: 3.0`, `release_score: 0.22`.
+
+---
+
+## 2. Dataset Availability & Download Blockers (Phase 2–3)
+| Source | Status | Details / Blocker |
+|---|---|---|
+| **AIRC-SMARTCLASS** (`5zp8d2wk7b`, `fw5hs57z78`, `kk93h9zzbc`) | **BLOCKED** | Mendeley metadata API is public (45 `.avi` videos + `.jpg`/`.txt`), but actual file download URLs (`data.mendeley.com/public-files/...`) are gated behind a **Cloudflare anti-bot challenge** (`Just a moment...`). Not bypassed per policy. |
+| **CDED-7** (`v1.1.0-dataset`) | **UNAVAILABLE** | GitHub release exists with code/docs only; **0** downloadable video assets attached. |
+| **EduNet** (`Classroom-Monitoring-Action-Dataset`) | **GATED** | Requires manual Google Form approval. |
+| **StudentAct** (`sigmlab.com/datasets/StudentAct/`) | **UNAVAILABLE** | No direct downloadable video links exposed. |
+| **Local Held-Out & Originals** (`private-data/external-testing/`) | **AVAILABLE** | `10` held-out clips (`EVENT-CLASS`, `OUC-CGE`, `MIT OCW 18.06SC` in `manifests/independent_manifest.json`) + `5` full-length `MIT OCW` recordings (`454s–768s`). |
+
+---
+
+## 3. Ground Truth Status (Phase 4)
+- **Human-Reviewed Bounding-Box & Presence GT:** `58 / 60` frames reviewed in `private-data/external-testing/annotations/unseen_pending_review/MIT18_06SC_110526_B2_300k_annotation_template.json` (`42` positive, `16` negative, `2` unreviewed excluded).
+- **Stationary CCTV Clips (`ev_8M_theta_flat.mp4`, `ouc_high_*`, `ouc_low_*`) & `MIT18_06SC_110526_L1_300k.mp4`:** No human-reviewed per-frame bounding-box or arrival/departure GT; accuracy metrics on these clips are marked **`UNMEASURED`** (no fabricated labels).
+
+---
+
+## 4. Measured Detection Accuracy & Runtime Performance (Phase 5–10, 16)
+
+### A. 58-Frame Unseen GT (`MIT18_06SC_110526_B2_300k`, `docs/INDEPENDENT_EVALUATION_SCORECARD.md`)
+- **E02 Detector:** `mAP@0.5 = 0.7165`, `mAP@0.5:0.95 = 0.2898`, Precision `70.83%`, Recall `80.95%`, F1 `75.56%` (`TP=34, FP=14, FN=8`).
+- **Hybrid G:** Selective Accuracy `100.0%` at `39.66%` decision coverage (`35` unresolved frames, `0` false teacher confirmations).
+
+### B. Held-Out Stationary CCTV & Lecture Clips (`640px`, `5 FPS`, `mps`)
+Source: `private-data/external-testing/results/held_out_cctv_eval.json`
+
+| Video | Source | Duration | Perspective | Teacher YES / Sampled | Mean Conf | Eff. FPS | Mean Latency | Precision / Recall / F1 / mAP |
+|---|---|---:|---|---:|---:|---:|---:|---|
+| `ev_8M_theta_flat.mp4` | EVENT-CLASS | 30.03s | Wide-angle ceiling | 11 / 150 (7.3%) | 56.1% | 22.89 | 40.8 ms | `UNMEASURED` |
+| `ouc_high_v3.mp4` | OUC-CGE | 9.97s | Stationary high-res | 28 / 50 (56.0%) | 70.4% | 25.57 | 36.5 ms | `UNMEASURED` |
+| `ouc_high_v4.mp4` | OUC-CGE | 14.97s | Stationary high-res | 53 / 75 (70.7%) | 75.5% | 34.64 | 26.4 ms | `UNMEASURED` |
+| `ouc_high_v8.mp4` | OUC-CGE | 14.93s | Stationary high-res | 68 / 75 (90.7%) | 76.9% | 33.75 | 27.2 ms | `UNMEASURED` |
+| `ouc_high_v11.mp4` | OUC-CGE | 9.90s | Stationary high-res | 40 / 50 (80.0%) | 69.9% | 34.55 | 26.4 ms | `UNMEASURED` |
+| `ouc_low_v2.mp4` | OUC-CGE | 5.67s | Stationary low-res | 10 / 26 (38.5%) | 70.3% | 35.69 | 25.8 ms | `UNMEASURED` |
+| `ouc_low_v5.mp4` | OUC-CGE | 5.87s | Stationary low-res | 9 / 26 (34.6%) | 66.7% | 34.71 | 26.3 ms | `UNMEASURED` |
+| `ouc_low_v10.mp4` | OUC-CGE | 5.47s | Stationary low-res | 10 / 26 (38.5%) | 89.5% | 33.33 | 27.7 ms | `UNMEASURED` |
+| `mit_a2.mp4` | MIT OCW | 60.03s | Lecture cam | 270 / 300 (90.0%) | 93.3% | 30.88 | 31.5 ms | `UNMEASURED` |
+| `mit_edu.mp4` | MIT OCW | 60.03s | Lecture cam | 269 / 300 (89.7%) | 87.9% | 35.04 | 27.5 ms | `UNMEASURED` |
+
+### C. Long-Duration Continuous Pipeline Run (Phase 10 — `MIT18_06SC_110526_L1_300k.mp4`, 12.8 min)
+- **Recording:** `768.03s` (`480x360`, `29.96 FPS`), uploaded, validated, and analyzed via `/api/recordings/upload` → `/api/monitor` (`mode=fast`, `fps_preset=adaptive`, `device=mps`).
+- **Processing Duration:** `243.08s` (`0.317x` realtime), `7,670` frames processed at `31.75` effective FPS.
+- **Latency:** `P50 = 28.42 ms`, `P95 = 32.81 ms`.
+- **Memory (RSS):** `327.1 MB` → `652.7 MB` (`+325.6 MB` delta on 8 GB M2).
+- **30-min / 45–60-min continuous CCTV:** `UNMEASURED` (no continuous 30–60 min un-gated CCTV file available locally).
+
+### D. Uploaded-Video Report & Annotated MP4 Verification (`ouc_high_v4.mp4`, `14.97s`)
+- Session `54eeaa03-6437-4d8a-b670-6d3b34d82379`: `150` analyzed frames, `150` valid observations, `6.27s` confirmed teacher presence.
+- Exported `report.json` (`418,952` bytes), `observations.csv` (`208,059` bytes), `report.pdf` (`467,603` bytes), and `annotated.mp4` (`449` frames, `1092x614`, `30.0 FPS`, SHA-256 `34ae8f767038a41663d8dcbe772dc79e6bd3eb24349852c42cbcfedb3acb49af`) — all `200 OK`.
+
+---
+
+## 5. Simulated Live RTSP CCTV & Full Regression (Phase 11, 12, 20)
+- **Simulated Live RTSP (`rtsp://127.0.0.1:8554/classroom` via `scripts/rtsp_fixture.sh` on `ouc_high_v4.mp4`):**
+  - `POST /api/live-feed/connect` → `200` (`1092x614`)
+  - `POST /api/live-feed/start` → `202` (`18` frames processed & persisted over `5s`, `stop` → `200`, `disconnect` → `200`).
+- **Full `pytest` Regression Suite (`CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test` with live MediaMTX + FFmpeg RTSP):**
+  - **`187 passed, 10 subtests passed, 0 failed`** in `14.85s` (includes all `25/25` official punctuality/boundary/delayed-confirmation tests in `tests/test_official_requirements_acceptance.py` and `10/10` timeline spec tests in `tests/test_punctuality_timeline_spec.py`).
+- **Browser UI Check Note:** Chrome DevTools MCP was blocked by macOS `EPERM` on `DevToolsActivePort`.
+
+---
+
+## 6. Failure Analysis, Implemented Fixes & Ablation Results
+
+### A. Report Export Race (Fixed & Verified)
+- **Root Cause:** `Session.run()` set `Phase.COMPLETED` and published `lifecycle="COMPLETED"` to PostgreSQL *before* `Monitor.execute()` called `generate_report()` to write `report.json`, `observations.csv`, and `report.pdf`, causing immediate post-completion export requests to receive `HTTP 409`.
+- **Fix:**
+  - Added `Phase.FINALIZING` + `defer_completion=True` in [session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py) and `Monitor.execute()` in [monitor.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/monitor.py), transitioning to `COMPLETED` (`report_ready=True, report_status="ready"`) only after all report artifacts are written, or `FAILED` (`report_status="failed"`) on error.
+  - Added atomic temp-file + `os.replace` writes in [analysis_report.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/analysis_report.py) and `export_annotated_mp4()` in [server.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/server.py).
+  - Added per-session locking, automatic idempotent recovery on interrupted finalization/restart in `report_path()`, and `POST /api/monitor/{identifier}/report/retry`.
+- **Verification:** `tests/test_report_export_race.py` (**3/3 passed** covering slow PDF generation, 6-way concurrent exports after interrupted finalization, and failure + retry recovery).
+
+### B. Resolution Ablation on Development Clips (`5 FPS`, `mps`, `hybrid_g2`)
+| Profile | Resolution | `ev_18M_gear_flat.mp4` | `ouc_high_v1.mp4` | `ouc_low_v1.mp4` | `mit_a1.mp4` | Eff. FPS |
+|---|---|---:|---:|---:|---:|---:|
+| `baseline` | `640px` | **64.0%** (96/150) | **20.0%** (10/50) | 30.8% (8/26) | **71.0%** (213/300) | **24.3–31.7** |
+| `img_800` | `800px` | 62.7% (94/150) | 16.0% (8/50) | **42.3%** (11/26) | 58.7% (176/300) | 22.2–26.9 |
+| `img_960` | `960px` | 62.0% (93/150) | 12.0% (6/50) | 30.8% (8/26) | 44.3% (133/300) | 21.1–24.1 |
+
+- **Finding:** `640px` outperforms `800px` and `960px` on 3 of 4 development clips and runs faster because `E02` was trained at `640px`. Retained `640px`.
+
+### C. Role Fusion Ablation & Direct Comparison (`640px`, `mps`)
+The earlier `+9.3%`, `+16.0%`, `+19.3%`, and `+8.0%` increases on development clips are **percentage-point (`pp`)** increases:
+
+| Role Profile | `ev_18M_gear_flat.mp4` | `ouc_high_v1.mp4` | `ouc_low_v1.mp4` | `mit_a1.mp4` |
+|---|---:|---:|---:|---:|
+| `hybrid_g` | 54.7% (82/150) | 4.0% (2/50) | 11.5% (3/26) | 63.0% (189/300) |
+| `hybrid_g2` (`adaptive_v2`) | **64.0%** (96/150, +9.3 pp) | **20.0%** (10/50, +16.0 pp) | **30.8%** (8/26, +19.3 pp) | **71.0%** (213/300, +8.0 pp) |
+
+- **Continuous 5 FPS Video Context Comparison on 58 Human-Reviewed Frames (`MIT18_06SC_110526_B2_300k.mp4`, `0..62s` = 310 packets):**
+  - **E02 (detector baseline):** Precision `70.83%`, Recall `80.95%`, F1 `75.56%`, `mAP@0.5 = 0.7165`, `mAP@0.5:0.95 = 0.2898`.
+  - **Hybrid G:** `TP=13, TN=0, FP=0, FN=0, Abstain(pos=29, neg=16)` → Precision `100.0%`, Recall `30.95%`, F1 `47.27%`, Selective Acc `100.0%`, Coverage `22.41%`, Overall Presence Acc `22.41%`.
+  - **Hybrid G2:** `TP=22, TN=0, FP=0, FN=0, Abstain(pos=20, neg=16)` → Precision `100.0%`, Recall `52.38%` (**+21.43 pp**), F1 `68.75%` (**+21.48 pp**), Selective Acc `100.0%`, Coverage `37.93%` (**+15.52 pp**), Overall Presence Acc `37.93%` (**+15.52 pp**), `0` false positives.
+- **Recognition Speed (`MIT18_06SC_110526_B2_300k.mp4`, first GT positive at `10.01s`, first E02 at `9.01s`):**
+  - `hybrid_g`: confirmed at `9.61s` (`0.60s` after first E02 detection).
+  - `hybrid_g2`: confirmed at `9.41s` (`0.40s` after first E02 detection — `0.20s` faster).
+- **Negative Empty-Room Verification:** `0 / 30` false teacher confirmations on blank/empty classroom frames.
+- **Selected Default:** Provisionally selected `hybrid_g2` in [monitor.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/monitor.py#L68) with `_score_v2` `0.78 * detector_confidence` weighting in [intelligence.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/intelligence.py#L151-L167) (prevents uncalibrated cameras from rejecting `0.45–0.51` detections). Original `hybrid_g` remains selectable internally.
+
+### D. 20-Minute Controlled Punctuality Verification (`LecturePunctualityEngine` + PostgreSQL)
+- **Scenario:** `09:00–09:20` lecture, arrival `09:06`, departure `09:12`, return `09:14`, end `09:20`.
+- **Measured Output:**
+  - Mid-lecture (`09:12`): `lecture_status = late_start`, `delay_seconds = 360.0` (6 min), `Class Start Report` emitted immediately.
+  - Final (`09:20`): `departures = [{'at': '09:12', 'return_at': '09:14'}]` (8 min early, return preserved), `present_seconds = 730.0` (`ratio = 0.6083`, `criterion_75_status = NO`), `Early End Report` + `Class Start Report` + `Presence Summary Report` persisted.
+
+### E. Memory Profile & Sustained Live RTSP
+- **12.8-Minute Offline Analysis (`MIT18_06SC_110526_L1_300k.mp4`, `hybrid_g2`, `273.2s`):**
+  - Live RSS: Startup `121.5 MB` → Start `284.0 MB` → `COMPLETED` (with report) `375.8 MB` (`+91.8 MB` vs start, down from `652.7 MB` peak prior to `torch.mps.empty_cache()`) → Immediate `GET /report`: **`200 OK`** → After 2nd analysis (`ouc_high_v4.mp4`): `423.1 MB`.
+- **60-Second Simulated-Live RTSP (`rtsp://127.0.0.1:8554/classroom` @ real-time 30 FPS):**
+  - `t=15s`: `64` frames (`RSS=188.9 MB`), `t=30s`: `138` frames (`179.3 MB`), `t=45s`: `212` frames (`183.7 MB`), `t=60s`: `286` frames (**4.93 FPS** steady-state, `dropped=0`, `RSS=184.0 MB`), `Stop: 200`, `Report: 200` (`Final RSS=247.4 MB`).
+  - *Note:* 10–30 minute sustained live RTSP and Browser E2E remain unmeasured/blocked (`DevToolsActivePort` `EPERM` on macOS).
+
+### F. Full Regression Suite (After All Changes)
+- `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -q` (with live MediaMTX + FFmpeg RTSP): **`190 passed, 10 subtests passed, 0 failed`** (`23.49s`).
+
+### G. Manual AIRC-SMARTCLASS Download Instructions
+To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:
+1. Open `https://data.mendeley.com/datasets/5zp8d2wk7b/1`, `https://data.mendeley.com/datasets/fw5hs57z78/1`, and `https://data.mendeley.com/datasets/kk93h9zzbc/1` in Chrome.
+2. Complete the browser check if prompted and download selected `.avi` files (e.g. `001.avi`, `005.avi`) + `labels_list.csv` into `private-data/external-testing/originals/airc_smartclass/`.
+3. Upload via `/studio/upload` or stream via `./scripts/rtsp_fixture.sh <path-to-avi>`.

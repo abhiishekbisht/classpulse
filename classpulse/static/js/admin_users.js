@@ -8,6 +8,8 @@ let activeTab = "accounts";
 let currentUser = null;
 let evaluationMode = false;
 
+const REAUTH_CANCELLED = Symbol("reauth_cancelled");
+
 async function ensureRecentAuth(fn) {
   try {
     return await fn();
@@ -24,7 +26,7 @@ async function ensureRecentAuth(fn) {
           await api.reauth(pw, null);
         },
       });
-      if (!ok) return null;
+      if (!ok) return REAUTH_CANCELLED;
       return await fn();
     }
     throw err;
@@ -124,17 +126,15 @@ async function handleRowAction(act, id) {
   const target = users.find((u) => String(u.id) === String(id));
   if (!target) return;
   if (act === "edit") {
-    await promptDialog({
-      title: `Edit display name (${target.admin_id})`,
-      label: "Display name",
-      initialValue: target.display_name,
-      confirmLabel: "Save",
-      onSubmit: async (val) => {
-        await ensureRecentAuth(() => api.updateAdminUser(target.id, { display_name: val.trim() }));
-        showToast(`Updated display name for ${target.admin_id}.`, "success");
-        await loadData();
-      },
-    });
+    const modal = document.getElementById("cp-edit-admin-modal");
+    const errEl = document.getElementById("cp-ea-err");
+    document.getElementById("cp-ea-title").textContent = `Edit Administrator (${target.admin_id})`;
+    document.getElementById("edit-display-name").value = target.display_name || "";
+    document.getElementById("edit-role").value = target.role || "admin";
+    document.getElementById("edit-active").value = target.is_active ? "true" : "false";
+    modal.dataset.targetId = String(target.id);
+    errEl.style.display = "none";
+    modal.style.display = "flex";
   } else if (act === "reset") {
     const minLen = evaluationMode ? 8 : 15;
     await promptDialog({
@@ -145,7 +145,8 @@ async function handleRowAction(act, id) {
       confirmLabel: "Reset Password",
       onSubmit: async (pw) => {
         if (pw.length < minLen) throw new Error(`Password must be at least ${minLen} characters.`);
-        await ensureRecentAuth(() => api.resetAdminPassword(target.id, pw));
+        const res = await ensureRecentAuth(() => api.resetAdminPassword(target.id, pw));
+        if (res === REAUTH_CANCELLED) return;
         showToast(`Password reset for ${target.admin_id}.`, "success");
         await loadData();
       },
@@ -158,6 +159,7 @@ async function handleRowAction(act, id) {
       confirmLabel: "Revoke Sessions",
       onConfirm: async () => {
         const res = await ensureRecentAuth(() => api.revokeAdminSessions(target.id));
+        if (res === REAUTH_CANCELLED) return;
         showToast(`Revoked ${res?.revoked_sessions ?? 0} session(s) for ${target.admin_id}.`, "success");
         await loadData();
       },
@@ -172,7 +174,8 @@ async function handleRowAction(act, id) {
       danger: !nextActive,
       confirmLabel: nextActive ? "Enable Account" : "Disable Account",
       onConfirm: async () => {
-        await ensureRecentAuth(() => api.updateAdminUser(target.id, { is_active: nextActive }));
+        const res = await ensureRecentAuth(() => api.updateAdminUser(target.id, { is_active: nextActive }));
+        if (res === REAUTH_CANCELLED) return;
         showToast(`${target.admin_id} ${nextActive ? "enabled" : "disabled"}.`, "success");
         await loadData();
       },
@@ -226,7 +229,8 @@ async function boot() {
       return;
     }
     try {
-      await ensureRecentAuth(() => api.createAdminUser({ admin_id, display_name, role, temporary_password }));
+      const res = await ensureRecentAuth(() => api.createAdminUser({ admin_id, display_name, role, temporary_password }));
+      if (res === REAUTH_CANCELLED) return;
       form.reset();
       modal.style.display = "none";
       showToast(`Administrator ${admin_id} created.`, "success");
@@ -234,6 +238,35 @@ async function boot() {
     } catch (err) {
       errEl.textContent = err?.message || "Could not create administrator.";
       errEl.style.display = "flex";
+    }
+  });
+
+  const editModal = document.getElementById("cp-edit-admin-modal");
+  const editForm = document.getElementById("cp-edit-admin-form");
+  const editErr = document.getElementById("cp-ea-err");
+  document.getElementById("cp-ea-close").addEventListener("click", () => (editModal.style.display = "none"));
+  document.getElementById("cp-ea-cancel").addEventListener("click", () => (editModal.style.display = "none"));
+  editForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    editErr.style.display = "none";
+    const targetId = editModal.dataset.targetId;
+    const display_name = document.getElementById("edit-display-name").value.trim();
+    const role = document.getElementById("edit-role").value;
+    const is_active = document.getElementById("edit-active").value === "true";
+    if (!display_name) {
+      editErr.textContent = "Display name is required.";
+      editErr.style.display = "flex";
+      return;
+    }
+    try {
+      const res = await ensureRecentAuth(() => api.updateAdminUser(targetId, { display_name, role, is_active }));
+      if (res === REAUTH_CANCELLED) return;
+      editModal.style.display = "none";
+      showToast("Administrator updated.", "success");
+      await loadData();
+    } catch (err) {
+      editErr.textContent = err?.message || "Could not update administrator.";
+      editErr.style.display = "flex";
     }
   });
 

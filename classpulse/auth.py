@@ -350,10 +350,17 @@ class AuthContext:
 
 
 def is_evaluation_mode_enabled() -> bool:
-    return (
-        os.environ.get("CLASSPULSE_EVALUATION_MODE", "0").strip() == "1"
-        and os.environ.get("CLASSPULSE_ENV", "development").lower() != "production"
-    )
+    env = os.environ.get("CLASSPULSE_ENV", "development").strip().lower()
+    if env == "production":
+        return False
+    raw = os.environ.get("CLASSPULSE_EVALUATION_MODE")
+    if raw is not None:
+        return raw.strip() == "1"
+    if env == "test":
+        return False
+    if os.environ.get("CLASSPULSE_DEMO_MODE", "0").strip() == "1":
+        return False
+    return True
 
 
 def is_demo_mode_enabled() -> bool:

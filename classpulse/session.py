@@ -25,6 +25,7 @@ class Phase(str, Enum):
     CREATED = "CREATED"
     READY = "READY"
     RUNNING = "RUNNING"
+    FINALIZING = "FINALIZING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
@@ -177,6 +178,7 @@ class Session:
         persistence=None,
         detection_store=None,
         on_frame=None,
+        defer_completion: bool = False,
     ):
         self.policy = Policy(
             duration=duration,
@@ -242,6 +244,7 @@ class Session:
         self.runtime.mkdir(parents=True, exist_ok=True)
         self.id = str(uuid.uuid4())
         self.phase = Phase.CREATED
+        self.defer_completion = bool(defer_completion)
         self.cancel = Event()
         self.metadata = dict(
             session_id=self.id,
@@ -328,11 +331,39 @@ class Session:
 
     def write(self, value):
         self.snapshot = dict(value, **self.metadata, lifecycle=self.phase.value)
-        if self.phase in (Phase.RUNNING, Phase.COMPLETED, Phase.FAILED, Phase.CANCELLED):
+        if self.phase in (Phase.RUNNING, Phase.FINALIZING, Phase.COMPLETED, Phase.FAILED, Phase.CANCELLED):
             now = monotonic()
             if self.phase != Phase.RUNNING or now - self._last_snapshot_saved >= 1.0:
                 self.ledger.save_session(self.snapshot)
                 self._last_snapshot_saved = now
+        if self.on_publish is not None:
+            self.on_publish(self.snapshot)
+
+    def finalize_completion(
+        self,
+        *,
+        report_ready: bool,
+        report_status: str,
+        report_error: str | None = None,
+        annotated_mp4_ready: bool | None = None,
+        annotated_mp4_status: str | None = None,
+    ) -> None:
+        self.phase = Phase.COMPLETED if report_ready else Phase.FAILED
+        self.metadata["report_ready"] = bool(report_ready)
+        self.metadata["report_status"] = report_status
+        if report_error is not None:
+            self.metadata["report_error"] = report_error
+        else:
+            self.metadata.pop("report_error", None)
+        if annotated_mp4_ready is not None:
+            self.metadata["annotated_mp4_ready"] = bool(annotated_mp4_ready)
+        if annotated_mp4_status is not None:
+            self.metadata["annotated_mp4_status"] = annotated_mp4_status
+        base = dict(self.snapshot or {})
+        base.update(self.metadata)
+        base["lifecycle"] = self.phase.value
+        self.snapshot = base
+        self.ledger.save_session(self.snapshot)
         if self.on_publish is not None:
             self.on_publish(self.snapshot)
 
@@ -1292,7 +1323,14 @@ class Session:
                 last_end = end
         if last_end < duration:
             lecture.add(last_end, duration, State.NO_DATA)
-        self.phase = Phase.COMPLETED
+        if self.defer_completion:
+            self.phase = Phase.FINALIZING
+            self.metadata["report_ready"] = False
+            self.metadata["report_status"] = "generating"
+            self.metadata.setdefault("annotated_mp4_ready", False)
+            self.metadata.setdefault("annotated_mp4_status", "not_started")
+        else:
+            self.phase = Phase.COMPLETED
         tail_sampled = last_end == duration and previous >= 0
         publish(
             duration,

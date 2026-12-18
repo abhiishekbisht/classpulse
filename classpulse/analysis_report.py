@@ -2,10 +2,22 @@
 import base64
 import csv
 import json
+import os
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 from .repositories import StudioRepository
+
+
+def _atomic_write_bytes(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.tmp-", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+        tmp.write(data)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp_path, target)
 
 
 def observation_timeline(rows, duration, step):
@@ -46,7 +58,8 @@ def generate_report(root, identifier, channel=None):
     uncertain = 0
     valid_observations = 0
     person_counts = []
-    with csv_path.open('w',newline='') as out:
+    csv_tmp = folder / f".observations.csv.tmp-{os.getpid()}"
+    with csv_tmp.open('w', newline='') as out:
         writer=csv.DictWriter(out,fieldnames=['seq','source_video_seconds','confidence','candidate_count','role_confirmed','observation_state','camera_health','detections'])
         writer.writeheader()
         for batch in repo.iter_observations(identifier, batch_size=5000):
@@ -66,6 +79,7 @@ def generate_report(root, identifier, channel=None):
                 if r.get('camera_health') != 'no_data':
                     valid_observations += 1
                 person_counts.append(len(r.get('detections') or []))
+    os.replace(csv_tmp, csv_path)
     timeline = observation_timeline(timeline_inputs, duration, step)
     observed_seconds = sum(i['end']-i['start'] for i in timeline if i['state'] == 'model_supported_role')
     uncertain_seconds = sum(i['end']-i['start'] for i in timeline if i['state'] != 'model_supported_role')
@@ -109,12 +123,12 @@ def generate_report(root, identifier, channel=None):
     if channel:
         for i,frame in enumerate(channel.evidence):
             name=f'evidence-{i:02}.jpg'
-            (folder/name).write_bytes(base64.b64decode(frame['jpeg'].split(',',1)[1]))
+            _atomic_write_bytes(folder/name, base64.b64decode(frame['jpeg'].split(',',1)[1]))
             evidence.append(dict(path=name,source_timestamp=frame['source_timestamp'],detections=frame['detections']))
         report['performance']['preview_encoding_ms']=channel.render_seconds*1000/max(1,channel.count)
     report['evidence']=evidence
     json_path=folder/'report.json'
-    json_path.write_text(json.dumps(report,indent=2))
+    _atomic_write_bytes(json_path, json.dumps(report,indent=2).encode('utf-8'))
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -204,7 +218,9 @@ def generate_report(root, identifier, channel=None):
             story.append(Spacer(1, 6))
 
     pdf_path = folder / "report.pdf"
-    SimpleDocTemplate(str(pdf_path), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm).build(story)
+    pdf_tmp = folder / f".report.pdf.tmp-{os.getpid()}"
+    SimpleDocTemplate(str(pdf_tmp), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm).build(story)
+    os.replace(pdf_tmp, pdf_path)
     for kind,path in [('report_json',json_path),('observations_csv',csv_path),('report_pdf',pdf_path)]:
         repo.add_output(identifier,kind,path)
     return report

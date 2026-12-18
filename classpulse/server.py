@@ -645,15 +645,32 @@ def export_annotated_mp4(identifier: str, _auth: AuthContext = Depends(require_a
         for frame in frames]
     out_path = ROOT / "private-data/outputs" / identifier / "annotated.mp4"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_mp4 = out_path.parent / f".annotated.mp4.tmp-{os.getpid()}.mp4"
     catalog = recording_catalog()
     try:
         with catalog.analysis(source_id) as source:
             source.check_access()
-            info = annotate_video_from_states(Path(source.decoder_path), out_path, states,
+            info = annotate_video_from_states(Path(source.decoder_path), tmp_mp4, states,
                                               geometry=geometry, title="ClassPulse Studio")
+        os.replace(tmp_mp4, out_path)
     except RecordingError as exc:
+        tmp_mp4.unlink(missing_ok=True)
         raise HTTPException(exc.status, str(exc)) from exc
+    except Exception:
+        tmp_mp4.unlink(missing_ok=True)
+        raise
     repo.add_output(identifier, "annotated_mp4", out_path)
+    if monitor.active and monitor.active.id == identifier:
+        monitor.active.metadata["annotated_mp4_ready"] = True
+        monitor.active.metadata["annotated_mp4_status"] = "ready"
+        if monitor.active.snapshot is not None:
+            monitor.active.snapshot["annotated_mp4_ready"] = True
+            monitor.active.snapshot["annotated_mp4_status"] = "ready"
+            repo.save_snapshot(monitor.active.snapshot)
+    elif isinstance(sess, dict):
+        sess["annotated_mp4_ready"] = True
+        sess["annotated_mp4_status"] = "ready"
+        repo.save_snapshot(sess)
     return {"session_id": identifier, "url": f"/api/monitor/{identifier}/annotated-mp4", **info}
 
 
@@ -774,6 +791,19 @@ async def progressive_websocket(identifier: str, websocket: WebSocket):
         return
 
 
+_REPORT_LOCKS_GUARD = threading.Lock()
+_REPORT_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _report_lock_for(identifier: str) -> threading.Lock:
+    with _REPORT_LOCKS_GUARD:
+        lock = _REPORT_LOCKS.get(identifier)
+        if lock is None:
+            lock = threading.Lock()
+            _REPORT_LOCKS[identifier] = lock
+        return lock
+
+
 def report_path(identifier, extension):
     try:
         uuid.UUID(identifier)
@@ -783,9 +813,72 @@ def report_path(identifier, extension):
     if not name:
         raise HTTPException(404,"Unknown report format")
     path = ROOT / "private-data/outputs" / identifier / name
-    if not path.is_file():
+    if path.is_file():
+        return path
+    with _report_lock_for(identifier):
+        if path.is_file():
+            return path
+        repo = StudioRepository()
+        snap = repo.analysis_snapshot(identifier)
+        if snap is not None:
+            lifecycle = snap.get("lifecycle")
+            rep_status = snap.get("report_status")
+            is_active_worker = bool(
+                monitor.active
+                and monitor.active.id == identifier
+                and monitor.worker
+                and monitor.worker.is_alive()
+            )
+            if rep_status == "failed":
+                raise HTTPException(409, snap.get("report_error") or "Report generation failed; retry required")
+            if lifecycle in ("COMPLETED", "FINALIZING") and not is_active_worker:
+                try:
+                    from .analysis_report import generate_report
+                    generate_report(ROOT, identifier, channel=None)
+                    snap["lifecycle"] = "COMPLETED"
+                    snap["report_ready"] = True
+                    snap["report_status"] = "ready"
+                    snap.pop("report_error", None)
+                    repo.save_snapshot(snap)
+                except Exception as exc:
+                    snap["report_ready"] = False
+                    snap["report_status"] = "failed"
+                    snap["report_error"] = str(exc)
+                    repo.save_snapshot(snap)
+                    raise HTTPException(409, f"Report generation failed: {exc}") from exc
+                if path.is_file():
+                    return path
         raise HTTPException(409,"Report is available after completed analysis")
-    return path
+
+
+@app.post("/api/monitor/{identifier}/report/retry")
+def retry_analysis_report(identifier: str, _auth: AuthContext = Depends(require_admin)):
+    try:
+        uuid.UUID(identifier)
+    except ValueError as exc:
+        raise HTTPException(404, "Analysis session not found") from exc
+    with _report_lock_for(identifier):
+        repo = StudioRepository()
+        snap = repo.analysis_snapshot(identifier)
+        if snap is None:
+            raise HTTPException(404, "Analysis session not found")
+        if snap.get("lifecycle") not in ("COMPLETED", "FINALIZING", "FAILED"):
+            raise HTTPException(409, "Report retry is only available after analysis finishes")
+        try:
+            from .analysis_report import generate_report
+            generate_report(ROOT, identifier, channel=None)
+            snap["lifecycle"] = "COMPLETED"
+            snap["report_ready"] = True
+            snap["report_status"] = "ready"
+            snap.pop("report_error", None)
+            repo.save_snapshot(snap)
+        except Exception as exc:
+            snap["report_ready"] = False
+            snap["report_status"] = "failed"
+            snap["report_error"] = str(exc)
+            repo.save_snapshot(snap)
+            raise HTTPException(500, f"Report regeneration failed: {exc}") from exc
+        return {"session_id": identifier, "report_ready": True, "report_status": "ready"}
 
 
 @app.get("/api/monitor/{identifier}/report")

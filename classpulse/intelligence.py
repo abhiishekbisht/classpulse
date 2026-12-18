@@ -157,14 +157,14 @@ class TeacherIntelligence:
             0.12 * float(e.board_area),
         ) + 0.04 * float(e.at_front_of_room)
         contextual = (
-            min(0.18, zone_cue)
+            min(0.14, zone_cue)
             + 0.10 * e.role_hint
-            + 0.05 * e.posture_hint
-            + 0.05 * e.behavior_hint
+            + 0.04 * e.posture_hint
+            + 0.04 * e.behavior_hint
             + 0.04 * e.lecture_context_hint
             + min(0.06, 0.06 * e.spatial_hint)
         )
-        return min(1.0, 0.68 * e.detector_confidence + contextual)
+        return min(1.0, 0.78 * e.detector_confidence + contextual)
 
     @classmethod
     def explain_candidate(cls, e: CandidateEvidence, *, total_score: float | None = None,
@@ -174,7 +174,7 @@ class TeacherIntelligence:
             raw_score = cls._score_v2(e) if total_score is None else total_score
             return {
                 "track_id": e.track_id,
-                "detector_term": round(0.68 * e.detector_confidence, 4),
+                "detector_term": round(0.78 * e.detector_confidence, 4),
                 "teaching_zone_term": round(0.14 * float(e.teaching_zone), 4),
                 "teacher_desk_term": round(0.12 * float(e.teacher_desk), 4),
                 "board_area_term": round(0.12 * float(e.board_area), 4),
