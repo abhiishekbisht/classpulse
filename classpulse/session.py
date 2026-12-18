@@ -16,6 +16,7 @@ from .evidence import EvidenceStore, is_pixel_image
 from .fusion import physical_observations
 from .intelligence import CandidateEvidence, PrimaryTeacherAssociation, RoleIntelligenceConfig, TeacherIntelligence
 from .policy import Interval, Lecture, Policy, State
+from .presence import VERSION, bind_observation, coverage_end
 from .reporting import ReportService
 from .repositories import StudioRepository
 from .spatial import SpatialContext
@@ -400,6 +401,8 @@ class Session:
         if tail.start < track.first_seen:
             lecture.add(tail.start, track.first_seen, State.UNKNOWN)
         lecture.add(track.first_seen, tail.end, State.PRESENT)
+        lecture.revisions.append(dict(start=track.first_seen, end=tail.end, state="present",
+                                      basis="verified_fragment_history", confirmed_at=track.last_seen))
 
     def _process(self, frames, frame_period):
         from .core.config import load_classpulse_config, teacher_tier
@@ -575,6 +578,11 @@ class Session:
             pub_started = perf_counter()
             flush_detections()
             result = lecture.snapshot(now)
+            result["presence_ledger"] = dict(
+                version=VERSION, intervals=result["intervals"], revisions=list(lecture.revisions),
+                arrival_at=lecture.first_seen, arrival_confirmed_at=lecture.confirmed_at,
+                departures=[dict(row) for row in lecture.exits],
+            )
             frame_detected = raw_detected if sampled else None
             frame_conf = raw_score if sampled else None
             _pct = round(frame_conf * 100.0, 1) if frame_conf is not None else None
@@ -625,6 +633,8 @@ class Session:
                     sub_threshold_candidates=sub_threshold if sampled else 0,
                 ),
             )
+            if sampled and recent_frames:
+                result["frame"]["observation"] = recent_frames[-1]["observation"]
             result["role_decision"] = latest_role_decision
             if persistent_primary:
                 result["primary_teacher"] = dict(
@@ -669,11 +679,14 @@ class Session:
                 dict(r.report, evidence_event=self.event_refs.get(r.report["event_at"]))
                 for r in self.reports.refresh(lecture, now)
             ]
+            if self.metadata.get("standalone"):
+                result["reports"] = []
+                result["start_status"] = result["end_status"] = None
             for report in result["reports"]:
                 if report.get("return_at") in recovered_returns:
                     report["return_attribution"] = recovered_returns[report["return_at"]]
             if self.phase == Phase.COMPLETED:
-                present_s = result["totals"]["present"]
+                present_s = result["totals"]["present"] + result["totals"]["inferred"]
                 result["reports"].append(
                     dict(
                         type="Final lecture summary",
@@ -1113,11 +1126,16 @@ class Session:
             # Only credit an interval after a later sample establishes elapsed time.
             if pending is not None:
                 start, state = pending
-                covered = min(t, start + period)
+                native = self.metadata.get("source_fps")
+                tolerance = min(.05, 1 / native) if native else 0.0
+                covered = coverage_end(start, t, period, timestamp_tolerance=tolerance)
                 lecture.add(start, t if t - covered < 1e-8 else covered, state)
                 if covered + 1e-8 < t:
                     lecture.add(covered, t, State.NO_DATA)
                     outside_track = None
+                    empty_streak_start = empty_streak_packet = None
+                    empty_streak_samples = 0
+                    negative_evidence_confirmed = False
                 last_end = t
             detected = direct_support
             if selected is not None:
@@ -1223,34 +1241,23 @@ class Session:
                             primary.depart()
                 # Observed classroom presence attributes arrival within attendance_deadline
                 # without inventing timestamps when doorway calibration is absent or unseen (F06).
-                if lecture.first_seen is None:
-                    no_zone_defined = (
-                        geometry is None
-                        or (
-                            geometry.teaching_zone is None
-                            and geometry.seating_zone is None
-                            and not geometry.student_seating_areas
-                        )
-                    )
+                if lecture.first_seen is None and direct_support and outside_track != selected.track_id:
                     for obs in selected.observations:
-                        if (
-                            obs.confidence == 0
-                            or obs.timestamp < support_start
-                            or obs.timestamp <= last_disputed.get(selected.track_id, -1)
-                        ):
+                        if (not obs.role_eligible or obs.timestamp < support_start
+                                or obs.timestamp <= last_disputed.get(selected.track_id, -1)):
                             continue
-                        if obs.timestamp > lecture.policy.attendance_deadline:
-                            break
-                        left, _, right, bottom = obs.box
-                        foot = ((left + right) / (2 * frame.shape[1]), bottom / frame.shape[0])
-                        if no_zone_defined or geometry.in_teaching_zone(foot) or geometry.in_seating_zone(foot):
-                            lecture.confirm_arrival(obs.timestamp, t)
-                            arrival_basis = (
-                                "observed_classroom_presence_no_doorway_calibration"
-                                if not (geometry and geometry.entrance_exit_line)
-                                else "observed_classroom_presence"
-                            )
-                            break
+                        if geometry and geometry.entrance_exit_line:
+                            left, _, right, bottom = obs.box
+                            foot = ((left + right) / (2 * frame.shape[1]), bottom / frame.shape[0])
+                            line = geometry.entrance_exit_line
+                            if line.signed_side(foot) * (1 if line.positive_direction == "entry" else -1) <= 0:
+                                continue
+                        lecture.confirm_arrival(obs.timestamp, t)
+                        arrival_basis = (
+                            "observed_classroom_presence" if geometry and geometry.entrance_exit_line
+                            else "observed_classroom_presence_no_doorway_calibration"
+                        )
+                        break
             # A prior exit establishes an event, not indefinite future absence.
             # Clear the outside association on any loss or conflicting interior sighting.
             state = State.UNKNOWN
@@ -1298,7 +1305,9 @@ class Session:
                     empty_streak_samples >= self.negative_evidence_min_samples
                     and (t - empty_streak_start) >= self.negative_evidence_seconds
                 ):
-                    _promote_trailing_unknown_to_absent(lecture, empty_streak_start)
+                    if _promote_trailing_unknown_to_absent(lecture, empty_streak_start):
+                        lecture.revisions.append(dict(start=empty_streak_start, end=t, state="absent",
+                                                      basis="sustained_healthy_negative_evidence", confirmed_at=t))
                     state = State.ABSENT
                     negative_evidence_confirmed = True
                     if persistent_primary and primary.track_id is not None and primary.track_id not in tracker.tracks:
@@ -1338,13 +1347,17 @@ class Session:
             last_role_detected = detected
             shape = getattr(frame, "shape", None)
             last_frame_size = (int(shape[1]), int(shape[0])) if shape is not None and len(shape) >= 2 else (None, None)
-            last_pts_seconds = getattr(packet, "source_pts_seconds", None)
+            last_pts_seconds = packet.source_pts_seconds if packet.source_pts_seconds is not None else t
             frame_dets = []
             for tr, cand in zip(tracked[:direct_count], tracking_fused, strict=True):
-                if cand.role_eligible:
+                if (cand.role_eligible or tr is selected
+                        or (persistent_primary and current_primary_observed and tr.track_id == primary.track_id)):
                     obs = tr.observations[-1]
                     frame_dets.append({
                         "box_xyxy": [round(float(v), 2) for v in cand.teacher.box],
+                        "person_box": list(obs.person_box or obs.box),
+                        "teacher_box": list(cand.teacher.box),
+                        "primary_teacher": selected is tr,
                         "person_confidence": obs.person_confidence,
                         "teacher_confidence": obs.teacher_confidence,
                         "tracking_association_score": obs.association_score,
@@ -1357,7 +1370,7 @@ class Session:
             for person, track in zip(people, tracked[direct_count:], strict=True):
                 frame_dets.append(dict(
                     box_xyxy=list(person.box), confidence=float(person.confidence), track_id=track.track_id,
-                    person_confidence=person.confidence, teacher_confidence=None,
+                    person_box=list(person.box), person_confidence=person.confidence, teacher_confidence=None,
                     tracking_association_score=track.observations[-1].association_score,
                     primary_teacher=selected is track, role_confirmed=False, kind="other_person",
                 ))
@@ -1365,8 +1378,8 @@ class Session:
             det_record = {
                 "seq": detection_seq,
                 "source_frame_index": packet.identifier,
-                "elapsed": round(float(t), 3),
-                "source_video_seconds": round(float(last_pts_seconds), 3) if last_pts_seconds is not None else None,
+                "elapsed": t,
+                "source_video_seconds": last_pts_seconds,
                 "teacher_present": "YES" if raw_detected else "NO",
                 "confidence": round(float(raw_score), 6) if raw_score is not None else None,
                 "confidence_percent": round(float(raw_score) * 100.0, 1) if raw_score is not None else None,
@@ -1384,6 +1397,14 @@ class Session:
                 "observation_state": state.value,
                 "camera_health": "healthy",
             }
+            current = selected.track_id if selected else (
+                primary.track_id if persistent_primary and current_primary_observed else None
+            )
+            current_detection = next((d for d in frame_dets if d["track_id"] == current), None)
+            bind_observation(det_record, track_id=primary.track_id if persistent_primary else current,
+                             primary=current_detection, established=bool(primary.track_id if persistent_primary else current),
+                             period=period, skipped_frames=packet.skipped_frames,
+                             raw_box=list(raw_box) if raw_box is not None else None)
             if self.on_frame is not None:
                 self.on_frame(packet, det_record, duration)
             detection_seq += 1

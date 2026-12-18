@@ -19,15 +19,15 @@ import cv2
 import numpy as np
 
 from .detectors import Frame, LocalDetector, ModelSpec
-from .intelligence import CandidateEvidence, RoleIntelligenceConfig, TeacherIntelligence
+from .fusion import Fusion, physical_observations
+from .intelligence import CandidateEvidence, PrimaryTeacherAssociation, RoleIntelligenceConfig, TeacherIntelligence
+from .presence import State, bind_observation
 from .registry import selected_teacher
 from .tracking import (
     Detection,
     TrackManager,
     TrackingConfig,
     UltralyticsByteTrackAdapter,
-    deduplicate_detections,
-    intersection_over_union,
 )
 
 
@@ -107,6 +107,8 @@ class WebcamInferenceManager:
         camera_label: str | None = None,
         teacher_detector: Any = None,
         person_detector: Any = None,
+        classroom_context: bool = False,
+        geometry=None,
     ) -> dict[str, Any]:
         if device not in {"mps", "cpu"}:
             raise ValueError("Choose MPS or CPU explicitly for local webcam inference.")
@@ -130,14 +132,36 @@ class WebcamInferenceManager:
                     association_iou=0.35,
                     high_confidence_threshold=0.22,
                     occlusion_tolerance_seconds=3.0,
+                    allow_track_recovery=True,
                 )
             )
             self._intel = TeacherIntelligence(config=self._load_role_config())
+            self._fusion = Fusion(self._teacher_detector, self._person_detector, cadence=1,
+                                  role_confirmation_confidence=.35, nms=.7)
+            self._primary = PrimaryTeacherAssociation()
+            self._geometry = geometry
+            self._classroom_context = classroom_context
+            self._last_source_ts = None
+            self._empty_since = None
+            self._empty_samples = 0
             self._metrics = WebcamMetrics()
             self._frame_seq = 0
             self._in_flight = False
             self._active = True
             return self.status()
+
+    def reset_continuity(self) -> None:
+        with self._infer_lock:
+            self._reset_continuity()
+
+    def _reset_continuity(self) -> None:
+        if self._tracker and self._intel and self._bytetrack:
+            self._tracker.tracks.clear()
+            self._intel.reset_role()
+            self._bytetrack.reset()
+            self._primary = PrimaryTeacherAssociation()
+            self._empty_since = None
+            self._empty_samples = 0
 
     def stop(self) -> dict[str, Any]:
         with self._infer_lock:
@@ -208,64 +232,92 @@ class WebcamInferenceManager:
             ts = float(client_ts) if client_ts is not None else round(fid * 0.2, 4)
             frm = Frame(identifier=fid, timestamp=max(0.0, ts), image=bgr, source_pts_seconds=max(0.0, ts))
 
-            t_preds = self._teacher_detector.predict(frm) if self._teacher_detector is not None else []
-            p_preds = self._person_detector.predict(frm) if self._person_detector is not None else []
-
-            dets = deduplicate_detections(
-                [
-                    Detection(ts, tuple(pr.box), float(pr.confidence), role="teacher_candidate", role_eligible=float(pr.confidence) >= 0.35)
-                    for pr in t_preds
-                    if float(pr.confidence) >= 0.10
-                ],
-                iou_threshold=0.45,
-            )
-            dets = self._bytetrack.update(dets, image=bgr)
-            tracked = self._tracker.update(dets, timestamp=ts)
-
-            ev_list = [
-                CandidateEvidence(
-                    track_id=tr.track_id,
-                    timestamp=ts,
-                    detector_confidence=tr.observations[-1].confidence,
-                    teaching_zone=False,  # Bare webcam has no calibrated classroom teaching zone
-                    at_front_of_room=False,
-                    role_hint=0.5 if p_preds else 0.0,
-                    spatial_hint=0.0,
-                    contradictory=False,
-                    competing=len(tracked) > 1,
-                )
-                for tr in tracked
+            if self._last_source_ts is not None and ts - self._last_source_ts > 2.5:
+                self._reset_continuity()
+            self._last_source_ts = ts
+            fused = self._fusion.predict(frm)
+            direct, people = physical_observations(fused, self._fusion.unmatched_people)
+            inputs = [
+                Detection(ts, c.person.box if c.person else c.teacher.box, c.teacher.confidence,
+                          ambiguous=c.ambiguous, role_eligible=c.role_eligible, teacher_box=c.teacher.box,
+                          person_confidence=c.person.confidence if c.person else None)
+                for c in direct
+            ] + [
+                Detection(ts, p.box, 0.0, role="person", role_eligible=False, person_confidence=p.confidence)
+                for p in people
             ]
-            dec = self._intel.update(ts, ev_list)
-
-            ui_detections: list[dict[str, Any]] = []
-            matched_person_indices: set[int] = set()
-            for tr in tracked:
-                obs = tr.observations[-1]
-                for pidx, pr in enumerate(p_preds):
-                    if intersection_over_union(obs.box, tuple(pr.box)) >= 0.30:
-                        matched_person_indices.add(pidx)
-                ui_detections.append({
-                    "track_id": tr.track_id,
-                    "box_xyxy": [round(float(v), 2) for v in obs.box],
-                    "confidence": round(float(obs.confidence), 4),
-                    "confidence_percent": round(float(obs.confidence) * 100.0, 1),
-                    "kind": "teacher_candidate",
-                    "role_confirmed": False,  # Never claim confirmed teacher from bare webcam without classroom context
-                })
-
-            for pidx, pr in enumerate(p_preds):
-                if pidx in matched_person_indices:
+            tracked = self._tracker.update(self._bytetrack.update(inputs, image=bgr), timestamp=ts)
+            geometry = self._geometry
+            ev_list = []
+            for track, candidate in zip(tracked[:len(direct)], direct, strict=True):
+                x, _, r, b = track.observations[-1].box
+                foot = ((x + r) / (2 * w), b / h)
+                if geometry and geometry.in_ignore_region(foot):
                     continue
-                ui_detections.append({
-                    "track_id": None,
-                    "box_xyxy": [round(float(v), 2) for v in pr.box],
-                    "confidence": round(float(pr.confidence), 4),
-                    "confidence_percent": round(float(pr.confidence) * 100.0, 1),
-                    "kind": "other_person",
-                    "role_confirmed": False,
-                })
+                if candidate.role_eligible and not track.ambiguous:
+                    ev_list.append(CandidateEvidence(
+                        track.track_id, ts, candidate.teacher.confidence,
+                        teaching_zone=bool(geometry and geometry.in_teaching_zone(foot)), role_hint=1.,
+                    ))
+            dec = self._intel.update(ts, ev_list)
+            primary = self._primary
+            present = State.UNKNOWN
+            selected = None
+            support_started = None
+            if self._classroom_context:
+                if primary.track_id is None and dec.track_id and any(e.track_id == dec.track_id for e in ev_list):
+                    primary.acquire(dec.track_id, ts)
+                    support_started = self._intel.support_start(dec.track_id)
+                selected = next((tr for tr in tracked if not tr.ambiguous and tr.track_id == primary.track_id), None)
+                if selected is not None:
+                    obs = selected.observations[-1]
+                    x, _, r, b = obs.box
+                    ignored = bool(geometry and geometry.in_ignore_region(((x + r) / (2 * w), b / h)))
+                    if not ignored and (obs.teacher_confidence or 0.) >= self._intel.config.retention_confidence_floor:
+                        present = State.PRESENT
+                    elif (not ignored and obs.association_score is not None and primary.last_direct is not None
+                          and ts - primary.last_direct <= self._intel.config.role_continuity_hold_seconds):
+                        present = State.INFERRED
+                    if present != State.UNKNOWN:
+                        primary.observe(ts, direct=present == State.PRESENT, recovered=selected.transition == "recovered")
+                if selected is None and not self._fusion.raw_teacher_candidates:
+                    if self._empty_since is None:
+                        self._empty_since = ts
+                    self._empty_samples += 1
+                    if ts - self._empty_since >= 30 and self._empty_samples >= 10:
+                        present = State.ABSENT
+                        if primary.track_id is not None:
+                            primary.depart(release=True)
+                            self._intel.reset_role()
+                else:
+                    self._empty_since, self._empty_samples = None, 0
 
+            ui_detections = []
+            for track, item in zip(tracked, inputs, strict=True):
+                obs = track.observations[-1]
+                score = item.teacher_confidence if item.teacher_confidence is not None else item.person_confidence
+                ui_detections.append(dict(
+                    track_id=track.track_id, box_xyxy=list(item.teacher_box or item.box),
+                    confidence=score, confidence_percent=round(score * 100., 1),
+                    person_box=list(item.box), teacher_box=list(item.teacher_box) if item.teacher_box else None,
+                    person_confidence=item.person_confidence, teacher_confidence=item.teacher_confidence,
+                    tracking_association_score=obs.association_score,
+                    kind="teacher_candidate" if item.teacher_confidence is not None else "other_person",
+                    primary_teacher=selected is track, role_confirmed=selected is track and present == State.PRESENT,
+                ))
+            raw = max((c.teacher for c in fused if c.role_eligible), key=lambda pr: pr.confidence, default=None)
+            candidate_count = len(direct)
+            observation = bind_observation(dict(
+                seq=seq if seq is not None else fid, source_frame_index=seq if seq is not None else fid,
+                source_video_seconds=ts, elapsed=ts, frame_width=w, frame_height=h, detections=ui_detections,
+                confidence=raw.confidence if raw else None, confidence_percent=raw.confidence * 100 if raw else None,
+                candidate_count=candidate_count, role_confirmed=present == State.PRESENT,
+                teacher_present="YES" if raw else "NO", observation_state=present.value, camera_health="healthy",
+            ), track_id=primary.track_id, established=primary.track_id is not None,
+                primary=next((d for d in ui_detections if d["primary_teacher"]), None),
+                period=.2, raw_box=list(raw.box) if raw else None)
+            observation["supported_appearance_at"] = support_started
+            observation["absence_started_at"] = self._empty_since if present == State.ABSENT else None
             latency_ms = (perf_counter() - t0) * 1000.0
             self._metrics.frames_analyzed += 1
             self._metrics.last_latency_ms = latency_ms
@@ -278,7 +330,7 @@ class WebcamInferenceManager:
             self._metrics.actual_device_person = getattr(self._person_detector, "actual_device", None)
 
             candidate_count = sum(1 for d in ui_detections if d["kind"] == "teacher_candidate")
-            person_count = max(len(p_preds), candidate_count)
+            person_count = len(ui_detections)
             role_state = "candidate_uncertain" if candidate_count > 0 else ("person_only" if person_count > 0 else "none")
             return {
                 "dropped": False,
@@ -291,5 +343,6 @@ class WebcamInferenceManager:
                 "person_count": person_count,
                 "role_state": role_state,
                 "intelligence_status": dec.status,
+                "observation_row": observation,
                 "status": self.status(),
             }

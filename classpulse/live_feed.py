@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from math import isfinite
 import os
 from pathlib import Path
 import threading
@@ -14,6 +16,8 @@ import cv2
 
 from .progressive import PreviewChannel
 from .detectors import Frame
+from .calibration import CameraCalibration
+from .presence import LivePresenceLedger, bind_observation
 from .repositories import StudioRepository
 from .webcam import WebcamInferenceManager
 
@@ -77,6 +81,7 @@ class LiveFeedState:
     sanitized_url: str = ""
     width: int | None = None
     height: int | None = None
+    native_fps: float | None = None
     reconnect_attempts: int = 0
     last_error: str | None = None
 
@@ -152,6 +157,8 @@ class LiveFeedManager:
             raise ConnectionError(f"Could not connect to live stream {sanitized}")
 
         h, w = frame.shape[:2]
+        capture_property = getattr(cap, "get", None)
+        native_fps = float(capture_property(cv2.CAP_PROP_FPS) or 0.) if capture_property else 0.
         with self._lock:
             self._stream_url = validated
             self._cap = cap
@@ -159,6 +166,7 @@ class LiveFeedManager:
             self._state.sanitized_url = sanitized
             self._state.width = int(w)
             self._state.height = int(h)
+            self._state.native_fps = native_fps if isfinite(native_fps) and native_fps > 0 else None
             self._state.reconnect_attempts = 0
             self._state.last_error = None
             return self.status()
@@ -174,7 +182,6 @@ class LiveFeedManager:
             if not self._stream_url:
                 raise RuntimeError("Connect to a live stream first.")
             sanitized = self._state.sanitized_url
-            self._engine.start(device="mps", camera_label=sanitized)
             channel = PreviewChannel(identifier, mode)
             self.channels = {identifier: channel}
             self._stop_event.clear()
@@ -187,6 +194,7 @@ class LiveFeedManager:
             repo = StudioRepository()
             classroom_id = None
             lecture_context = None
+            geometry = None
             if lecture_occurrence_id:
                 from .classroom_timetable import TimetableRepository
                 found = TimetableRepository().get_occurrence_with_classroom(lecture_occurrence_id)
@@ -194,6 +202,8 @@ class LiveFeedManager:
                     raise ValueError("Selected lecture occurrence was not found.")
                 occ_d, cls_d = found
                 classroom_id = occ_d["classroom_id"]
+                if cls_d.get("calibration"):
+                    geometry = CameraCalibration.from_dict(cls_d["calibration"])
                 lecture_context = {
                     "occurrence_id": occ_d["id"],
                     "classroom_id": classroom_id,
@@ -204,6 +214,15 @@ class LiveFeedManager:
                     "scheduled_start_at": occ_d["scheduled_start_at"],
                     "scheduled_end_at": occ_d["scheduled_end_at"],
                 }
+            self._engine.start(device="mps", camera_label=sanitized,
+                               classroom_context=bool(lecture_context), geometry=geometry)
+            self._presence = LivePresenceLedger()
+            self._capture_started_at = perf_counter()
+            self._schedule_offset = ((datetime.now(timezone.utc) -
+                                      datetime.fromisoformat(lecture_context["scheduled_start_at"])).total_seconds()
+                                     if lecture_context else 0.)
+            self._schedule_synced = -1.
+            self._schedule_event = None
             repo.create_analysis(
                 identifier,
                 None,
@@ -230,7 +249,11 @@ class LiveFeedManager:
                 "frame": {"detections": [], "camera_health": "healthy"},
                 "role_decision": {"status": "accumulating"},
                 "performance": {
-                    "configuration": {"profile": "hybrid_g", "image_size": 640, "sampling_fps": 5},
+                    "configuration": {
+                        "profile": "hybrid_g", "image_size": 640, "sampling_fps": 5,
+                        "native_source_fps": self._state.native_fps, "requested_sampling_fps": 5,
+                        "observation_clock": "frame_acquisition", "effective_observation_period": .2,
+                    },
                     "requested_device": "mps",
                     "actual_device": None,
                     "frames_processed": 0,
@@ -243,37 +266,31 @@ class LiveFeedManager:
             self._worker.start()
             return self.status()
 
-    def _record_no_data(self, repo: StudioRepository, identifier: str, seq: int, elapsed: float, reason: str) -> None:
-        row = {
-            "seq": seq,
-            "source_frame_index": seq,
-            "source_video_seconds": elapsed,
-            "elapsed": elapsed,
-            "frame_width": self._state.width,
-            "frame_height": self._state.height,
-            "detections": [],
-            "confidence": None,
-            "confidence_percent": None,
-            "candidate_count": 0,
-            "role_confirmed": False,
-            "teacher_present": "unknown",
-            "observation_state": "no_data",
-            "camera_health": "no_data",
-        }
-        repo.append_observations(identifier, [row])
-        if self._snapshot and self._snapshot.get("lecture_context"):
-            from datetime import datetime, timezone
+    def _sync_lecture(self, identifier, elapsed, ledger, *, final=False):
+        if not self._snapshot or not self._snapshot.get("lecture_context"):
+            return
+        event = ledger["arrival_at"], ledger["departures"]
+        if final or elapsed - self._schedule_synced >= 1 or event != self._schedule_event:
             from .punctuality import LecturePunctualityEngine
-            try:
-                LecturePunctualityEngine().record_observation(
-                    self._snapshot["lecture_context"]["occurrence_id"],
-                    observed_at=datetime.now(timezone.utc),
-                    camera_health="no_data",
-                    observation_state="no_data",
-                    session_id=identifier,
-                )
-            except Exception:
-                pass
+            LecturePunctualityEngine().sync_presence(
+                self._snapshot["lecture_context"]["occurrence_id"], identifier, ledger, elapsed,
+                offset=self._schedule_offset, final=final,
+            )
+            self._schedule_synced, self._schedule_event = elapsed, event
+
+    def _record_no_data(self, repo: StudioRepository, identifier: str, seq: int, elapsed: float, reason: str) -> None:
+        row = bind_observation(dict(
+            seq=seq, source_frame_index=seq, source_video_seconds=elapsed, elapsed=elapsed,
+            frame_width=self._state.width, frame_height=self._state.height,
+            detections=[], confidence=None, confidence_percent=None, candidate_count=0, role_confirmed=False,
+            teacher_present="unknown", observation_state="no_data", camera_health="no_data",
+        ), period=.2)
+        self._engine.reset_continuity()
+        repo.append_observations(identifier, [row])
+        self._presence.observe(row)
+        ledger = self._presence.snapshot(elapsed)
+        self._sync_lecture(identifier, elapsed, ledger)
+        self.channels[identifier].publish_status(row)
         with self._lock:
             self._state.connection_state = "reconnecting"
             self._state.last_error = reason
@@ -283,14 +300,14 @@ class LiveFeedManager:
                     elapsed=elapsed,
                     connection_state="reconnecting",
                     reconnect_attempts=self._state.reconnect_attempts,
-                    frame={"detections": [], "camera_health": "no_data"},
+                    frame=row, presence_ledger=ledger,
                     role_decision={"status": "no_data"},
                 )
                 repo.save_snapshot(self._snapshot)
 
     def _run_loop(self, identifier: str, channel: PreviewChannel) -> None:
         repo = StudioRepository()
-        started_at = perf_counter()
+        started_at = self._capture_started_at
         seq = 0
         sample_interval = 0.2  # 5 FPS target
         backoff = 1.0
@@ -300,12 +317,13 @@ class LiveFeedManager:
                 with self._lock:
                     cap = self._cap
                     url = self._stream_url
+                skipped = 0
                 if cap is None or not cap.isOpened():
                     if not url:
                         break
                     with self._lock:
                         self._state.reconnect_attempts += 1
-                    elapsed = round(perf_counter() - started_at, 3)
+                    elapsed = perf_counter() - started_at
                     self._record_no_data(repo, identifier, seq, elapsed, "Stream disconnected; reconnecting.")
                     seq += 1
                     new_cap = _open_capture(url)
@@ -324,7 +342,7 @@ class LiveFeedManager:
                 else:
                     # Flush up to 2 stale buffered frames before decoding latest frame
                     for _ in range(2):
-                        cap.grab()
+                        skipped += int(bool(cap.grab()))
                     ok, frame = cap.read()
                     if not ok or frame is None or frame.size == 0:
                         cap.release()
@@ -332,7 +350,7 @@ class LiveFeedManager:
                             self._cap = None
                         continue
 
-                elapsed = round(perf_counter() - started_at, 3)
+                elapsed = perf_counter() - started_at
                 try:
                     result = self._engine.process_bgr_frame(frame, client_ts=elapsed, seq=seq)
                 except Exception as exc:
@@ -342,44 +360,13 @@ class LiveFeedManager:
                     continue
 
                 if not result.get("dropped"):
-                    dets = result["detections"]
-                    primary = max(dets, key=lambda d: d.get("confidence", 0), default={})
-                    row = {
-                        "seq": seq,
-                        "source_frame_index": seq,
-                        "source_video_seconds": elapsed,
-                        "elapsed": elapsed,
-                        "frame_width": result["frame_width"],
-                        "frame_height": result["frame_height"],
-                        "detections": dets,
-                        "confidence": primary.get("confidence"),
-                        "confidence_percent": primary.get("confidence_percent"),
-                        "candidate_count": result["candidate_count"],
-                        "role_confirmed": False,
-                        "teacher_present": "unknown",
-                        "observation_state": result["role_state"],
-                        "camera_health": "healthy",
-                    }
+                    row = result["observation_row"]
+                    row["observation"]["intentionally_skipped_frames"] = skipped
                     repo.append_observations(identifier, [row])
+                    self._presence.observe(row)
+                    ledger = self._presence.snapshot(elapsed)
+                    self._sync_lecture(identifier, elapsed, ledger)
                     channel.publish(Frame(identifier=seq, timestamp=elapsed, image=frame, source_pts_seconds=elapsed), row, elapsed)
-                    if self._snapshot and self._snapshot.get("lecture_context"):
-                        from datetime import datetime, timezone
-                        from .punctuality import LecturePunctualityEngine
-                        try:
-                            LecturePunctualityEngine().record_observation(
-                                self._snapshot["lecture_context"]["occurrence_id"],
-                                observed_at=datetime.now(timezone.utc),
-                                camera_health="healthy",
-                                observation_state=row["observation_state"],
-                                role_confirmed=bool(row["role_confirmed"]),
-                                candidate_count=int(row["candidate_count"]),
-                                detections=dets,
-                                frame_width=result["frame_width"],
-                                frame_height=result["frame_height"],
-                                session_id=identifier,
-                            )
-                        except Exception:
-                            pass
                     with self._lock:
                         self._state.connection_state = "connected"
                         self._state.width = result["frame_width"]
@@ -393,8 +380,8 @@ class LiveFeedManager:
                                 reconnect_attempts=self._state.reconnect_attempts,
                                 frame_width=result["frame_width"],
                                 frame_height=result["frame_height"],
-                                frame={"detections": dets, "camera_health": "healthy"},
-                                role_decision={"status": result["role_state"]},
+                                frame=row, presence_ledger=ledger,
+                                role_decision={"status": row["observation_state"]},
                             )
                             self._snapshot["performance"].update(
                                 frames_processed=result["status"]["frames_analyzed"],
@@ -438,7 +425,13 @@ class LiveFeedManager:
             with self._lock:
                 if self._snapshot and self._snapshot.get("session_id") == active_id:
                     self._snapshot["lifecycle"] = "COMPLETED"
+                    elapsed = self._snapshot["elapsed"]
+                    ledger = self._presence.snapshot(elapsed)
+                    self._snapshot["presence_ledger"] = ledger
                     StudioRepository().save_snapshot(self._snapshot)
+                    context = self._snapshot.get("lecture_context")
+                    final = bool(context and datetime.now(timezone.utc) >= datetime.fromisoformat(context["scheduled_end_at"]))
+                    self._sync_lecture(active_id, elapsed, ledger, final=final)
                     snapshot_out = dict(self._snapshot)
             from .analysis_report import generate_report
             generate_report(self.root, active_id, channel=channel)

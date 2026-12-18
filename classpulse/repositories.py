@@ -115,14 +115,18 @@ class StudioRepository:
             values = []
             for item in rows:
                 detections = item.get("detections") or []
+                canonical = item.get("observation")
                 primary = detections[0] if detections else {}
-                box = primary.get("bbox") or primary.get("box_xyxy") or primary.get("xyxy") or [None] * 4
+                box = (canonical["display"]["box"] if canonical else
+                       primary.get("bbox") or primary.get("box_xyxy") or primary.get("xyxy")) or [None] * 4
                 role = "teacher" if item.get("role_confirmed") else item.get("teacher_present")
                 evidence = {key: item.get(key) for key in ("candidate_count", "observation_state", "camera_health", "confidence_color")}
+                if canonical:
+                    evidence["observation"] = canonical
                 values.append(dict(
                     analysis_session_id=_sid(session_id), source_frame_index=int(item.get("source_frame_index", item["seq"])),
                     source_timestamp_seconds=item.get("source_video_seconds"), elapsed_seconds=float(item.get("elapsed", 0)),
-                    track_id=primary.get("track_id"),
+                    track_id=canonical["track_id"] if canonical else primary.get("track_id"),
                     width=item.get("frame_width"), height=item.get("frame_height"),
                     detections=detections, teacher_present=item.get("teacher_present"),
                     detector_confidence=item.get("confidence"), confidence_percent=item.get("confidence_percent"),
@@ -282,7 +286,8 @@ class StudioRepository:
                          confidence=r.detector_confidence, confidence_percent=r.confidence_percent,
                          confidence_color=r.confidence_color, candidate_count=r.candidate_count,
                          role_confirmed=r.role_confirmed, observation_state=r.observation_state,
-                         camera_health=r.camera_health, detections=r.detections or []) for r in db.scalars(stmt)]
+                         camera_health=r.camera_health, detections=r.detections or [],
+                         observation=(r.heuristic_evidence or {}).get("observation")) for r in db.scalars(stmt)]
 
     def iter_observations(self, session_id: str, *, batch_size: int = 5000):
         offset = 0

@@ -58,6 +58,7 @@ class FrameAnnotationState:
     intervals: list[dict[str, Any]] = field(default_factory=list)
     duration: float = 1800.0
     sampled: bool = True
+    observation: dict[str, Any] | None = None
 
 
 class _H264PipeWriter:
@@ -161,7 +162,7 @@ class ClassroomVideoAnnotator:
             from .core.config import SECONDARY_BGR
             from .progressive import confidence_bgr, partition_detections
             box_font = max(0.36, min(0.52, w / 1000.0))
-            primary_det, secondary_dets = partition_detections(state.detections)
+            primary_det, secondary_dets = partition_detections(state.detections, observation=state.observation)
             ordered = [(primary_det, True)] if primary_det else []
             for det, is_primary in ordered:
                 box = det.get("box_xyxy") or det.get("bbox")
@@ -178,7 +179,7 @@ class ClassroomVideoAnnotator:
                 tid = str(det.get("track_id") or "cand")
                 is_role = bool(det.get("role_confirmed"))
                 is_verified = bool(det.get("reviewed_role"))
-                color = confidence_bgr(float(pct or 0.0)) if is_primary else SECONDARY_BGR
+                color = (confidence_bgr(float(pct)) if pct is not None else (165, 105, 25)) if is_primary else SECONDARY_BGR
                 if is_primary:
                     thickness = 4 if (is_role or is_verified) else 3
                     if is_role or is_verified:
@@ -204,7 +205,7 @@ class ClassroomVideoAnnotator:
 
                 if is_primary:
                     pct_str = f"{pct:.1f}%" if pct is not None else "N/A"
-                    label = f"Teacher {pct_str}"
+                    label = "Teacher (tracking)" if det.get("tracking_supported") else f"Teacher {pct_str}"
                     (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
                     hud_h = 44 if w < 640 else 52
                     ly = max(hud_h + th + 10, y1)
@@ -326,9 +327,13 @@ def annotate_video_from_states(
                     pts = idx / fps
                 if max_seconds is not None and pts > max_seconds:
                     break
-                while s_idx + 1 < len(ordered) and abs(ordered[s_idx + 1].timestamp - pts) <= abs(ordered[s_idx].timestamp - pts):
+                while s_idx + 1 < len(ordered) and ordered[s_idx + 1].timestamp <= pts + 1e-7:
                     s_idx += 1
                 state = ordered[s_idx] if ordered else FrameAnnotationState(timestamp=pts)
+                if state.observation:
+                    period = state.observation["sample_period_seconds"] or 0
+                    if pts < state.timestamp - 1e-7 or pts - state.timestamp > period + min(.05, .15 * period):
+                        state = FrameAnnotationState(timestamp=pts, duration=state.duration, sampled=False)
                 rendered = annotator.render_frame(bgr, state, frame_timestamp=pts)
                 writer.write(rendered)
                 frames_written += 1

@@ -10,6 +10,11 @@ let occurrences = [];
 let selectedRec = null;
 let sessionId = null;
 let detectionsTimeline = [];
+let currentObservation = null;
+let playbackWindow = null;
+let playbackRequest = null;
+let completedPlaybackSession = null;
+const unavailableObservation = { state: "no_data", display: { teacher_present: "N/A" } };
 let currentDetections = [];
 let playbackMode = "original";
 let annotatedReady = false;
@@ -80,8 +85,8 @@ function closeLiveConn() {
   }
 }
 
-function updateOverview(dets = [], snapshot = null) {
-  const { primary } = partitionDetections(dets, stickyTrackId);
+function updateOverview(dets = [], snapshot = null, observation = snapshot?.frame?.observation) {
+  const { primary } = partitionDetections(dets, stickyTrackId, observation);
   if (primary?.track_id !== undefined && primary?.track_id !== null) {
     stickyTrackId = primary.track_id;
   }
@@ -94,10 +99,11 @@ function updateOverview(dets = [], snapshot = null) {
   const frBar = document.getElementById("cp-fr-bar");
   if (frPresent && frConf && frBar) {
     const rawConf = primary ? getConfidenceRaw(primary) : null;
-    const isYes = Boolean(primary && (rawConf === null || rawConf >= 50));
-    frPresent.textContent = isYes ? "YES" : "NO";
+    const present = observation?.display?.teacher_present ?? (primary?.role_confirmed ? "YES" : "N/A");
+    const isYes = present === "YES";
+    frPresent.textContent = present;
     frPresent.className = `pill ${isYes ? "pill-ok" : "pill-neutral"}`;
-    if (isYes && rawConf !== null) {
+    if (rawConf !== null) {
       const col = primaryConfidenceColor(rawConf);
       frConf.textContent = `${rawConf.toFixed(1)}%`;
       frBar.style.width = `${Math.max(0, Math.min(100, rawConf))}%`;
@@ -136,18 +142,52 @@ function enableExports(sid) {
   });
 }
 
+function observationAt(t) {
+  let lo = 0;
+  let hi = detectionsTimeline.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (Number(detectionsTimeline[mid].source_video_seconds) <= t + 1e-6) lo = mid + 1;
+    else hi = mid;
+  }
+  const nearest = detectionsTimeline[lo - 1];
+  if (!nearest?.observation) return null;
+  const period = nearest.observation.sample_period_seconds || .2;
+  return t - Number(nearest.source_video_seconds) <= period + Math.min(.05, .15 * period)
+    ? nearest : { observation: unavailableObservation, detections: [] };
+}
+
+function requestPlaybackWindow(t) {
+  if (!sessionId || completedPlaybackSession !== sessionId || playbackRequest || (playbackWindow?.id === sessionId &&
+      playbackWindow.start <= t && t <= playbackWindow.end)) return;
+  const id = sessionId;
+  const start = Math.max(0, t - 4);
+  const end = t + 12;
+  playbackRequest = api.getMonitorDetections(id, { start, end }).then((response) => {
+    if (id === sessionId) {
+      playbackWindow = { id, start, end };
+      detectionsTimeline = response.frames || [];
+    }
+  }).catch(() => {
+    if (id === sessionId) playbackWindow = { id, start, end };
+  }).finally(() => { playbackRequest = null; });
+}
+
 function renderSyncLoop() {
   if (sourceMode === "upload" && videoEl.style.display !== "none" && playbackMode === "original") {
     const t = videoEl.currentTime || 0;
-    const dets = interpolateDetections(detectionsTimeline, t);
+    requestPlaybackWindow(t);
+    const sample = observationAt(t);
+    const observation = sample?.observation;
+    const dets = sample?.detections ?? interpolateDetections(detectionsTimeline, t);
     currentDetections = dets;
-    drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId, viewMode: annViewMode });
-    updateOverview(dets);
+    drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId, observation, viewMode: annViewMode });
+    updateOverview(dets, null, observation);
     if (selectedRec?.duration_seconds || selectedRec?.duration) {
       document.getElementById("cp-ov-time").textContent = `${Math.round(t)}s / ${Math.round(selectedRec.duration_seconds ?? selectedRec.duration)}s`;
     }
   } else if (sourceMode !== "upload" && imgEl.style.display !== "none") {
-    drawDetectionsOnCanvas(overlayCanvas, imgEl, currentDetections, { stickyTrackId, viewMode: annViewMode });
+    drawDetectionsOnCanvas(overlayCanvas, imgEl, currentDetections, { stickyTrackId, observation: currentObservation, viewMode: annViewMode });
   }
   rafId = window.requestAnimationFrame(renderSyncLoop);
 }
@@ -174,6 +214,8 @@ function connectStream(sid) {
     const ts = Number(data.source_timestamp ?? data.frame?.source_video_seconds ?? data.elapsed ?? 0);
     if (sourceMode !== "upload") {
       currentDetections = dets;
+      currentObservation = data.observation || null;
+      if (data.camera_health === "no_data") imgEl.style.display = "none";
       if (data.jpeg) {
         imgEl.src = data.jpeg.startsWith("data:") ? data.jpeg : `data:image/jpeg;base64,${data.jpeg}`;
         imgEl.style.display = "block";
@@ -183,7 +225,7 @@ function connectStream(sid) {
     }
     if (ts >= 0) {
       if (!detectionsTimeline.length || Number(detectionsTimeline[detectionsTimeline.length - 1].source_video_seconds) !== ts) {
-        detectionsTimeline.push({ source_video_seconds: ts, detections: dets });
+        detectionsTimeline.push({ source_video_seconds: ts, detections: dets, observation: data.observation });
         if (detectionsTimeline.length > 3600) detectionsTimeline = detectionsTimeline.slice(-3600);
       }
     }
@@ -192,7 +234,7 @@ function connectStream(sid) {
       elapsed: ts,
       duration: data.duration ?? selectedRec?.duration_seconds ?? selectedRec?.duration,
       progress: data.progress,
-      frame: { camera_health: data.camera_health || "healthy" },
+      frame: { camera_health: data.camera_health || "healthy", observation: data.observation },
       performance: { inference_fps: data.processing_fps },
     });
   };
@@ -245,14 +287,14 @@ function renderInteractiveTimeline(trackEl, hoverEl, timeline = [], duration = 0
   const colorMap = {
     model_supported_role: "#15803D",
     present: "#15803D",
-    uncertain: "#B45309",
+    inferred: "#0369A1", unknown: "#B45309", uncertain: "#B45309",
     absent: "#BE123C",
     no_data: "#CBD5E1",
   };
   const labelMap = {
     model_supported_role: "Teacher present",
     present: "Teacher present",
-    uncertain: "Uncertain",
+    inferred: "Tracking supported", unknown: "Uncertain", uncertain: "Uncertain",
     absent: "Teacher absent",
     no_data: "No Data",
   };
@@ -260,7 +302,7 @@ function renderInteractiveTimeline(trackEl, hoverEl, timeline = [], duration = 0
     .map((seg) => {
       const s = Number(seg.start || 0);
       const e = Number(seg.end || s);
-      const w = Math.max(0.4, ((e - s) / duration) * 100);
+      const w = Math.max(0, ((e - s) / duration) * 100);
       const st = seg.state || "no_data";
       const lbl = labelMap[st] || st;
       return `<button type="button" data-seek="${s.toFixed(2)}" title="${lbl}: ${s.toFixed(1)}s–${e.toFixed(1)}s (${(e - s).toFixed(1)}s)" style="width:${w.toFixed(3)}%;height:100%;border:0;padding:0;margin:0;background:${colorMap[st] || "#94A3B8"};cursor:pointer;flex-shrink:0;" aria-label="${lbl} ${s.toFixed(1)}s to ${e.toFixed(1)}s"></button>`;
@@ -300,9 +342,10 @@ async function onSessionComplete(sid) {
       updateOverview(currentDetections, st);
     }
     if (st?.lifecycle === "COMPLETED") {
+      completedPlaybackSession = sid;
       const repRes = await api.getAnalysisReport(sid).catch(() => null);
       if (repRes?.timeline?.length) {
-        const dur = Number(repRes.recording?.duration || selectedRec?.duration_seconds || selectedRec?.duration || 0);
+        const dur = Number(repRes.duration_seconds ?? (repRes.recording?.duration || selectedRec?.duration_seconds || selectedRec?.duration || 0));
         if (renderInteractiveTimeline(document.getElementById("cp-tl-track"), document.getElementById("cp-tl-hover"), repRes.timeline, dur)) {
           document.getElementById("cp-studio-timeline").style.display = "grid";
         }
@@ -725,10 +768,10 @@ async function boot() {
       const ds = rep.detection_summary || {};
       const rec = rep.recording || {};
       const lp = rep.lecture_punctuality || null;
-      const dur = Number(rec.duration || 0);
+      const dur = Number(rep.duration_seconds ?? rec.duration ?? 0);
       const obsSec = Number(ds.observed_role_seconds || 0);
       const pct = dur > 0 ? Math.round((obsSec / dur) * 100) : 0;
-      const covPct = ds.analyzed_frames ? Math.round(((ds.valid_observations || 0) / ds.analyzed_frames) * 100) : 0;
+      const covPct = Math.round((ds.coverage_ratio ?? (ds.analyzed_frames ? (ds.valid_observations || 0) / ds.analyzed_frames : 0)) * 100);
       const noDataSec = (rep.timeline || []).filter((s) => s.state === "no_data").reduce((a, s) => a + Math.max(0, Number(s.end) - Number(s.start)), 0);
       const evList = Array.isArray(rep.evidence) ? rep.evidence : [];
       const bodyEl = document.getElementById("cp-rm-rep-body");
@@ -738,11 +781,11 @@ async function boot() {
             <div style="font-weight:600;font-size:1rem;">${escapeHtml(rec.filename || rep.session_id || "Session")}</div>
             <div style="font-size:0.82rem;color:var(--muted);">${escapeHtml(rep.model?.actual_device || "cpu")} · ${escapeHtml(rep.model?.version || "Hybrid G / V2")} · Generated ${escapeHtml((rep.generated_at || "").slice(0, 19).replace("T", " "))} UTC</div>
           </div>
-          ${lp ? statusBadgeHtml(lp.criterion_status || "PENDING", `75% Criterion: ${lp.criterion_status || "PENDING"}`) : statusBadgeHtml("ready", "Standalone Video Summary")}
+          ${lp ? statusBadgeHtml(lp.criterion_75_status || "PENDING", `75% Criterion: ${lp.criterion_75_status || "PENDING"}`) : statusBadgeHtml("ready", "Standalone Video Summary")}
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;">
           <div class="metric-tile"><span class="metric-tile__label">Presence ratio</span><span class="metric-tile__value">${pct}%</span></div>
-          <div class="metric-tile"><span class="metric-tile__label">Confirmed presence</span><span class="metric-tile__value">${formatDuration(obsSec)}</span></div>
+          <div class="metric-tile"><span class="metric-tile__label">Supported presence</span><span class="metric-tile__value">${formatDuration(obsSec)}</span></div>
           <div class="metric-tile"><span class="metric-tile__label">Source duration</span><span class="metric-tile__value">${formatDuration(dur)}</span></div>
           <div class="metric-tile"><span class="metric-tile__label">Monitoring coverage</span><span class="metric-tile__value">${covPct}%</span></div>
           <div class="metric-tile"><span class="metric-tile__label">No Data duration</span><span class="metric-tile__value">${formatDuration(noDataSec)}</span></div>

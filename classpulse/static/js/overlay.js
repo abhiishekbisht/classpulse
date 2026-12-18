@@ -42,7 +42,18 @@ export function primaryConfidenceColor(pct) {
  * Partition detections into { primary, secondary } enforcing at most one primary box,
  * with temporal continuity via stickyTrackId to avoid flickering between competing candidates.
  */
-export function partitionDetections(detections = [], stickyTrackId = null) {
+export function partitionDetections(detections = [], stickyTrackId = null, observation = null) {
+  if (observation) {
+    const display = observation.display;
+    if (!display?.box) return { primary: null, secondary: detections || [] };
+    return {
+      primary: { box_xyxy: display.box, confidence: display.teacher_confidence, track_id: observation.track_id,
+        role_confirmed: display.teacher_present === "YES", tracking_supported: observation.state === "inferred" },
+      secondary: (detections || []).filter((d) =>
+        (observation.track_id == null || d.track_id !== observation.track_id) &&
+        JSON.stringify(d.box_xyxy) !== JSON.stringify(display.box)),
+    };
+  }
   if (!detections || detections.length === 0) {
     return { primary: null, secondary: [] };
   }
@@ -188,7 +199,7 @@ export function drawDetectionsOnCanvas(
   canvas,
   mediaEl,
   detections = [],
-  { mirrored = false, sourceWidth = 0, sourceHeight = 0, stickyTrackId = null, viewMode = "teacher_only" } = {}
+  { mirrored = false, sourceWidth = 0, sourceHeight = 0, stickyTrackId = null, observation = null, viewMode = "teacher_only" } = {}
 ) {
   if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
@@ -207,7 +218,7 @@ export function drawDetectionsOnCanvas(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, rect.width, rect.height);
 
-  if (!mediaEl || !detections || detections.length === 0) return;
+  if (!mediaEl || (!detections?.length && !observation?.display?.box)) return;
 
   const natW = sourceWidth || mediaEl.videoWidth || mediaEl.naturalWidth || rect.width;
   const natH = sourceHeight || mediaEl.videoHeight || mediaEl.naturalHeight || rect.height;
@@ -219,7 +230,7 @@ export function drawDetectionsOnCanvas(
   const offsetX = (rect.width - drawW) / 2;
   const offsetY = (rect.height - drawH) / 2;
 
-  const { primary, secondary } = partitionDetections(detections, stickyTrackId);
+  const { primary, secondary } = partitionDetections(detections, stickyTrackId, observation);
 
   // 1. Draw secondary detections only when not in teacher_only mode (1px muted grey #8a94a6, no confidence text)
   if (viewMode !== "teacher_only") {
@@ -253,7 +264,7 @@ export function drawDetectionsOnCanvas(
     if (box) {
       const rawPct = getConfidenceRaw(primary);
       const pct = rawPct === null ? 0 : rawPct;
-      const color = primaryConfidenceColor(pct);
+      const color = rawPct === null ? "#0369a1" : primaryConfidenceColor(pct);
       const isConfirmed = Boolean(primary.role_confirmed || primary.reviewed_role);
 
       ctx.save();
@@ -271,7 +282,7 @@ export function drawDetectionsOnCanvas(
       ctx.strokeRect(box.px, box.py, box.pw, box.ph);
       ctx.restore();
 
-      const label = rawPct !== null ? `Teacher ${rawPct.toFixed(1)}%` : "Teacher";
+      const label = primary.tracking_supported ? "Teacher (tracking)" : rawPct !== null ? `Teacher ${rawPct.toFixed(1)}%` : "Teacher";
 
       ctx.font = '600 12px Urbanist, sans-serif';
       ctx.textBaseline = "top";

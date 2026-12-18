@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 from .repositories import StudioRepository
+from .presence import (SampledPresenceLedger, State, SUPPORTED, interval_totals,
+                       observation_state, official_seconds, project_intervals, project_observation)
 
 
 def _atomic_write_bytes(target: Path, data: bytes) -> None:
@@ -21,23 +23,14 @@ def _atomic_write_bytes(target: Path, data: bytes) -> None:
 
 
 def observation_timeline(rows, duration, step):
-    """Credit each sample for at most one sampling interval; preserve missing time."""
-    timeline = []
-    cursor = 0.0
-    for index, row in enumerate(rows):
-        start = min(duration, max(cursor, float(row.get('source_video_seconds') or 0)))
-        if start > cursor:
-            timeline.append(dict(start=cursor, end=start, state='no_data'))
-        next_start = float(rows[index+1].get('source_video_seconds') or 0) if index+1 < len(rows) else duration
-        end = min(duration, max(start, next_start), start + step)
-        state = ('no_data' if row.get('camera_health') == 'no_data' else
-                 'model_supported_role' if row.get('role_confirmed') else 'uncertain')
-        if end > start:
-            timeline.append(dict(start=start, end=end, state=state))
-        cursor = end
-    if cursor < duration:
-        timeline.append(dict(start=cursor, end=duration, state='no_data'))
-    return timeline
+    """Compatibility projection for sessions written before the presence ledger."""
+    ledger = SampledPresenceLedger(step)
+    for row in sorted(rows, key=lambda r: r.get("elapsed", r.get("source_video_seconds")) or 0.0):
+        stamp = row.get("elapsed", row.get("source_video_seconds"))
+        if stamp is not None and 0 <= stamp < duration:
+            ledger.observe(stamp, observation_state(row))
+    return [dict(row, state={"present": "model_supported_role", "unknown": "uncertain"}.get(row["state"], row["state"]))
+            for row in ledger.snapshot(duration)]
 
 
 def generate_report(root, identifier, channel=None):
@@ -54,36 +47,41 @@ def generate_report(root, identifier, channel=None):
     folder.mkdir(parents=True,exist_ok=True)
     csv_path=folder/'observations.csv'
     rows_for_json = []
-    timeline_inputs = []
+    persisted = snapshot.get("presence_ledger")
+    timeline = project_intervals(persisted["intervals"], duration) if persisted is not None else None
+    legacy_ledger = SampledPresenceLedger(step) if timeline is None else None
     supported = 0
     uncertain = 0
     valid_observations = 0
     person_counts = []
     csv_tmp = folder / f".observations.csv.tmp-{os.getpid()}"
     with csv_tmp.open('w', newline='') as out:
-        writer=csv.DictWriter(out,fieldnames=['seq','source_video_seconds','confidence','candidate_count','role_confirmed','observation_state','camera_health','detections'])
+        writer = csv.DictWriter(out, fieldnames=[
+            "seq", "source_video_seconds", "elapsed", "confidence", "candidate_count", "role_confirmed",
+            "observation_state", "sample_state", "camera_health", "observation", "detections",
+        ])
         writer.writeheader()
         for batch in repo.iter_observations(identifier, batch_size=5000):
-            for r in batch:
-                writer.writerow({k:json.dumps(r[k]) if k=='detections' else r.get(k) for k in writer.fieldnames})
+            for raw in batch:
+                row = project_observation(raw, timeline)
+                stamp = row.get("elapsed", row.get("source_video_seconds"))
+                state = State(row["observation_state"])
+                if legacy_ledger and stamp is not None and 0 <= stamp < duration:
+                    legacy_ledger.observe(stamp, state)
+                writer.writerow({key: json.dumps(row[key]) if key in {"observation", "detections"} and key in row
+                                 else row.get(key) for key in writer.fieldnames})
                 if len(rows_for_json) < 20000:
-                    rows_for_json.append(r)
-                timeline_inputs.append(dict(
-                    source_video_seconds=r.get('source_video_seconds'),
-                    role_confirmed=r.get('role_confirmed'),
-                    camera_health=r.get('camera_health'),
-                ))
-                if r.get('role_confirmed'):
-                    supported += 1
-                elif r.get('camera_health') != 'no_data':
-                    uncertain += 1
-                if r.get('camera_health') != 'no_data':
-                    valid_observations += 1
-                person_counts.append(len(r.get('detections') or []))
+                    rows_for_json.append(row)
+                supported += int(state in SUPPORTED)
+                uncertain += int(state == State.UNKNOWN)
+                valid_observations += int(state != State.NO_DATA)
+                person_counts.append(len(row.get("detections") or []))
     os.replace(csv_tmp, csv_path)
-    timeline = observation_timeline(timeline_inputs, duration, step)
-    observed_seconds = sum(i['end']-i['start'] for i in timeline if i['state'] == 'model_supported_role')
-    uncertain_seconds = sum(i['end']-i['start'] for i in timeline if i['state'] != 'model_supported_role')
+    if timeline is None:
+        timeline = legacy_ledger.snapshot(duration)
+    totals = interval_totals(timeline)
+    observed_seconds = official_seconds(totals)
+    uncertain_seconds = totals["unknown"]
     recording_meta = (
         dict(filename=recording.original_filename, duration=recording.duration_seconds,
              width=recording.width, height=recording.height, source_fps=recording.source_fps)
@@ -111,13 +109,20 @@ def generate_report(root, identifier, channel=None):
         lecture_punctuality=lecture_punctuality,
         detection_summary=dict(analyzed_frames=total,valid_observations=valid_observations,
             person_counts=person_counts[:20000],supported_role_observations=supported,
-            uncertain_observations=uncertain,observed_role_seconds=min(duration,observed_seconds),
-            role_duration_bounds_seconds=[min(duration,observed_seconds),min(duration,observed_seconds+uncertain_seconds)]),
-        timeline=timeline,
+            uncertain_observations=uncertain, observed_role_seconds=observed_seconds,
+            confirmed_present_seconds=totals["present"], inferred_seconds=totals["inferred"],
+            absent_seconds=totals["absent"], unknown_seconds=uncertain_seconds,
+            no_data_seconds=totals["no_data"],
+            coverage_ratio=(duration - totals["no_data"]) / duration if duration else 0,
+            role_duration_bounds_seconds=[observed_seconds, min(duration, observed_seconds+uncertain_seconds+totals["no_data"])]),
+        timeline=timeline, duration_seconds=duration, presence_totals=totals,
+        presence_policy="Direct and validated physical tracking intervals count once. Unknown and No Data are excluded.",
+        interval_revisions=(persisted or {}).get("revisions", []),
         model=dict(version=snapshot.get('model_version'),sha256=snapshot.get('model_sha256'),
             configuration=snapshot.get('performance',{}).get('configuration'),actual_device=snapshot.get('performance',{}).get('actual_device'),tracker=snapshot.get('tracker','anonymous temporal tracker')),
         performance=snapshot.get('performance',{}),accuracy='Not independently evaluated',
-        limitations=['Model role support is not a human-reviewed teacher identity.','No timetable or attendance judgment is made.',
+        limitations=['Model role support is not a human-reviewed teacher identity.',
+            'Scheduled statuses require a linked lecture occurrence.',
             'Unknown observations are not confirmed absence.','Accuracy: Not independently evaluated.'],observations=rows_for_json,
         observations_truncated=(total > len(rows_for_json)))
     for key in ('source_metadata', 'evaluation_identity'):
@@ -128,7 +133,13 @@ def generate_report(root, identifier, channel=None):
         for i,frame in enumerate(channel.evidence):
             name=f'evidence-{i:02}.jpg'
             _atomic_write_bytes(folder/name, base64.b64decode(frame['jpeg'].split(',',1)[1]))
-            evidence.append(dict(path=name,source_timestamp=frame['source_timestamp'],detections=frame['detections']))
+            observed = frame.get("observation")
+            if observed:
+                observed = project_observation(dict(elapsed=observed["elapsed_seconds"],
+                                                    observation=observed, observation_state=observed["state"],
+                                                    camera_health=observed["camera_health"]), timeline)["observation"]
+            evidence.append(dict(path=name,source_timestamp=frame['source_timestamp'],detections=frame['detections'],
+                                 observation=observed))
         report['performance']['preview_encoding_ms']=channel.render_seconds*1000/max(1,channel.count)
     report['evidence']=evidence
     json_path=folder/'report.json'
@@ -154,20 +165,22 @@ def generate_report(root, identifier, channel=None):
     perf = report["performance"]
     mod = report["model"]
     obs_s = float(ds.get("observed_role_seconds") or 0.0)
-    dur_s = float(rec.get("duration") or duration or 0.0)
+    dur_s = duration
     pct = (obs_s / dur_s * 100.0) if dur_s > 0 else 0.0
-    cov_pct = (ds.get("valid_observations", 0) / max(1, ds.get("analyzed_frames", 0)) * 100.0) if ds.get("analyzed_frames") else 0.0
+    cov_pct = ds["coverage_ratio"] * 100
 
     summary_rows = [
         ["Metric", "Value", "Metric", "Value"],
         ["Source", str(rec.get("filename") or "—")[:38], "Resolution", f"{rec.get('width') or '?'} x {rec.get('height') or '?'}"],
-        ["Duration", f"{dur_s:.1f}s", "Confirmed Presence", f"{obs_s:.1f}s ({pct:.1f}%)"],
+        ["Duration", f"{dur_s:.1f}s", "Supported Presence", f"{obs_s:.1f}s ({pct:.1f}%)"],
         ["Valid Samples", f"{ds.get('valid_observations', 0)} / {ds.get('analyzed_frames', 0)}", "Monitoring Coverage", f"{cov_pct:.1f}%"],
-        ["Role Supported", str(ds.get("supported_role_observations", 0)), "Uncertain Samples", str(ds.get("uncertain_observations", 0))],
+        ["Direct Presence", f"{totals['present']:.1f}s", "Tracking Supported", f"{totals['inferred']:.1f}s"],
+        ["Confirmed Absence", f"{totals['absent']:.1f}s", "Uncertain", f"{totals['unknown']:.1f}s"],
+        ["No Data", f"{totals['no_data']:.1f}s", "Valid Teacher Samples", str(supported)],
         ["Device", str(mod.get("actual_device") or "—"), "Inference Speed", f"{perf.get('inference_fps', '—')} FPS"],
     ]
     if isinstance(lecture_punctuality, dict):
-        summary_rows.append(["Start Status", str(lecture_punctuality.get("start_status") or "—"), "75% Criterion", str(lecture_punctuality.get("criterion_status") or "—")])
+        summary_rows.append(["Start Status", str(lecture_punctuality.get("start_status") or "—"), "75% Criterion", str(lecture_punctuality.get("criterion_75_status") or "—")])
 
     tbl = Table(summary_rows, colWidths=[34 * mm, 52 * mm, 36 * mm, 52 * mm])
     tbl.setStyle(TableStyle([
@@ -190,8 +203,8 @@ def generate_report(root, identifier, channel=None):
         bar_cols = []
         bar_styles = []
         state_colors = {
-            "model_supported_role": "#15803D",
-            "uncertain": "#B45309",
+            "present": "#15803D", "inferred": "#0369A1", "absent": "#BE123C",
+            "unknown": "#B45309",
             "no_data": "#CBD5E1",
         }
         total_w = 174 * mm
@@ -204,7 +217,7 @@ def generate_report(root, identifier, channel=None):
         tbar = Table([bar_cols], colWidths=widths, rowHeights=[6 * mm])
         tbar.setStyle(TableStyle(bar_styles + [("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1"))]))
         story.append(tbar)
-        story.append(Paragraph("Green: Role supported  |  Amber: Uncertain  |  Slate: No Data", sub_style))
+        story.append(Paragraph("Green: Direct presence  |  Blue: Tracking support  |  Red: Absence  |  Amber: Uncertain  |  Slate: No Data", sub_style))
 
     story.append(Paragraph("Model &amp; Limitations", h2_style))
     story.append(Paragraph(f"Model: {escape(str(mod.get('version') or 'Hybrid G / V2'))} (SHA-256: {escape(str(mod.get('sha256') or '—')[:12])}) &nbsp;|&nbsp; Tracker: {escape(str(mod.get('tracker') or 'anonymous'))}", body_style))

@@ -20,6 +20,7 @@ from .database import get_engine
 from .exception_reports import ExceptionReportRepository
 from .models import Classroom, LectureEvent, LectureOccurrence
 from .policy import Policy
+from .presence import VERSION, State, SUPPORTED, append_interval, interval_totals, official_seconds, project_intervals
 
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +98,9 @@ def _occurrence_status_dict(occ: LectureOccurrence, room_code: str | None, event
         "presence_ratio_upper": occ.presence_ratio_upper,
         "criterion_75_status": occ.criterion_75_status,
         "early_end_status": occ.early_end_status,
+        "start_status": (occ.status_summary or {}).get("start_status", occ.lecture_status),
+        "end_status": occ.early_end_status,
+        "inferred_seconds": (occ.status_summary or {}).get("inferred_seconds", 0.0),
         "status_summary": occ.status_summary or {},
         "events": [_event_dict(e) for e in events],
     }
@@ -164,13 +168,10 @@ class LecturePunctualityEngine:
 
     @staticmethod
     def _append_interval(summary: dict[str, Any], start_sec: float, end_sec: float, state: str) -> None:
-        if end_sec <= start_sec:
-            return
         intervals = summary.setdefault("intervals", [])
-        if intervals and intervals[-1]["state"] == state and abs(intervals[-1]["end"] - start_sec) <= 1e-3:
-            intervals[-1]["end"] = round(end_sec, 2)
-        else:
-            intervals.append({"start": round(start_sec, 2), "end": round(end_sec, 2), "state": state})
+        if intervals:
+            start_sec = max(start_sec, intervals[-1]["end"])
+        append_interval(intervals, start_sec, end_sec, "unknown" if state == "uncertain" else state)
 
     def _update_ratios(self, occ: LectureOccurrence, now_ts: datetime) -> None:
         dur = max(1.0, (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds())
@@ -242,7 +243,7 @@ class LecturePunctualityEngine:
                     report_type="Early End Report",
                     violation_code="early_departure",
                     observed_at=dep_at,
-                    confirmed_at=dep_at,
+                    confirmed_at=datetime.fromisoformat(dep["confirmed_at"]) if dep.get("confirmed_at") else dep_at,
                     return_at=ret_at,
                     evidence_json={"departure_index": idx, "doorway_seen_at": summary.get("doorway_seen_at"), "return_at": dep.get("return_at")},
                     payload_json={"status": "Ended early" if ret_at is None else "Early departure (returned)", "minutes_early": round((occ.scheduled_end_at - dep_at).total_seconds() / 60.0, 2)},
@@ -280,7 +281,7 @@ class LecturePunctualityEngine:
         obs_ts = observed_at.astimezone(timezone.utc)
 
         with Session(self.engine) as db, db.begin():
-            occ = db.get(LectureOccurrence, oid)
+            occ = db.get(LectureOccurrence, oid, with_for_update=True)
             if not occ:
                 raise KeyError(occurrence_id)
             room = db.get(Classroom, occ.classroom_id)
@@ -299,7 +300,11 @@ class LecturePunctualityEngine:
 
             last_iso = summary.get("last_obs_at")
             last_ts = datetime.fromisoformat(last_iso) if last_iso else occ.scheduled_start_at
-            dt = float(step_seconds) if step_seconds is not None else max(0.0, (obs_ts - last_ts).total_seconds())
+            if last_iso and obs_ts <= last_ts:
+                events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at)))
+                return _occurrence_status_dict(occ, room.room_code if room else None, events)
+            delta = max(0.0, (min(obs_ts, occ.scheduled_end_at) - max(last_ts, occ.scheduled_start_at)).total_seconds())
+            dt = min(delta, max(0.0, float(step_seconds))) if step_seconds is not None else delta
             prev_obs_state = summary.get("last_obs_state")
             summary["last_obs_at"] = obs_ts.isoformat()
 
@@ -329,10 +334,13 @@ class LecturePunctualityEngine:
                     occ.lecture_status = "no_data"
             else:
                 summary["healthy_frames"] += 1
-                has_candidate = candidate_count > 0 or observation_state in {"candidate_uncertain", "teacher_selected", "confirmed_teacher"}
-                is_confirmed = bool(role_confirmed) or observation_state in {"teacher_selected", "confirmed_teacher"}
+                explicit = State._value2member_map_.get(observation_state)
+                has_candidate = (explicit != State.ABSENT and
+                                 (candidate_count > 0 or observation_state in {"candidate_uncertain", "teacher_selected", "confirmed_teacher"}))
+                is_confirmed = (explicit in SUPPORTED if explicit else
+                                bool(role_confirmed) or observation_state in {"teacher_selected", "confirmed_teacher"})
 
-                if has_candidate and zone_supported:
+                if (has_candidate and zone_supported) or is_confirmed:
                     if in_doorway:
                         summary["doorway_seen_at"] = obs_ts.isoformat()
                     summary["away_since_at"] = None
@@ -434,7 +442,7 @@ class LecturePunctualityEngine:
                             db, oid, sid, "uncertain_role", obs_ts,
                             detail="Candidate observed without sufficient temporal/spatial confirmation.",
                         )
-                elif has_candidate and not zone_supported:
+                elif has_candidate or explicit == State.UNKNOWN:
                     summary["uncertain_frames"] += 1
                     summary["last_obs_state"] = "uncertain"
                     occ.uncertain_seconds = float(occ.uncertain_seconds or 0.0) + dt
@@ -461,7 +469,8 @@ class LecturePunctualityEngine:
                             summary["away_since_at"] = None
                             summary["last_obs_state"] = "absent"
                             occ.final_departure_at = away_ts
-                            summary["departures"].append({"index": dc, "at": away_ts.isoformat(), "return_at": None})
+                            summary["departures"].append({"index": dc, "at": away_ts.isoformat(),
+                                                          "confirmed_at": obs_ts.isoformat(), "return_at": None})
                             self._emit_event_idempotent(
                                 db, oid, sid, "departure", away_ts,
                                 event_key=f"departure:{dc}",
@@ -488,7 +497,7 @@ class LecturePunctualityEngine:
                         self._append_interval(summary, start_sec, end_sec, "absent")
 
             if elapsed_from_start > self.policy.attendance_deadline and occ.role_confirmed_at is None:
-                if summary["no_data_frames"] > 0 and summary["healthy_frames"] == 0:
+                if summary["no_data_frames"] > 0:
                     occ.lecture_status = "no_data"
                 elif summary["uncertain_frames"] > 0:
                     occ.lecture_status = "uncertain_role"
@@ -506,6 +515,132 @@ class LecturePunctualityEngine:
             events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at.asc())))
             return _occurrence_status_dict(occ, room.room_code if room else None, events)
 
+    def sync_presence(self, occurrence_id, session_id, ledger, elapsed, *, offset=0., final=False):
+        """Project an authoritative source ledger onto the scheduled lecture clock."""
+        oid, sid = _uuid(occurrence_id), _uuid(session_id)
+        with Session(self.engine) as db, db.begin():
+            occ = db.get(LectureOccurrence, oid, with_for_update=True)
+            if occ is None:
+                raise KeyError(occurrence_id)
+            room = db.get(Classroom, occ.classroom_id)
+            summary = dict(occ.status_summary or {})
+            if summary.get("presence_session_id") not in (None, str(sid)):
+                raise ValueError("This occurrence already has a presence ledger from another session")
+            if summary.get("finalized"):
+                events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at)))
+                return _occurrence_status_dict(occ, room.room_code if room else None, events)
+            duration = (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds()
+            until = duration if final else min(duration, max(0., elapsed + offset))
+            timeline = project_intervals(ledger["intervals"], until, offset=offset)
+            totals = interval_totals(timeline)
+            present = official_seconds(totals)
+            summary.update(
+                presence_version=VERSION, presence_session_id=str(sid), intervals=timeline,
+                inferred_seconds=totals["inferred"], direct_present_seconds=totals["present"],
+                healthy_frames=int(until > totals["no_data"]),
+                revisions=ledger.get("revisions", []), finalized=final,
+            )
+            occ.present_seconds, occ.absent_seconds = present, totals["absent"]
+            occ.uncertain_seconds, occ.no_data_seconds = totals["unknown"], totals["no_data"]
+            def clock(seconds):
+                return occ.scheduled_start_at.astimezone(timezone.utc) + timedelta(seconds=seconds)
+            deadline = min(duration, self.policy.attendance_deadline)
+            cutoff = interval_totals(project_intervals(timeline, deadline))
+            unattended = until >= deadline and abs(cutoff["absent"] - deadline) <= 1e-6
+            source_arrival = ledger.get("arrival_at")
+            if source_arrival is not None:
+                delay = max(0., source_arrival + offset)
+                first_support = next((span for span in timeline if State(span["state"]) in SUPPORTED), None)
+                if first_support is None or delay >= duration or delay > until:
+                    source_arrival = None
+                elif source_arrival + offset < 0:
+                    delay = first_support["start"]
+            if source_arrival is not None:
+                arrived, confirmed = clock(delay), clock(max(delay, (ledger.get("arrival_confirmed_at") or 0.) + offset))
+                occ.first_observed_at, occ.role_confirmed_at = arrived, confirmed
+                occ.delay_seconds = delay
+                for kind, stamp in (("first_observation", arrived), ("role_confirmed", confirmed)):
+                    self._emit_event_idempotent(db, oid, sid, kind, stamp, confirmed_at=confirmed, delay_seconds=delay)
+                if delay <= self.policy.grace:
+                    status = "on_time"
+                elif delay <= self.policy.attendance_deadline:
+                    status = "late_start"
+                elif unattended or occ.lecture_status in {"unattended_cutoff", "late_arrival_after_cutoff"}:
+                    status = "late_arrival_after_cutoff"
+                    occ.subsequent_arrival_at = arrived
+                else:
+                    status = "post_cutoff_needs_review"
+                event = {"on_time": "on_time_start", "late_arrival_after_cutoff": "subsequent_arrival"}.get(status, status)
+                self._emit_event_idempotent(db, oid, sid, event, arrived, confirmed_at=confirmed, delay_seconds=delay)
+            elif unattended:
+                status = "unattended_cutoff"
+            elif until >= deadline and cutoff["no_data"] > 0:
+                status = "no_data"
+            elif until >= deadline:
+                status = "uncertain_role"
+            else:
+                status = "awaiting_arrival"
+            if unattended and status in {"unattended_cutoff", "late_arrival_after_cutoff"}:
+                self._emit_event_idempotent(db, oid, sid, "unattended_cutoff", clock(deadline))
+            occ.lecture_status = status
+            summary["start_status"] = {
+                "on_time": "Started on time", "late_start": "Late start",
+                "unattended_cutoff": "Not attended", "no_data": "No data",
+                "late_arrival_after_cutoff": "Not attended within 15m (subsequent arrival)",
+                "post_cutoff_needs_review": "Arrival after cutoff (earlier coverage incomplete)",
+            }.get(status, "Needs review" if until >= deadline else "Awaiting arrival")
+
+            departures = []
+            for dep in ledger.get("departures", []):
+                when = dep["at"] + offset
+                if not 0 <= when < until:
+                    continue
+                confirmed = dep["confirmed_at"] + offset
+                if confirmed > until + 1e-6:
+                    continue
+                ret = dep.get("return_at")
+                ret_confirmed = dep.get("return_confirmed_at")
+                returned = clock(ret + offset) if ret is not None and ret + offset <= until else None
+                returned_confirmed = (clock(ret_confirmed + offset) if returned is not None
+                                      and ret_confirmed is not None else returned)
+                key = len(departures) + 1
+                happened = clock(when)
+                departures.append(dict(index=key, at=happened.isoformat(), confirmed_at=clock(confirmed).isoformat(),
+                                       return_at=returned.isoformat() if returned else None,
+                                       return_confirmed_at=returned_confirmed.isoformat() if returned_confirmed else None))
+                self._emit_event_idempotent(db, oid, sid, "departure", happened, event_key=f"departure:{key}",
+                                            confirmed_at=clock(confirmed))
+                if returned:
+                    self._emit_event_idempotent(db, oid, sid, "return", returned, event_key=f"return:{key}",
+                                                confirmed_at=returned_confirmed)
+            summary["departures"] = departures
+            occ.final_departure_at = (datetime.fromisoformat(departures[-1]["at"])
+                                      if departures and not departures[-1]["return_at"] else None)
+            early = next((dep for dep in departures
+                          if (occ.scheduled_end_at - datetime.fromisoformat(dep["at"])).total_seconds()
+                          > self.policy.end_grace), None)
+            if early:
+                occ.early_end_status = "ended_early"
+                self._emit_event_idempotent(
+                    db, oid, sid, "early_end", datetime.fromisoformat(early["at"]),
+                    confirmed_at=datetime.fromisoformat(early["confirmed_at"]),
+                )
+            elif final:
+                threshold = max(0., duration - self.policy.end_grace)
+                occ.early_end_status = ("ended_on_time" if any(
+                    span["end"] >= threshold and State(span["state"]) in SUPPORTED for span in timeline
+                ) else "needs_review")
+            self._update_ratios(occ, clock(until))
+            if not final and until < duration and occ.criterion_75_status != "YES":
+                occ.criterion_75_status = "PENDING / UNCERTAIN"
+            if final:
+                self._emit_event_idempotent(db, oid, sid, "lecture_ended", occ.scheduled_end_at,
+                                            confirmed_at=datetime.now(timezone.utc))
+            occ.status_summary = summary
+            self._sync_exception_reports(db, occ, room, summary)
+            events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at)))
+            return _occurrence_status_dict(occ, room.room_code if room else None, events)
+
     def finalize_occurrence(self, occurrence_id: str, *, finalized_at: datetime | None = None, session_id: str | None = None) -> dict[str, Any]:
         oid = _uuid(occurrence_id)
         sid = _uuid(session_id) if session_id else None
@@ -515,15 +650,34 @@ class LecturePunctualityEngine:
             if not occ:
                 raise KeyError(occurrence_id)
             room = db.get(Classroom, occ.classroom_id)
+            if (occ.status_summary or {}).get("finalized"):
+                events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at)))
+                return _occurrence_status_dict(occ, room.room_code if room else None, events)
             dur = max(1.0, (occ.scheduled_end_at - occ.scheduled_start_at).total_seconds())
+            summary = dict(occ.status_summary or {})
+            if summary.get("presence_version") == VERSION:
+                timeline = project_intervals(summary["intervals"], dur)
+                summary.update(intervals=timeline, finalized=True)
+                occ.no_data_seconds = interval_totals(timeline)["no_data"]
+                if not occ.early_end_status:
+                    occ.early_end_status = "needs_review"
+                occ.status_summary = summary
+                self._update_ratios(occ, occ.scheduled_end_at)
+                self._emit_event_idempotent(db, oid, sid, "lecture_ended", occ.scheduled_end_at, confirmed_at=fin_ts)
+                self._sync_exception_reports(db, occ, room, summary)
+                events = list(db.scalars(select(LectureEvent).where(LectureEvent.lecture_occurrence_id == oid).order_by(LectureEvent.event_at)))
+                return _occurrence_status_dict(occ, room.room_code if room else None, events)
             self._update_ratios(occ, max(fin_ts, occ.scheduled_end_at))
 
-            if occ.final_departure_at is not None and (occ.scheduled_end_at - occ.final_departure_at).total_seconds() > self.policy.end_grace:
+            early = next((dep for dep in summary.get("departures", []) if (
+                occ.scheduled_end_at - datetime.fromisoformat(dep["at"])
+            ).total_seconds() > self.policy.end_grace), None)
+            if early:
                 occ.early_end_status = "ended_early"
                 occ.lecture_status = "ended_early"
                 self._emit_event_idempotent(
-                    db, oid, sid, "early_end", occ.final_departure_at,
-                    confirmed_at=fin_ts,
+                    db, oid, sid, "early_end", datetime.fromisoformat(early["at"]),
+                    confirmed_at=datetime.fromisoformat(early["confirmed_at"]) if early.get("confirmed_at") else fin_ts,
                     detail=f"Final departure occurred >{int(self.policy.end_grace // 60)} min before scheduled end.",
                 )
             elif float(occ.present_seconds or 0.0) > 0 and (float(occ.uncertain_seconds or 0.0) + float(occ.no_data_seconds or 0.0)) <= dur * 0.25:
@@ -702,6 +856,7 @@ class PunctualityStateMachine:
         self._consec_absent_sec = 0.0
         self._no_data_gap_sec = 0.0
         self._candidate_arrival_ts: datetime | None = None
+        self._candidate_arrival_track: str | None = None
         self._candidate_arrival_ev: str | None = None
         self._candidate_departure_ts: datetime | None = None
         self._candidate_return_ts: datetime | None = None
@@ -730,6 +885,8 @@ class PunctualityStateMachine:
         track_id: str | None = None,
         neural_detected: bool = True,
     ) -> dict[str, Any]:
+        if self._last_t is not None and t <= self._last_t:
+            return self.summary(now=self._last_t)
         dt = 1.0 if self._last_t is None else max(0.0, (t - self._last_t).total_seconds())
         self._last_t = t
         if self._first_frame_ts is None:
@@ -747,9 +904,8 @@ class PunctualityStateMachine:
             return self.summary(now=t)
 
         self._no_data_gap_sec = 0.0
-        is_present = bool(teacher_present) and (
-            confidence is None or float(confidence) >= self.teacher_present_conf
-        )
+        # The input is a presence decision. Confidence is descriptive evidence.
+        is_present = bool(teacher_present)
         self._obs_history.append({
             "t": t,
             "track_id": track_id,
@@ -759,6 +915,11 @@ class PunctualityStateMachine:
         })
 
         if is_present:
+            if not self.arrived and self._candidate_arrival_track != track_id:
+                self._consec_present_sec = 0.0
+                self._candidate_arrival_ts = None
+                self._candidate_arrival_ev = None
+            self._candidate_arrival_track = track_id
             self.present_sec += dt
             self._consec_absent_sec = 0.0
             self._candidate_departure_ts = None

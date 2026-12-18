@@ -210,7 +210,7 @@ export const api = {
       method: "POST",
     }),
   getMonitorStatus: (id) => request(`/api/monitor/${encodeURIComponent(id)}`),
-  getMonitorDetections: (id) => request(`/api/monitor/${encodeURIComponent(id)}/detections`),
+  getMonitorDetections: (id, query = {}) => request(`/api/monitor/${encodeURIComponent(id)}/detections?${new URLSearchParams(query)}`),
   exportAnnotatedMp4: (id) =>
     request(`/api/monitor/${encodeURIComponent(id)}/export-annotated-mp4`, {
       method: "POST",

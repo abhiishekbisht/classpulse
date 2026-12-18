@@ -1,14 +1,8 @@
 """Pure, timestamp-based lecture rules. Times are seconds from scheduled start."""
 from dataclasses import dataclass, field
-from enum import Enum
 from math import isfinite
 
-class State(str, Enum):
-    PRESENT = 'present'
-    INFERRED = 'inferred'
-    ABSENT = 'absent'
-    UNKNOWN = 'unknown'
-    NO_DATA = 'no_data'
+from .presence import State, SUPPORTED, official_seconds
 
 @dataclass(frozen=True)
 class Policy:
@@ -34,6 +28,7 @@ class Lecture:
     policy: Policy = field(default_factory=Policy)
     intervals: list[Interval] = field(default_factory=list)
     exits: list[dict] = field(default_factory=list)
+    revisions: list[dict] = field(default_factory=list)
     first_seen: float | None = None
     confirmed_at: float | None = None
 
@@ -82,7 +77,7 @@ class Lecture:
             totals[i.state.value] += max(0, min(i.end, now) - i.start)
         totals['unknown'] += max(0, now - sum(totals.values()))
         window_end = min(now, p.attendance_deadline)
-        unknown_start = sum(max(0, min(i.end, window_end)-i.start) for i in self.intervals if i.state in (State.UNKNOWN, State.NO_DATA, State.INFERRED))
+        unknown_start = sum(max(0, min(i.end, window_end)-i.start) for i in self.intervals if i.state in (State.UNKNOWN, State.NO_DATA))
         covered_start = sum(max(0, min(i.end, window_end)-i.start) for i in self.intervals)
         unknown_start += max(0, window_end-covered_start)
         reports = []
@@ -92,7 +87,7 @@ class Lecture:
             if start_status == 'Late start':
                 reports.append({'type':'Class Start Report','status':start_status,'event_at':seen,'confirmed_at':self.confirmed_at,'generated_at':self.confirmed_at,'actual_start':seen,'minutes_late':seen/60 if seen > p.grace else 0.0})
         elif now >= p.attendance_deadline:
-            start_status = 'Not attended' if unknown_start <= 1e-6 and not any(i.state == State.PRESENT and i.start <= p.attendance_deadline for i in self.intervals) else 'Needs review / no data'
+            start_status = 'Not attended' if unknown_start <= 1e-6 and not any(i.state in SUPPORTED and i.start <= p.attendance_deadline for i in self.intervals) else 'Needs review / no data'
             if start_status == 'Not attended':
                 reports.append({'type':'Class Start Report','status':start_status,'event_at':p.attendance_deadline,'confirmed_at':None,'generated_at':p.attendance_deadline,'actual_start':'Not attended','minutes_late':None})
         else:
@@ -107,11 +102,11 @@ class Lecture:
             end_status = 'Ended on time'
         elif now < p.duration:
             end_status = 'In progress'
-        elif any(i.state == State.PRESENT and i.start <= p.duration-p.end_grace <= i.end for i in self.intervals) and totals['unknown']+totals['no_data'] <= 1e-6:
+        elif any(i.state in SUPPORTED and i.start <= p.duration-p.end_grace <= i.end for i in self.intervals) and totals['unknown']+totals['no_data'] <= 1e-6:
             end_status = 'Ended on time'
         else:
             end_status = 'Needs review / no data'
-        ratio = totals['present']/p.duration
-        upper = (totals['present']+totals['inferred']+totals['unknown']+totals['no_data']+p.duration-now)/p.duration
+        ratio = official_seconds(totals)/p.duration
+        upper = (official_seconds(totals)+totals['unknown']+totals['no_data']+p.duration-now)/p.duration
         criterion = 'YES' if ratio >= p.minimum_ratio else 'NO' if upper < p.minimum_ratio else 'PENDING / UNCERTAIN'
-        return {'elapsed':now,'duration':p.duration,'totals':totals,'presence_ratio':ratio,'estimated_presence_ratio':(totals['present']+totals['inferred'])/p.duration,'upper_ratio':upper,'criterion':criterion,'start_status':start_status,'end_status':end_status,'first_seen':seen,'confirmed_at':self.confirmed_at if seen is not None else None,'reports':reports,'intervals':[{'start':i.start,'end':min(i.end,now),'state':i.state.value} for i in self.intervals if i.start<now]}
+        return {'elapsed':now,'duration':p.duration,'totals':totals,'presence_ratio':ratio,'estimated_presence_ratio':ratio,'upper_ratio':upper,'criterion':criterion,'start_status':start_status,'end_status':end_status,'first_seen':seen,'confirmed_at':self.confirmed_at if seen is not None else None,'reports':reports,'intervals':[{'start':i.start,'end':min(i.end,now),'state':i.state.value} for i in self.intervals if i.start<now]}

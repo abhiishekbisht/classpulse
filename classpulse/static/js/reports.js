@@ -281,7 +281,7 @@ async function openVideoReport(sid) {
     const rep = await api.getAnalysisReport(sid);
     const ds = rep.detection_summary || {};
     const rec = rep.recording || {};
-    const dur = Number(rec.duration || 0);
+    const dur = Number(rep.duration_seconds ?? rec.duration ?? 0);
     const obsSec = Number(ds.observed_role_seconds || 0);
     const pct = dur > 0 ? Math.round((obsSec / dur) * 100) : 0;
     const ev = Array.isArray(rep.evidence) ? rep.evidence : [];
@@ -289,7 +289,10 @@ async function openVideoReport(sid) {
     document.getElementById("cp-rd-sub").textContent = `Session ${sid} · ${rep.model?.version || "Hybrid G2"}`;
     document.getElementById("cp-rd-body").innerHTML = `
       <div style="display:flex;justify-content:space-between;"><span>Recording Duration</span><span class="mono">${escapeHtml(formatDuration(dur))}</span></div>
-      <div style="display:flex;justify-content:space-between;"><span>Detected Presence</span><span class="mono">${escapeHtml(formatDuration(obsSec))} (${pct}%)</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Supported Presence</span><span class="mono">${escapeHtml(formatDuration(obsSec))} (${pct}%)</span></div>
+      ${rep.presence_totals ? `<div style="display:flex;justify-content:space-between;"><span>Tracking Supported</span><span class="mono">${escapeHtml(formatDuration(ds.inferred_seconds || 0))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Confirmed Absence</span><span class="mono">${escapeHtml(formatDuration(ds.absent_seconds || 0))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Uncertain / No Data</span><span class="mono">${escapeHtml(formatDuration(ds.unknown_seconds || 0))} / ${escapeHtml(formatDuration(ds.no_data_seconds || 0))}</span></div>` : ""}
       <div style="display:flex;justify-content:space-between;"><span>Analyzed Frames</span><span class="mono">${ds.analyzed_frames ?? 0}</span></div>
       <div style="display:flex;justify-content:space-between;"><span>Valid Observations</span><span class="mono">${ds.valid_observations ?? 0}</span></div>
       ${ev.length ? `<div style="display:grid;gap:8px;"><strong style="font-size:0.85rem;">Evidence Frames</strong>${ev.slice(0, 4).map((e) => `<img src="/api/monitor/${encodeURIComponent(sid)}/evidence/${encodeURIComponent(e.path)}" style="width:100%;border-radius:4px;" />`).join("")}</div>` : ""}

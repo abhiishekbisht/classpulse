@@ -181,34 +181,34 @@ class Monitor:
             defer_completion=True)
         from .progressive import PreviewChannel
         channel = PreviewChannel(session.id, mode) if preview else None
-        if lecture_context:
-            from datetime import datetime, timedelta
-            from .punctuality import LecturePunctualityEngine
-            p_engine = LecturePunctualityEngine()
-            sched_start = datetime.fromisoformat(lecture_context["scheduled_start_at"])
-            occ_id = lecture_context["occurrence_id"]
-            def _on_frame(packet, observation, duration):
-                if channel:
-                    channel.publish(packet, observation, duration)
-                try:
-                    obs_ts = sched_start + timedelta(seconds=float(observation.get("source_video_seconds") or 0.0))
-                    p_engine.record_observation(
-                        occ_id,
-                        observed_at=obs_ts,
-                        camera_health=observation.get("camera_health") or "healthy",
-                        observation_state=observation.get("observation_state") or "none",
-                        role_confirmed=bool(observation.get("role_confirmed")),
-                        candidate_count=int(observation.get("candidate_count") or 0),
-                        detections=observation.get("detections") or [],
-                        frame_width=observation.get("frame_width"),
-                        frame_height=observation.get("frame_height"),
-                        session_id=session.id,
-                    )
-                except Exception:
-                    pass
-            session.on_frame = _on_frame
-        elif channel:
+        if channel:
             session.on_frame = channel.publish
+        if lecture_context:
+            from time import monotonic
+            from .punctuality import LecturePunctualityEngine
+
+            p_engine = LecturePunctualityEngine()
+            last_push = -1.0
+            last_event = None
+
+            def sync(snapshot, *, final=False):
+                nonlocal last_push, last_event
+                ledger = snapshot["presence_ledger"]
+                event = (ledger["arrival_at"], ledger["departures"])
+                now = monotonic()
+                if final or event != last_event or now - last_push >= 1.0:
+                    p_engine.sync_presence(
+                        lecture_context["occurrence_id"], session.id, ledger, snapshot["elapsed"],
+                        offset=lecture_context["recording_offset_seconds"], final=final,
+                    )
+                    last_push, last_event = now, event
+
+            def on_publish(snapshot):
+                if snapshot["lifecycle"] == "RUNNING":
+                    sync(snapshot)
+
+            session.on_publish = on_publish
+            session.sync_punctuality = sync
         session.preview_channel = channel
         session.root = self.root
         from .tracking import UltralyticsByteTrackAdapter
@@ -219,8 +219,7 @@ class Monitor:
                                 target_sampling_fps=1 / period)
         if source_metadata is not None:
             session.metadata["source_metadata"] = source_metadata
-        offset_sec = float(recording_offset_seconds or 0.0)
-        frames = self.recording(catalog, source, session, offset_sec, native_fps, stride)
+        frames = self.recording(catalog, source, session, 0., native_fps, stride)
 
         return session, frames
 
@@ -276,6 +275,9 @@ class Monitor:
                         count = session.detection_store.count(session.id)
                         if not count or count != session.snapshot.get("detection_history_count"):
                             raise ValueError("Recorded observations are empty or incompletely persisted")
+                    sync_punctuality = getattr(session, "sync_punctuality", None)
+                    if sync_punctuality:
+                        sync_punctuality(session.snapshot, final=True)
                     generate_report(session.root, session.id, session.preview_channel)
                     if validate_report is not None:
                         validate_report()

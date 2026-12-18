@@ -523,18 +523,12 @@ async def webcam_frame(identifier: str, request: Request, seq: int, client_ts: f
     with webcam_lock:
         if identifier != webcam_session_id or not webcam.active:
             return {"dropped": True, "seq": seq}
-        dets = result["detections"]
-        primary = max(dets, key=lambda d: d.get("confidence", 0), default={})
-        row = dict(seq=seq, source_frame_index=seq, source_video_seconds=client_ts, elapsed=client_ts,
-            frame_width=result["frame_width"], frame_height=result["frame_height"], detections=dets,
-            confidence=primary.get("confidence"), confidence_percent=primary.get("confidence_percent"),
-            candidate_count=result["candidate_count"], role_confirmed=False,
-            teacher_present="unknown", observation_state=result["role_state"], camera_health="healthy")
+        row = result["observation_row"]
         repo = StudioRepository()
         repo.append_observations(identifier, [row])
         webcam_snapshot.update(duration=client_ts, elapsed=client_ts,
             frame_width=result["frame_width"], frame_height=result["frame_height"],
-            frame=dict(detections=dets, camera_health="healthy"),
+            frame=row,
             role_decision=dict(status=result["role_state"]))
         webcam_snapshot["performance"].update(frames_processed=result["status"]["frames_analyzed"],
             dropped_preview_frames=result["status"]["dropped_frames"],
@@ -693,19 +687,22 @@ def system_info(_auth: AuthContext = Depends(require_admin)):
 def monitor_detections(identifier: str, t: float | None = None, tolerance: float = .75,
                        start: float = 0.0, end: float | None = None, limit: int = 200,
                        _auth: AuthContext = Depends(require_admin)):
-    repo = StudioRepository()
-    active = monitor.active
-    known = bool(active and active.id == identifier) or repo.analysis_snapshot(identifier) is not None
-    if not known:
+    from .presence import project_observation
+
+    snapshot = StudioRepository().analysis_snapshot(identifier)
+    if snapshot is None and not (monitor.active and monitor.active.id == identifier):
         raise HTTPException(404, "Unknown analysis session")
+    ledger = ((snapshot or {}).get("presence_ledger") or {}).get("intervals")
     store = DetectionStore()
     if t is not None:
+        frame = store.query_nearest(identifier, t, tolerance=tolerance)
         return {"session_id": identifier, "target_seconds": t, "tolerance": tolerance,
                 "total_indexed": store.count(identifier),
-                "frame": store.query_nearest(identifier, t, tolerance=tolerance)}
+                "frame": project_observation(frame, ledger) if frame and ledger else frame}
+    rows = store.query_window(identifier, start=start, end=end, limit=limit)
     return {"session_id": identifier, "start": start, "end": end,
             "total_indexed": store.count(identifier),
-            "frames": store.query_window(identifier, start=start, end=end, limit=limit)}
+            "frames": [project_observation(row, ledger) for row in rows] if ledger else rows}
 
 
 @app.post("/api/monitor/{identifier}/export-annotated-mp4")
@@ -722,19 +719,24 @@ def export_annotated_mp4(identifier: str, _auth: AuthContext = Depends(require_a
     if not frames:
         raise HTTPException(409, "No indexed observations are available for this session")
     from .calibration import CameraCalibration
+    from .presence import project_observation
+    timeline = (sess.get("presence_ledger") or {}).get("intervals")
+    if timeline:
+        frames = [project_observation(frame, timeline) for frame in frames]
     cal_path = ROOT / "configs/calibration.json"
     geometry = CameraCalibration.from_file(cal_path) if cal_path.exists() else None
-    duration = float(sess.get("duration_seconds") or frames[-1].get("source_video_seconds") or 30.0)
+    duration = float(sess.get("duration") or frames[-1].get("source_video_seconds") or 30.0)
     states = [FrameAnnotationState(
         timestamp=float(frame.get("source_video_seconds") or 0.0),
-        raw_present=str(frame.get("teacher_present") or "N/A"),
-        highest_confidence=frame.get("confidence"),
+        raw_present=(frame.get("observation") or {}).get("display", {}).get("teacher_present", frame.get("teacher_present") or "N/A"),
+        highest_confidence=(frame.get("observation") or {}).get("display", {}).get("teacher_confidence", frame.get("confidence")),
         confidence_color=str(frame.get("confidence_color") or "N/A"),
         camera_health=str(frame.get("camera_health") or "healthy"),
         role_confirmed=bool(frame.get("role_confirmed")),
         confirmed_track_id=None,
         start_status="Standalone video", presence_ratio=0.0, criterion="DETECTION",
-        detections=list(frame.get("detections") or []), duration=duration, sampled=True)
+        detections=list(frame.get("detections") or []), duration=duration, sampled=True,
+        observation=frame.get("observation"))
         for frame in frames]
     out_path = ROOT / "private-data/outputs" / identifier / "annotated.mp4"
     out_path.parent.mkdir(parents=True, exist_ok=True)

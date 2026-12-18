@@ -11,16 +11,19 @@ The starting service listened on loopback port 8000 using one Uvicorn worker. It
 
 - Phases 5–9. Recorded Hybrid G3 now separates person confidence from E02 evidence, associates current physical observations across detector classifications, and makes ByteTrack IDs subordinate to spatial, motion, freshness and ambiguity checks. An established association is protected against competing scores. Generic observations can briefly support inferred presence. Historical tracks cannot supply a current detection, box or confidence. Loss requires verified recovery or independent fresh role acquisition.
 
+- Phases 10–14. Recorded, RTSP and webcam producers now attach a versioned observation to each sample. It carries the source timestamp, current raw neural and physical evidence, primary association, display box, temporal state and evidence basis. The compatible raw score fields are retained. PostgreSQL stores the observation in the existing evidence column and the interval ledger and revisions in the session snapshot.
+
 ## Pending phases
 
-- Phase 10 is next. Phases 11–24 remain pending, including the full benchmark and sustained live acceptance session.
+- Phase 15 is next. Phases 16–24 remain pending, including final artifact validation, the full benchmark and sustained live acceptance session.
 
 ## Modified files
 
 - Planning and checkpoint documentation: `docs/FINAL_IMPLEMENTATION_PLAN.md`, `docs/IMPLEMENTATION_PROGRESS.md`.
 - Shared recorded pipeline and ledger: `classpulse/monitor.py`, `classpulse/recordings.py`, `classpulse/repositories.py`, `classpulse/session.py`, `classpulse/analysis_report.py`.
 - Benchmark runner and acceptance coverage: `scripts/run_36video_benchmark.py`, `tests/test_benchmark_persistence.py`.
-- Phases 5–9: `classpulse/fusion.py`, `classpulse/tracking.py`, `classpulse/intelligence.py`, `classpulse/session.py`, `tests/test_canonical_teacher_tracking.py` and this tracker.
+- Phases 5–9: `classpulse/fusion.py`, `classpulse/tracking.py`, `classpulse/intelligence.py`, `classpulse/session.py` and `tests/test_canonical_teacher_tracking.py`.
+- Phases 10–14: `classpulse/presence.py`, `classpulse/policy.py`, `classpulse/session.py`, `classpulse/webcam.py`, `classpulse/live_feed.py`, `classpulse/monitor.py`, `classpulse/punctuality.py`, `classpulse/repositories.py`, `classpulse/analysis_report.py`, `classpulse/server.py`, `classpulse/progressive.py`, `classpulse/annotator.py`, `classpulse/static/js/{api,overlay,reports,studio}.js` and `tests/test_canonical_presence.py`.
 
 ## Regression results
 
@@ -44,19 +47,28 @@ The starting service listened on loopback port 8000 using one Uvicorn worker. It
 - Visual review of the requested Day25 windows showed the ID changes followed the same lecturer with different box extents. No physical person switch was verified in those reviewed frames. In early Mar31 both versions first selected a foreground bystander. The baseline selected the visible lecturer at 4.204 s. The corrected version stopped selecting the bystander at 6.607 s and acquired the lecturer at 9.610 s after an uncertain interval. This initial wrong acquisition and slower correction remain unresolved.
 - Day25 uncertainty increased from 45.71 s to 123.39 s. Mar31 uncertainty increased from 32.30 s to 66.33 s. The ID counts do not measure physical switches outside the reviewed frames or establish improved accuracy without full ground truth.
 
+## Phases 10–14 verification
+
+- Full suite with the local MediaMTX and FFmpeg fixture: **239 passed and 10 subtests passed**. The test process used a 1 GiB upload reserve because available disk space was below the application default. The 16 new canonical presence cases passed, including scheduled upload finalization, both offset directions, exact 720-second totals, the 75% and 5/15-minute boundaries, distinct departure and confirmation times, and absence retained across export. JavaScript module syntax checks passed.
+- Replayed the authorized recordings using the cached genuine MPS predictions from the previous tracking verification. Day25 reconciled all 2,404 samples to 481.14733 s, with 357.75740 s of supported presence. Mar31 reconciled all 1,687 samples to 337.60393 s, with 271.27100 s of supported presence. Both recorded ledgers reported zero No Data. These totals verify accounting continuity. They are not accuracy estimates.
+- Official duration counts direct presence and validated tracking support exactly once. Absence, uncertainty and No Data stay distinct. The recording clock remains unchanged in Studio and exports. Scheduled punctuality projects the same intervals onto the lecture clock with the offset applied once and clips to the scheduled window. Runtime live observations use monotonic frame acquisition time where dependable camera PTS is unavailable.
+- Evidence: `private-data/audits/canonical_phases_10_14/{pytest_rtsp.log,replay_summary.json}`.
+
 ## Git checkpoints
 
 - Preimplementation recovery branch `recovery/pre-canonical-benchmark-bda2872` at `bda2872`.
 - Phase 1 plan and baseline documentation at `4d26146`.
 - Verified Phases 2–4 benchmark batch at `09ad048`.
-- The commit introducing this Phases 5–9 entry is the tracking batch checkpoint.
+- Verified Phases 5–9 tracking batch at `518538a`.
+- The commit introducing this Phases 10–14 entry is the presence batch checkpoint.
 
 ## Unresolved defects
 
-- Real footage still shows missed continuity and false initial teacher acquisition on Mar31. The Phase 20 field review remains pending. The persistent primary lifecycle in this batch is used by the recorded recovery profile. Live and recorded observation contracts still need consolidation.
+- Phase 20 known defect: Mar31 can initially assign the role to a foreground bystander. The new accounting does not change that acquisition. Missed continuity on the authorized recordings remains a field limitation.
+- Phase 15 still needs explicit handling for failed observation writes, failed scheduled updates, interrupted finalization and recovery. PDF timeline layout and the deferred final lecture summary remain pending in Phases 17–18.
 - Historical invalid reports remain preserved for Phase 19.
-- The benchmark validates linked source, counts, configuration and file integrity. Authoritative temporal interval and duration validation remain pending.
+- The benchmark validates linked source, counts, configuration and file integrity. Refusal to publish incomplete or inconsistent report artifacts remains Phase 16.
 
 ## Exact next execution step
 
-Phase 10. Trace publication and persistence from the current `Session` observation through the repository, report generator and Studio playback. Define a canonical observation contract that keeps current teacher-model confidence and its box separate from physical tracking support and temporal presence. Preserve the verified Phase 5–9 checkpoint and use the recorded Day25 and Mar31 traces as comparison evidence.
+Phase 15. Start with `Session._process.flush_detections` and its callers. Replace the lost-batch path on write failure with a bounded retry or an explicit terminal persistence error. Verify that recorded and live failures remain visible and cannot publish incomplete results as ready. Continue with report-generation and interrupted-finalization recovery. Use the checkpoint containing this entry and retain the existing artifacts.

@@ -4,8 +4,21 @@ import threading
 import time
 import cv2
 
-def partition_detections(detections, sticky_track_id=None):
+def partition_detections(detections, sticky_track_id=None, *, observation=None):
     """Select at most one primary detection (confirmed teacher first, else highest candidate) with temporal continuity."""
+    if observation is not None:
+        display = observation["display"]
+        box = display["box"]
+        if box is None:
+            return None, list(detections)
+        score = display["teacher_confidence"]
+        primary = dict(box_xyxy=box, confidence=score, track_id=observation["track_id"],
+                       role_confirmed=display["teacher_present"] == "YES",
+                       tracking_supported=observation["state"] == "inferred")
+        return primary, [d for d in detections if (
+            (primary["track_id"] is None or d.get("track_id") != primary["track_id"])
+            and d.get("box_xyxy") != box
+        )]
     if not detections:
         return None, []
 
@@ -73,6 +86,14 @@ class PreviewChannel:
             self.pending = (packet, observation, duration)
             self.condition.notify_all()
 
+    def publish_status(self, row):
+        with self.condition:
+            self.pending = None
+            self.sequence += 1
+            self.latest = dict(session_id=self.session_id, source_timestamp=row["source_video_seconds"],
+                               detections=[], camera_health=row["camera_health"], observation=row["observation"])
+            self.condition.notify_all()
+
     def _render_loop(self):
         while True:
             with self.condition:
@@ -91,7 +112,7 @@ class PreviewChannel:
         canvas = packet.image.copy()
         h, w = canvas.shape[:2]
         # Direct boxes come from this exact decoded packet, never a neighbouring frame.
-        primary, secondary = partition_detections(observation['detections'])
+        primary, secondary = partition_detections(observation['detections'], observation=observation.get("observation"))
         from .core.config import SECONDARY_BGR
         for det in secondary:
             box = det.get('box_xyxy') or det.get('bbox')
@@ -105,11 +126,13 @@ class PreviewChannel:
             box = primary.get('box_xyxy') or primary.get('bbox')
             if box:
                 x1, y1, x2, y2 = [int(v) for v in box]
-                conf = float(primary.get('confidence') or 0.0)
-                pct = conf * 100.0
-                color = confidence_bgr(pct)
+                conf = primary.get("confidence")
+                pct = conf * 100.0 if conf is not None else None
+                color = confidence_bgr(pct) if pct is not None else (165, 105, 25)
                 cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 3)
-                label = f"Teacher {pct:.1f}%"
+                label = "Teacher (tracking)" if primary.get("tracking_supported") else (
+                    f"Teacher {pct:.1f}%" if pct is not None else "Teacher"
+                )
                 cv2.putText(canvas, label, (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.52, color, 2, cv2.LINE_AA)
         if w > 960:
             canvas = cv2.resize(canvas,(960,round(h*960/w)))
@@ -123,6 +146,7 @@ class PreviewChannel:
             pts = packet.timestamp
         result = dict(session_id=self.session_id,frame_index=packet.identifier,
                       source_timestamp=pts,detections=observation['detections'],
+                      observation=observation.get("observation"), camera_health=observation.get("camera_health"),
                       progress=min(1,max(0,packet.timestamp/duration)) if duration else 0,
                       frames_processed=observation.get("seq",self.count-1)+1,processing_fps=(observation.get("seq",self.count-1)+1)/max(.001,time.perf_counter()-self.started),
                       jpeg='data:image/jpeg;base64,'+base64.b64encode(encoded).decode(),
@@ -131,6 +155,8 @@ class PreviewChannel:
         if len(self.evidence)<8 and (not self.evidence or pts-self.evidence[-1]['source_timestamp'] >= max(1,duration/8)):
             self.evidence.append(result)
         with self.condition:
+            if self.latest and self.latest.get("source_timestamp", -1) > pts:
+                return
             self.sequence += 1
             self.latest = result
             self.condition.notify_all()
