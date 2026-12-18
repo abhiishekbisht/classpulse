@@ -3,6 +3,7 @@
 ## Completed phases
 
 - Documentation setup: recorded the supplied execution instructions and current scope gap in `docs/FINAL_IMPLEMENTATION_PLAN.md`.
+- Checkpoint inspection: verified `09bb8d8` (`docs: record implementation plan and progress`); this checkpoint contains only the two planning documents, and the working tree was clean before this update.
 
 ## Pending phases
 
@@ -16,13 +17,14 @@
 
 ## Regression results
 
-- No application files changed; no regression tests were run.
-- Documentation changes were reviewed for scope and resumability. No test result is claimed.
+- No application files changed; no application acceptance tests were run because no objective or acceptance-test list is defined.
+- `git show --stat HEAD` verified that the last checkpoint contains only the two plan documents. No test result is claimed.
 
 ## Git checkpoints
 
 - Baseline before documentation work: working tree was clean.
-- Documentation checkpoint: pending local commit.
+- `09bb8d8` — committed implementation plan and progress tracker; inspected and verified as current `HEAD`.
+- Progress update after checkpoint inspection: pending local commit.
 
 ## Unresolved defects / blockers
 
@@ -30,4 +32,4 @@
 
 ## Exact next execution step
 
-Obtain the implementation objective, the definitions of Phases 1–4, and their acceptance criteria. Then update `docs/FINAL_IMPLEMENTATION_PLAN.md` and resume at Phase 1. Do not rerun completed work.
+Obtain the implementation objective, the definitions of Phases 1–4, and their acceptance tests. Then update `docs/FINAL_IMPLEMENTATION_PLAN.md` and resume at Phase 1. Do not rerun completed work.
