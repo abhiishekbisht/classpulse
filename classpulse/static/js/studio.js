@@ -100,8 +100,7 @@ function renderSyncLoop() {
     const dets = interpolateDetections(detectionsTimeline, t);
     currentDetections = dets;
     drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId, viewMode: annViewMode });
-    document.getElementById("cp-ov-people").textContent = String(dets.length);
-    document.getElementById("cp-ov-cand").textContent = String(dets.filter(isTeacherCandidateDet).length);
+    updateOverview(dets);
     if (selectedRec?.duration_seconds || selectedRec?.duration) {
       document.getElementById("cp-ov-time").textContent = `${Math.round(t)}s / ${Math.round(selectedRec.duration_seconds ?? selectedRec.duration)}s`;
     }
@@ -533,6 +532,7 @@ async function boot() {
       const res = await api.startLiveFeed({ stream_url: url || null, lecture_occurrence_id: occId });
       sessionId = res.session_id || res.id;
       document.getElementById("cp-lf-stop").disabled = false;
+      document.getElementById("cp-lf-disconnect").disabled = false;
       document.getElementById("cp-lf-start").disabled = true;
       document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("running", "live");
       connectStream(sessionId);
