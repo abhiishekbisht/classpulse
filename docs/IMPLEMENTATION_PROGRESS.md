@@ -99,6 +99,7 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 ## Recovery and Phase 20 checkpoint — 2026-12-18
 
 - **Recovery commit:** `7022057` (`fix: finalize interrupted report and monitoring recovery`) preserved and committed the verified Phase 15–19 implementation.
+- **Static-analysis and Phase 20 commit:** `78253c0` (`fix: reduce static defects and stabilize g3 role acquisition`) committed the genuine production typing repairs and the sustained g3 acquisition gate.
 - **Historical report audit:** `scripts/audit_historical_reports.py` classified **70 invalid** and **378 historical** report records. The inventory identifies the 35 invalid G3 and 35 earlier benchmark report sets separately through benchmark-result metadata. No historical artifacts were rewritten.
 - **Upload configuration:** `CLASSPULSE_UPLOAD_MIN_FREE_BYTES` is the supported reserve setting. `CLASSPULSE_TEST_UPLOAD_RESERVE_BYTES` is unsupported and obsolete. Production protection remains active; tests use controlled disk-usage fixtures and the isolated `_test` PostgreSQL database.
 - **Workspace static analysis:** 117 files analyzed, 22 files affected, 92 workspace-policy errors. Strict mode under an identical source scope: 117 files analyzed, 102 files affected, 6,767 errors.
