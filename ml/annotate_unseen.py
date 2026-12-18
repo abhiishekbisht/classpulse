@@ -26,12 +26,43 @@ app = FastAPI(title="ClassPulse Unseen Frame Annotator", docs_url=None, redoc_ur
 _MANIFEST_PATH = DEFAULT_MANIFEST
 
 
+TEMPORAL_CATEGORIES = {
+    "teacher_present",
+    "teacher_absent",
+    "temporarily_outside",
+    "teacher_occluded",
+    "role_uncertain",
+    "missing_footage",
+}
+
+
 class FrameAnnotationUpdate(BaseModel):
     annotator: str
     status: str  # "present" | "absent" | "uncertain" | "unreviewed"
     teacher_boxes: list[list[float]] | None = None
     scenario_tags: list[str] = []
     notes: str = ""
+
+
+class TemporalIntervalItem(BaseModel):
+    start_s: float
+    end_s: float
+    category: str
+    notes: str = ""
+
+
+class TemporalGroundTruthUpdate(BaseModel):
+    annotator: str
+    reviewed: bool = False
+    already_present_at_start: bool | None = None
+    still_present_at_end: bool | None = None
+    observable_entry_at: float | None = None
+    observable_exit_at: float | None = None
+    intervals: list[TemporalIntervalItem] = []
+
+
+class ManifestSelectRequest(BaseModel):
+    manifest_path: str
 
 
 def _load_manifest() -> dict[str, Any]:
@@ -298,6 +329,79 @@ def update_frame(frame_idx: int, payload: FrameAnnotationUpdate):
     frame["notes"] = payload.notes
     _save_manifest(data)
     return {"frame": frame}
+
+
+@app.get("/api/manifests")
+def list_manifests():
+    ann_root = Path("private-data/external-testing/annotations").resolve()
+    files = sorted(ann_root.rglob("*_annotation_template.json")) if ann_root.is_dir() else []
+    out = []
+    for p in files:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            frames = d.get("frames", [])
+            reviewed = sum(1 for f in frames if f.get("reviewed"))
+            out.append({
+                "path": str(p.relative_to(Path.cwd())),
+                "name": p.name,
+                "total_frames": len(frames),
+                "reviewed_frames": reviewed,
+                "active": p.resolve() == _MANIFEST_PATH.resolve(),
+            })
+        except Exception:
+            continue
+    return {"manifests": out, "active": str(_MANIFEST_PATH)}
+
+
+@app.post("/api/manifests/select")
+def select_manifest(payload: ManifestSelectRequest):
+    global _MANIFEST_PATH
+    ann_root = Path("private-data/external-testing/annotations").resolve()
+    candidate = Path(payload.manifest_path).resolve()
+    if ann_root not in candidate.parents or not candidate.is_file():
+        raise HTTPException(400, "Manifest must reside inside private-data/external-testing/annotations/")
+    _MANIFEST_PATH = candidate
+    return {"active": str(_MANIFEST_PATH)}
+
+
+@app.get("/api/temporal-intervals")
+def get_temporal_intervals():
+    data = _load_manifest()
+    return data.get("temporal_ground_truth") or {
+        "annotator": "",
+        "reviewed": False,
+        "already_present_at_start": None,
+        "still_present_at_end": None,
+        "observable_entry_at": None,
+        "observable_exit_at": None,
+        "intervals": [],
+    }
+
+
+@app.put("/api/temporal-intervals")
+def update_temporal_intervals(payload: TemporalGroundTruthUpdate):
+    data = _load_manifest()
+    ordered = sorted(payload.intervals, key=lambda x: (x.start_s, x.end_s))
+    prev_end = 0.0
+    for item in ordered:
+        if item.category not in TEMPORAL_CATEGORIES:
+            raise HTTPException(422, f"Unsupported temporal category: {item.category}")
+        if item.end_s <= item.start_s or item.start_s < 0:
+            raise HTTPException(422, f"Invalid interval [{item.start_s}, {item.end_s})")
+        if item.start_s < prev_end - 1e-6:
+            raise HTTPException(422, f"Overlapping temporal interval at {item.start_s} < {prev_end}")
+        prev_end = item.end_s
+    data["temporal_ground_truth"] = {
+        "annotator": payload.annotator.strip() or "human_reviewer",
+        "reviewed": bool(payload.reviewed),
+        "already_present_at_start": payload.already_present_at_start,
+        "still_present_at_end": payload.still_present_at_end,
+        "observable_entry_at": payload.observable_entry_at,
+        "observable_exit_at": payload.observable_exit_at,
+        "intervals": [item.model_dump() for item in ordered],
+    }
+    _save_manifest(data)
+    return {"temporal_ground_truth": data["temporal_ground_truth"]}
 
 
 @app.get("/api/export")

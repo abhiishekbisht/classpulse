@@ -346,3 +346,99 @@ def execute_factory_reset(confirmation: str, *, actor_id: str | None = None, roo
         return {"status": "completed", "backup": backup, "deleted_rows": deleted_rows}
     finally:
         _RESET_LOCK.release()
+
+
+def retention_cleanup(
+    *,
+    observation_days: int = 30,
+    artifact_days: int = 90,
+    dry_run: bool = True,
+    actor_id: str | None = None,
+    root: Path = ROOT,
+) -> dict[str, Any]:
+    """Bounded retention cleanup for old raw observations and stale outputs (never active/unfinished sessions)."""
+    from datetime import timedelta
+    if observation_days < 1 or artifact_days < 1:
+        raise ValueError("Retention days must be >= 1.")
+    now = datetime.now(timezone.utc)
+    obs_cutoff = now - timedelta(days=observation_days)
+    art_cutoff = now - timedelta(days=artifact_days)
+
+    engine = get_engine()
+    with Session(engine) as db:
+        eligible_sids = list(
+            db.scalars(
+                select(AnalysisSession.id).where(
+                    AnalysisSession.lifecycle_status == "COMPLETED",
+                    AnalysisSession.created_at < obs_cutoff,
+                )
+            )
+        )
+        obs_rows = (
+            int(db.scalar(select(func.count(Observation.id)).where(Observation.analysis_session_id.in_(eligible_sids))) or 0)
+            if eligible_sids
+            else 0
+        )
+        stale_art_sids = list(
+            db.scalars(
+                select(AnalysisSession.id).where(
+                    AnalysisSession.lifecycle_status == "COMPLETED",
+                    AnalysisSession.created_at < art_cutoff,
+                )
+            )
+        )
+
+    reclaimable_bytes = 0
+    art_files = 0
+    outputs_root = root / "private-data" / "outputs"
+    for sid in stale_art_sids:
+        odir = outputs_root / str(sid)
+        if odir.is_dir():
+            b, c = _dir_stats(odir)
+            reclaimable_bytes += b
+            art_files += c
+
+    removed_obs = 0
+    removed_files = 0
+    if not dry_run:
+        with Session(engine) as db, db.begin():
+            if eligible_sids:
+                removed_obs = (
+                    db.execute(delete(Observation).where(Observation.analysis_session_id.in_(eligible_sids))).rowcount or 0
+                )
+            db.add(
+                SecurityAuditLog(
+                    actor_user_id=actor_id,
+                    event_type="retention_cleanup",
+                    outcome="success",
+                    details={
+                        "observation_days": observation_days,
+                        "artifact_days": artifact_days,
+                        "removed_observations": removed_obs,
+                        "eligible_sessions": len(eligible_sids),
+                    },
+                )
+            )
+        for sid in stale_art_sids:
+            odir = outputs_root / str(sid)
+            if odir.is_dir():
+                for f in list(odir.rglob("*")):
+                    if f.is_file() and f.name != "report.json":
+                        try:
+                            f.unlink()
+                            removed_files += 1
+                        except OSError:
+                            pass
+
+    return {
+        "dry_run": dry_run,
+        "observation_days": observation_days,
+        "artifact_days": artifact_days,
+        "eligible_observation_sessions": len(eligible_sids),
+        "estimated_observation_rows": obs_rows,
+        "removed_observations": removed_obs,
+        "eligible_artifact_sessions": len(stale_art_sids),
+        "estimated_artifact_files": art_files,
+        "estimated_reclaimable_bytes": reclaimable_bytes,
+        "removed_artifact_files": removed_files,
+    }

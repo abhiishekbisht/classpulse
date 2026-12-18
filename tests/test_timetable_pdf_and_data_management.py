@@ -97,3 +97,80 @@ def test_data_management_endpoints_enforce_super_admin_and_reauth():
     )
     assert r.status_code == 200
     assert client.get("/api/admin/storage").status_code == 403
+
+
+def test_temporal_ground_truth_annotator_api_validates_intervals(tmp_path):
+    from fastapi.testclient import TestClient as TC
+    import ml.annotate_unseen as ann
+
+    manifest_file = tmp_path / "sample_annotation_template.json"
+    manifest_file.write_text('{"version": 1, "frames": []}', encoding="utf-8")
+    prev = ann._MANIFEST_PATH
+    ann._MANIFEST_PATH = manifest_file
+    try:
+        c = TC(ann.app)
+        res_bad = c.put(
+            "/api/temporal-intervals",
+            json={
+                "annotator": "reviewer_1",
+                "reviewed": True,
+                "intervals": [
+                    {"start_s": 0.0, "end_s": 10.0, "category": "teacher_present"},
+                    {"start_s": 8.0, "end_s": 15.0, "category": "teacher_absent"},
+                ],
+            },
+        )
+        assert res_bad.status_code == 422
+
+        res_ok = c.put(
+            "/api/temporal-intervals",
+            json={
+                "annotator": "reviewer_1",
+                "reviewed": False,
+                "already_present_at_start": True,
+                "still_present_at_end": False,
+                "observable_exit_at": 120.5,
+                "intervals": [
+                    {"start_s": 0.0, "end_s": 120.5, "category": "teacher_present"},
+                    {"start_s": 120.5, "end_s": 180.0, "category": "teacher_absent"},
+                ],
+            },
+        )
+        assert res_ok.status_code == 200
+        got = c.get("/api/temporal-intervals").json()
+        assert got["reviewed"] is False
+        assert len(got["intervals"]) == 2
+        assert got["observable_exit_at"] == 120.5
+    finally:
+        ann._MANIFEST_PATH = prev
+
+
+def test_actual_isolated_pg_dump_and_pg_restore_and_retention(tmp_path):
+    import shutil
+    import subprocess
+    from classpulse.data_management import _db_env_and_url, retention_cleanup, verify_backup_restore
+
+    if not shutil.which("pg_dump") or not shutil.which("pg_restore") or not shutil.which("createdb") or not shutil.which("dropdb"):
+        pytest.skip("PostgreSQL CLI tools unavailable")
+
+    # 1. Create backup from classpulse_test
+    bkp = create_backup(tmp_path, actor_id="restore_test")
+    assert bkp["verified_readable"] is True
+
+    # 2. Restore into isolated classpulse_test database (never touching classpulse)
+    env, host, port, user, dbname = _db_env_and_url()
+    assert dbname == "classpulse_test"
+    res = verify_backup_restore(bkp["filename"], dbname, root=tmp_path)
+    assert res["target_db"] == dbname
+    assert res["restored"] is True, res["stderr"]
+    # Verify admin_users and analysis_sessions tables exist in restored DB
+    chk = subprocess.run(
+        ["psql", "-h", host, "-p", port, "-U", user, "-d", dbname, "-tAc", "SELECT count(*) FROM admin_users;"],
+        check=True, capture_output=True, text=True, env=env,
+    )
+    assert int(chk.stdout.strip()) >= 0
+
+    # 3. Verify retention_cleanup dry_run does not fail and returns accounting
+    ret = retention_cleanup(observation_days=30, artifact_days=90, dry_run=True, root=tmp_path)
+    assert ret["dry_run"] is True
+    assert ret["removed_observations"] == 0

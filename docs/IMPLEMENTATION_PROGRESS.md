@@ -133,3 +133,16 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - **Full Regression & Static Verification:**
   - `node --check classpulse/static/js/*.js` and `python -m compileall -q classpulse tests scripts` passed.
   - Full `pytest` suite with live MediaMTX + FFmpeg RTSP (`CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 CLASSPULSE_UPLOAD_MIN_FREE_BYTES=1073741824`): **`253 passed, 10 subtests passed, 0 failed`** (`63.48s`).
+
+## Temporal Ground-Truth Annotator, Isolated `pg_restore` & Retention — 2026-12-18
+
+- **Starting Checkpoint:** `0ea6dc8` (running `uvicorn` PID `85551` on port `8000` started `23:29:09`, prior to `0ea6dc8`).
+- **Temporal Ground-Truth Interval Annotator ([ml/annotate_unseen.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/annotate_unseen.py)):**
+  - Added `GET /api/manifests`, `POST /api/manifests/select` (covering all 14 Mass DOE pending review templates = `420` frames + `MIT B2` = `60` frames), and `GET/PUT /api/temporal-intervals` supporting non-overlapping `teacher_present`, `teacher_absent`, `temporarily_outside`, `teacher_occluded`, `role_uncertain`, `missing_footage`, plus `already_present_at_start`, `still_present_at_end`, `observable_entry_at`, `observable_exit_at`, and explicit `reviewed` flag (never auto-marked reviewed).
+- **Retention Cleanup & Isolated `pg_restore` Verification ([data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/data_management.py), [api/data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/api/data_management.py)):**
+  - Added `retention_cleanup()` + `POST /api/admin/storage/retention` (`dry_run=True` preview, excludes `RUNNING`/unfinished sessions, preserves `report.json` and audit trails, requires `require_recent_auth` when `dry_run=False`).
+  - Verified actual `pg_dump --format=custom` -> `pg_restore --clean --if-exists` into isolated `classpulse_test` DB followed by `psql` query on `admin_users` (`test_actual_isolated_pg_dump_and_pg_restore_and_retention`).
+- **Full Regression & Static Checks:**
+  - `node --check classpulse/static/js/*.js` and `python -m compileall -q classpulse tests scripts ml` passed.
+  - Full `pytest` suite with live MediaMTX + FFmpeg RTSP (`CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 CLASSPULSE_UPLOAD_MIN_FREE_BYTES=1073741824`): **`255 passed, 10 subtests passed, 0 failed`** (`47.05s`).
+- **Remaining Blocker for Real-World Accuracy:** `420` Mass DOE frames (`private-data/external-testing/annotations/mass_doe_pending_review/*_annotation_template.json`) and temporal intervals on `Day25`/`Mar31` remain `reviewed: false`. Real-world teacher-role accuracy improvement remains explicitly **BLOCKED** pending human review via `.venv/bin/python -m ml.annotate_unseen --port 8765`.

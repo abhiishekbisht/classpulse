@@ -12,6 +12,7 @@ from ..data_management import (
     execute_selective_reset,
     list_backups,
     preview_selective_reset,
+    retention_cleanup,
     storage_overview,
 )
 
@@ -24,6 +25,12 @@ class SelectiveResetRequest(BaseModel):
 
 class FactoryResetRequest(BaseModel):
     confirmation: str
+
+
+class RetentionRequest(BaseModel):
+    observation_days: int = Field(default=30, ge=1, le=3650)
+    artifact_days: int = Field(default=90, ge=1, le=3650)
+    dry_run: bool = True
 
 
 @router.get("/storage")
@@ -78,3 +85,18 @@ def post_factory_reset(body: FactoryResetRequest, auth: AuthContext = Depends(re
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/storage/retention")
+def post_retention_cleanup(body: RetentionRequest, auth: AuthContext = Depends(require_super_admin)):
+    if not body.dry_run:
+        require_recent_auth(auth)
+    try:
+        return retention_cleanup(
+            observation_days=body.observation_days,
+            artifact_days=body.artifact_days,
+            dry_run=body.dry_run,
+            actor_id=str(auth.user.id),
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
