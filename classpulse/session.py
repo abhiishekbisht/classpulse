@@ -401,7 +401,12 @@ class Session:
         lecture.add(track.first_seen, tail.end, State.PRESENT)
 
     def _process(self, frames, frame_period):
+        from .core.config import load_classpulse_config, teacher_tier
+
         period, duration, geometry = self.period, self.policy.duration, self.geometry
+        performance = getattr(self.fusion, "performance", None)
+        temporal_policy = getattr(performance, "configuration", {}).get("temporal_policy")
+        present_floor = (temporal_policy or load_classpulse_config())["presence"]["teacher_present_conf"]
         lecture = Lecture(self.policy)
         doors, crossings = {}, {}
         exit_track = None
@@ -568,13 +573,10 @@ class Session:
             pub_started = perf_counter()
             flush_detections()
             result = lecture.snapshot(now)
-            from .core.config import load_classpulse_config, teacher_tier
-            _cp_cfg = load_classpulse_config()
-            _present_floor = float(_cp_cfg["presence"]["teacher_present_conf"])
             frame_detected = raw_detected if sampled else None
             frame_conf = raw_score if sampled else None
             _pct = round(frame_conf * 100.0, 1) if frame_conf is not None else None
-            _is_yes = bool(frame_detected) and (frame_conf is None or frame_conf >= _present_floor)
+            _is_yes = bool(frame_detected) and (frame_conf is None or frame_conf >= present_floor)
             teacher_present = "N/A" if frame_detected is None else ("YES" if _is_yes else "NO")
             _tier_info = teacher_tier(frame_conf) if _is_yes else None
             active = tracker.tracks.get(latest_track if (role_detected or (pending and pending[1] == State.INFERRED)) else None)

@@ -24,6 +24,7 @@ class AnalysisSource:
     evidence_allowed: bool = False
     evidence_retention_days: int | None = None
     evidence_valid_until: str | None = None
+    frame_rate: float | None = None
 
 
 class RecordingError(Exception):
@@ -90,6 +91,9 @@ class UploadCoordinator:
 
 
 EXTENSIONS = {'.mp4', '.mov', '.avi', '.mkv'}
+BENCHMARK_DIRECTORIES = (
+    "originals/mass_doe", "originals/mit_ocw", "normalized/development", "normalized/held_out",
+)
 
 class RecordingCatalog:
     def __init__(self, root, runtime=None):
@@ -98,12 +102,15 @@ class RecordingCatalog:
         self.roots = [self.root / x for x in ('recording', 'recordings', 'private-data/recording', 'private-data/recordings')]
         self.uploads = self.root / 'private-data' / 'recordings' / 'uploads'
         self.generated = self.root / 'private-data' / 'generated-recordings'
+        self.benchmark_roots = [self.root / "private-data/external-testing" / p for p in BENCHMARK_DIRECTORIES]
         from .repositories import StudioRepository
         self.repository = StudioRepository()
 
     def _open(self, row):
         path = Path(row["path"])
         roots = [self.generated] if row["source"] == GENERATED else self.roots
+        if row["source"] == "benchmark":
+            roots = self.benchmark_roots
         if not any(path.is_relative_to(base) for base in roots) or ".." in path.parts:
             raise RecordingError(403, "Recording path is outside its allowed storage.")
         return open_private_file(self.root, path)
@@ -160,6 +167,20 @@ class RecordingCatalog:
                                                             local_test_permitted=local_test_permitted,
                                                             original_filename=original_filename)
         return self.get(item.id.hex), duplicate
+
+    def register_benchmark(self, path: Path, checksum: str) -> dict:
+        """Register locally authorized evaluation footage in place for the CLI."""
+        if path.parent not in self.benchmark_roots or path.suffix.lower() not in EXTENSIONS:
+            raise RecordingError(403, "Recording is outside the benchmark collection.")
+        with open_private_file(self.root, path):
+            if is_previously_restricted(self.root, checksum):
+                raise RecordingError(403, "The benchmark recording was previously restricted.")
+            item, _ = self._insert(path, "benchmark", checksum, local_test_permitted=True)
+        if item["checksum"] != checksum:
+            raise RecordingError(409, "Registered benchmark recording bytes changed.")
+        if item["processing_status"] != "validated":
+            item = self.validate(item["id"])
+        return item
 
     def generate_blank(self):
         if self.generated.resolve() != self.generated:
@@ -271,7 +292,7 @@ class RecordingCatalog:
             yield AnalysisSource(f"/dev/fd/{stream.fileno()}", result["duration"], check_access,
                                  evidence_allowed=access.allows_evidence_capture,
                                  evidence_retention_days=access.retention_days,
-                                 evidence_valid_until=access.valid_until)
+                                 evidence_valid_until=access.valid_until, frame_rate=result["frame_rate"])
 
     @contextmanager
     def exam_diagnostic(self, ident):

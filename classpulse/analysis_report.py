@@ -48,7 +48,8 @@ def generate_report(root, identifier, channel=None):
     recording = repo.get_recording(snapshot['source_id']) if snapshot.get('source_id') else None
     total = repo.observation_count(identifier)
     duration = float(snapshot.get('duration',0))
-    step = 1 / float(snapshot.get('performance',{}).get('configuration',{}).get('sampling_fps',5))
+    configuration = snapshot.get('performance', {}).get('configuration') or {}
+    step = configuration.get('effective_observation_period') or 1 / float(configuration.get('sampling_fps', 5))
     folder=Path(root)/'private-data/outputs'/identifier
     folder.mkdir(parents=True,exist_ok=True)
     csv_path=folder/'observations.csv'
@@ -119,6 +120,9 @@ def generate_report(root, identifier, channel=None):
         limitations=['Model role support is not a human-reviewed teacher identity.','No timetable or attendance judgment is made.',
             'Unknown observations are not confirmed absence.','Accuracy: Not independently evaluated.'],observations=rows_for_json,
         observations_truncated=(total > len(rows_for_json)))
+    for key in ('source_metadata', 'evaluation_identity'):
+        if key in snapshot:
+            report[key] = snapshot[key]
     evidence=[]
     if channel:
         for i,frame in enumerate(channel.evidence):

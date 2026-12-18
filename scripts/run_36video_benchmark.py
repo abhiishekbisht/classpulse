@@ -1,229 +1,274 @@
 #!/usr/bin/env python3
-"""Resumable 36-video genuine classroom benchmark runner for ClassPulse AI."""
+"""Run a resumable evaluation through the Studio recorded-video pipeline."""
 from __future__ import annotations
 
 import argparse
-import gc
+import csv
+import fcntl
 import hashlib
+from importlib.metadata import version
 import json
+import logging
 import os
-import subprocess
 import sys
-import time
+import tempfile
+import uuid
 from pathlib import Path
-
-import cv2
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from classpulse.analysis_report import generate_report  # noqa: E402
-from classpulse.detectors import Frame, LocalDetector, ModelSpec  # noqa: E402
-from classpulse.fusion import Fusion  # noqa: E402
-from classpulse.monitor import Monitor  # noqa: E402
-from classpulse.repositories import StudioRepository  # noqa: E402
-from classpulse.session import Session  # noqa: E402
-from classpulse.tracking import UltralyticsByteTrackAdapter  # noqa: E402
+from classpulse.monitor import Monitor
+from classpulse.recording_authorization import open_private_file
+from classpulse.recordings import BENCHMARK_DIRECTORIES, RecordingCatalog
+from classpulse.repositories import StudioRepository
 
-
-def _rss_mb() -> float:
-    out = subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())], text=True).strip()
-    return round(int(out) / 1024.0, 1)
+COLLECTION = Path("private-data/external-testing")
+ARTIFACTS = ("report.json", "observations.csv", "report.pdf")
+RESULTS_VERSION = 2
+LOGGER = logging.getLogger(__name__)
 
 
 def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(1024 * 1024):
-            h.update(chunk)
-    return h.hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _collect_videos() -> list[dict]:
-    candidates: list[tuple[str, str, str, Path]] = []
-    for p in sorted((ROOT / "private-data/external-testing/originals/mass_doe").glob("*.mp4")):
-        candidates.append(("Mass DOE", f"https://youtu.be/{p.stem}", "Public Calibration Video", p))
-    for part in ("development", "held_out"):
-        for p in sorted((ROOT / f"private-data/external-testing/normalized/{part}").glob("ouc_*.mp4")):
-            candidates.append(("OUC-CGE", "https://doi.org/10.17605/OSF.IO/BRD2C", "OSF Non-Commercial", p))
-        for p in sorted((ROOT / f"private-data/external-testing/normalized/{part}").glob("ev_*.mp4")):
-            candidates.append(("EVENT-CLASS", "https://mx.gti.ssr.upm.es/data/event-class", "Research / Academic", p))
-    for p in sorted((ROOT / "private-data/external-testing/originals/mit_ocw").glob("*.mp4")):
-        candidates.append(("MIT OCW 18.06SC", "https://ocw.mit.edu/courses/18-06sc-linear-algebra-fall-2011/", "CC BY-NC-SA 4.0", p))
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
-    seen_sha: set[str] = set()
-    manifest: list[dict] = []
-    for source, url, licence, path in candidates:
-        sha = _sha256(path)
-        if sha in seen_sha:
-            continue
-        seen_sha.add(sha)
-        cap = cv2.VideoCapture(str(path))
+
+def _collect_videos(root: Path) -> list[dict]:
+    sources = {
+        "mass_doe": ("Mass DOE", None, "Public Calibration Video"),
+        "mit_ocw": ("MIT OCW 18.06SC", "https://ocw.mit.edu/courses/18-06sc-linear-algebra-fall-2011/", "CC BY-NC-SA 4.0"),
+        "ouc": ("OUC-CGE", "https://doi.org/10.17605/OSF.IO/BRD2C", "OSF Non-Commercial"),
+        "ev": ("EVENT-CLASS", "https://mx.gti.ssr.upm.es/data/event-class", "Research / Academic"),
+    }
+    videos = []
+    for directory in BENCHMARK_DIRECTORIES:
+        for path in sorted((root / COLLECTION / directory).glob("*.mp4")):
+            key = Path(directory).name if directory.startswith("originals/") else path.name.split("_", 1)[0]
+            if key not in sources:
+                continue
+            source, url, licence = sources[key]
+            videos.append(dict(video_id=path.stem, filename=path.name, path=str(path.relative_to(root)),
+                               source=source, source_url=url or f"https://youtu.be/{path.stem}", licence=licence))
+    return videos
+
+
+def _implementation_version() -> str:
+    # Hash the executed source so committed and uncommitted implementations are both identifiable.
+    files = sorted((ROOT / "classpulse").rglob("*.py")) + [Path(__file__).resolve()]
+    dependencies = {name: version(name) for name in ("torch", "ultralytics", "opencv-python", "numpy")}
+    return _digest({"source": {str(p.relative_to(ROOT)): _sha256(p) for p in files},
+                    "python": list(sys.version_info[:3]), "dependencies": dependencies})
+
+
+def _evaluation_identity(root, video, session, implementation):
+    config = session.fusion.performance.configuration
+    weights = {}
+    for label, detector in (("teacher", session.fusion.primary), ("person", session.fusion.person)):
+        spec = detector.spec
+        actual = _sha256(spec.checkpoint)
+        if actual != spec.sha256:
+            raise ValueError(f"Registered {label} model checksum does not match its checkpoint")
+        weights[label] = dict(sha256=actual, version=spec.version, identifier=spec.identifier,
+                              backend=spec.backend, label=spec.label, task=spec.task, class_id=spec.class_id)
+    annotation_root = root / COLLECTION / "annotations"
+    annotations = sorted(annotation_root.glob(f"*/{video['video_id']}_annotation_template.json"))
+    excluded = {"tracking", "backend_tracking", "role", "temporal_policy"}
+    components = dict(
+        video_sha256=video["sha256"],
+        models=weights,
+        inference_sha256=_digest({k: v for k, v in config.items() if k not in excluded}),
+        tracking_sha256=_digest({k: config[k] for k in ("tracking", "backend_tracking", "tracking_association_iou")}),
+        role_sha256=_digest(config["role"]),
+        temporal_policy_version=_digest(config["temporal_policy"]),
+        implementation_version=implementation,
+        ground_truth_version=_digest({str(p.relative_to(annotation_root)): _sha256(p) for p in annotations})
+        if annotations else None,
+    )
+    return {"key": _digest(components), **components}
+
+
+def _validate_artifacts(root, repo, session_id, recording_id, source, identity, configuration, expected_count):
+    folder = root / "private-data/outputs" / str(uuid.UUID(session_id))
+    if repo.analysis_recording_id(session_id) != recording_id:
+        raise ValueError("Analysis is not linked to the expected recording")
+    count = repo.observation_count(session_id)
+    if count <= 0 or count != expected_count:
+        raise ValueError(f"Persisted observation count {count} does not match {expected_count} sampled frames")
+    report = json.loads((folder / "report.json").read_text())
+    if (report["session_id"] != session_id or report["recording"]["filename"] != source["filename"]
+            or report["source_metadata"] != source or report["evaluation_identity"] != identity
+            or _digest(report["model"]["configuration"]) != _digest(configuration)
+            or report["model"]["sha256"] != identity["models"]["teacher"]["sha256"]
+            or report["detection_summary"]["analyzed_frames"] != count):
+        raise ValueError("Report metadata or observation count does not match the analysis")
+    with (folder / "observations.csv").open(newline="") as stream:
+        rows = csv.DictReader(stream)
+        if not {"seq", "source_video_seconds"} <= set(rows.fieldnames or ()) or sum(1 for _ in rows) != count:
+            raise ValueError("Observation CSV does not match the persisted observation count")
+    with (folder / "report.pdf").open("rb") as stream:
+        header = stream.read(5)
+        stream.seek(max(0, stream.seek(0, os.SEEK_END) - 32))
+        if header != b"%PDF-" or not stream.read().rstrip().endswith(b"%%EOF"):
+            raise ValueError("Report PDF is incomplete")
+    return {name: _sha256(folder / name) for name in ARTIFACTS}
+
+
+def _can_resume(root, repo, row, recording_id, source, identity, configuration):
+    try:
+        if row["status"] != "completed" or row["evaluation_identity"] != identity:
+            return False
+        sid = row["session_id"]
+        snapshot = repo.analysis_snapshot(sid)
+        if (not snapshot or snapshot["lifecycle"] != "COMPLETED" or not snapshot["report_ready"]
+                or snapshot["evaluation_identity"] != identity):
+            return False
+        return row["artifact_sha256"] == _validate_artifacts(
+            root, repo, sid, recording_id, source, identity, configuration, row["sampled_frames"],
+        )
+    except (OSError, ValueError, TypeError, KeyError, csv.Error):
+        return False
+
+
+def _write_json(path, data):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
         try:
-            fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-            nframes = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+            json.dump(data, stream, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(tmp, path)
         finally:
-            cap.release()
-        dur = round(nframes / fps, 2) if fps > 0 else 0.0
-        manifest.append({
-            "video_id": path.stem,
-            "source": source,
-            "source_url": url,
-            "licence": licence,
-            "filename": path.name,
-            "path": str(path.relative_to(ROOT)),
-            "sha256": sha,
-            "duration_seconds": dur,
-            "resolution": f"{w}x{h}",
-            "native_fps": round(fps, 2),
-            "stationary_cctv": source in {"OUC-CGE", "EVENT-CLASS"},
-            "ground_truth_status": (
-                "58_frame_human_reviewed" if path.name == "MIT18_06SC_110526_B2_300k.mp4" else "unlabelled_video_only"
-            ),
-        })
-    return manifest
+            tmp.unlink(missing_ok=True)
 
 
-def _iter_video_frames(cap: cv2.VideoCapture, fps: float, stride: int):
-    fidx = 0
-    sidx = 0
-    while True:
-        ok, img = cap.read()
-        if not ok:
-            break
-        if fidx % stride == 0:
-            ts = fidx / fps
-            yield Frame(identifier=sidx, timestamp=ts, image=img, source_pts_seconds=ts)
-            sidx += 1
-        fidx += 1
+def run(root, videos, results_path, *, fps_preset, profile_id, device):
+    if results_path.exists():
+        saved = json.loads(results_path.read_text())
+        if saved.get("schema_version") != RESULTS_VERSION:
+            raise ValueError("Use a new results file to preserve the previous benchmark")
+        results = saved["results"]
+    else:
+        results = []
+    completed = {r["evaluation_identity"]["key"]: r for r in results if r["status"] == "completed"}
+    repo, catalog, monitor = StudioRepository(), RecordingCatalog(root), Monitor(root)
+    implementation = _implementation_version()
+    interrupted = [r for r in results if r["status"] == "running"]
+    for row in interrupted:
+        row.update(status="interrupted", error="The previous process exited before recording a final result")
+    if interrupted:
+        _write_json(results_path, dict(schema_version=RESULTS_VERSION, count=len(results), results=results))
+    failed = 0
+    seen = set()
+    for video in videos:
+        row = dict(video)
+        try:
+            path = root / video["path"]
+            with open_private_file(root, path) as stream:
+                checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+            if checksum in seen:
+                continue
+            recording = catalog.register_benchmark(path, checksum)
+            recording_id = recording["id"]
+            source = {k: video[k] for k in ("filename", "source", "source_url", "licence")}
+            source.update(sha256=checksum, recording_id=recording_id)
+            row.update(sha256=checksum, recording_id=recording_id, duration_seconds=recording["duration"])
+            session, frames = monitor.prepare_recorded_session(
+                recording_id, room=f"Benchmark ({video['source']})", mode="benchmark",
+                profile_id=profile_id, device=device, fps_preset=fps_preset, source_metadata=source, preview=False,
+            )
+            identity = _evaluation_identity(root, row, session, implementation)
+            config = session.fusion.performance.configuration
+            row.update(evaluation_identity=identity, configuration=config)
+            previous = completed.get(identity["key"])
+            if previous and _can_resume(root, repo, previous, recording_id, source, identity, config):
+                seen.add(checksum)
+                print(f"Reused validated artifacts for {video['filename']}", flush=True)
+                continue
 
+            session.metadata["evaluation_identity"] = identity
+            stats = {"sampled": 0, "supported": 0}
 
-def _make_frame_collector(confs: list[float]):
-    stats: dict[str, float | int | None] = {"yes": 0, "total": 0, "first_conf_ts": None}
+            def collect(_packet, observation, _duration):
+                stats["sampled"] += 1
+                stats["supported"] += int(observation["role_confirmed"])
 
-    def _on_frame(_pkt, obs, _d):
-        stats["total"] = int(stats["total"] or 0) + 1
-        if obs.get("role_confirmed"):
-            stats["yes"] = int(stats["yes"] or 0) + 1
-            if stats["first_conf_ts"] is None and obs.get("source_video_seconds") is not None:
-                stats["first_conf_ts"] = float(obs["source_video_seconds"])
-            if obs.get("confidence") is not None:
-                confs.append(float(obs["confidence"]))
+            def validate():
+                if session.fusion.secondary_error:
+                    raise ValueError(f"Generic-person detector failed: {session.fusion.secondary_error}")
+                if session.source_end is None or session.policy.duration - session.source_end > 1 / config["native_source_fps"] + 1e-6:
+                    raise ValueError("Decoded video ended before its validated duration")
+                row["artifact_sha256"] = _validate_artifacts(
+                    root, repo, session.id, recording_id, source, identity, config, stats["sampled"],
+                )
 
-    return stats, _on_frame
+            session.on_frame = collect
+            monitor.register_recorded_session(session)
+            row["session_id"] = session.id
+            # Save the attempt before inference so interruption can be diagnosed on restart.
+            row["status"] = "running"
+            results.append(row)
+            _write_json(results_path, dict(schema_version=RESULTS_VERSION, count=len(results), results=results))
+            monitor.execute(session, frames, validate_report=validate)
+            if not session.snapshot.get("report_ready"):
+                raise ValueError(session.snapshot.get("report_error") or f"Session ended in {session.phase.value}")
+            perf = session.snapshot["performance"]
+            inference_ms = perf["neural_inference_latency_ms"]
+            row.update(status="completed", sampled_frames=stats["sampled"], teacher_yes_frames=stats["supported"],
+                       predicted_presence_pct=100 * stats["supported"] / stats["sampled"],
+                       requested_observation_fps=config["requested_sampling_fps"],
+                       effective_observation_fps=config["effective_observation_fps"],
+                       pipeline_processing_fps=perf["effective_processing_fps"],
+                       neural_inference_latency_ms=inference_ms,
+                       neural_inference_frames_per_second=1000 * stats["sampled"] / inference_ms if inference_ms else None,
+                       actual_devices=perf["actual_devices"])
+            seen.add(checksum)
+            print(f"Completed {video['filename']}: {stats['sampled']} persisted observations, session {session.id}", flush=True)
+        except Exception as exc:
+            failed += 1
+            row.update(status="failed", error=str(exc))
+            if "session_id" not in row:
+                results.append(row)
+            LOGGER.exception("Benchmark failed for %s", video["filename"])
+        _write_json(results_path, dict(schema_version=RESULTS_VERSION, count=len(results), results=results))
+    return failed
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--profile", default="hybrid_g2")
-    parser.add_argument("--results-file", default="private-data/external-testing/results/36_video_benchmark.json")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", default="hybrid_g3")
+    parser.add_argument("--fps", default="5", choices=("5", "10", "15", "30", "adaptive"))
+    parser.add_argument("--device", choices=("cpu", "mps"))
+    parser.add_argument("--video", action="append", help="Select a collection filename. Repeat for multiple videos.")
+    parser.add_argument("--confirm-authorized", action="store_true", help="Confirm local analysis permission for every selected recording.")
+    parser.add_argument("--results-file", type=Path, default=COLLECTION / "results/36_video_benchmark_persistent.json")
     args = parser.parse_args()
-    manifest_path = ROOT / "private-data/external-testing/manifests/36_video_manifest.json"
+    if not args.confirm_authorized:
+        parser.error("Confirm permission for the selected recordings with --confirm-authorized")
+    if Monitor.recorded_baseline(ROOT, args.profile)[0].identifier != args.profile:
+        parser.error(f"Unknown profile: {args.profile}")
+    videos = _collect_videos(ROOT)
+    if args.video:
+        missing = set(args.video) - {item["filename"] for item in videos}
+        if missing:
+            parser.error(f"Collection files not found: {', '.join(sorted(missing))}")
+        videos = [item for item in videos if item["filename"] in args.video]
+    if not videos:
+        parser.error("No recordings found in the benchmark collection")
     results_path = ROOT / args.results_file
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
     results_path.parent.mkdir(parents=True, exist_ok=True)
-
-    manifest = _collect_videos()
-    manifest_path.write_text(json.dumps({"count": len(manifest), "videos": manifest}, indent=2))
-    print(f"[benchmark] Manifest written: {len(manifest)} distinct videos, total duration={sum(v['duration_seconds'] for v in manifest)/60:.1f} min")
-
-    existing = {}
-    if results_path.is_file():
+    with results_path.with_suffix(results_path.suffix + ".lock").open("a") as lock:
         try:
-            for row in json.loads(results_path.read_text()).get("results", []):
-                if row.get("status") == "completed":
-                    existing[row["sha256"]] = row
-        except Exception:
-            pass
-
-    spec = ModelSpec.from_config(json.loads((ROOT / "configs/selected-model.json").read_text()), ROOT)
-    pspec = ModelSpec.from_config(json.loads((ROOT / "configs/person_detector.json").read_text()), ROOT)
-    prof, _tid, tcfg, _rid, rcfg, _dev = Monitor.recorded_baseline(ROOT, profile_id=args.profile)
-    repo = StudioRepository()
-
-    results = list(existing.values())
-    for idx, item in enumerate(manifest, 1):
-        if item["sha256"] in existing:
-            print(f"[{idx}/{len(manifest)}] Skipping already completed: {item['filename']}")
-            continue
-        vpath = ROOT / item["path"]
-        dur = max(1.0, float(item["duration_seconds"]))
-        # Sample at 2 FPS for long videos (>120s) and 5 FPS for short CCTV clips (<=120s)
-        sample_fps = 2.0 if dur > 120.0 else 5.0
-        period = 1.0 / sample_fps
-
-        cap = cv2.VideoCapture(str(vpath))
-        if not cap.isOpened():
-            cap.release()
-            print(f"[{idx}/{len(manifest)}] Failed to open video: {item['filename']}")
-            continue
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-        stride = max(1, round(fps / sample_fps))
-
-        tdet = LocalDetector(spec, prof.role_confirmation_confidence, "mps", candidate_threshold=prof.candidate_confidence, resolution=prof.image_size, nms_iou=prof.nms_iou)
-        pdet = LocalDetector(pspec, 0.25, "mps", candidate_threshold=0.25, resolution=prof.image_size, nms_iou=0.70)
-        fus = Fusion(tdet, person=pdet, cadence=1, nms=prof.nms_iou, preserve_teacher_candidates=(args.profile != "hybrid_g3"), role_confirmation_confidence=prof.role_confirmation_confidence, sampling_period=period, model_checksum=spec.sha256)
-        sess = Session(ROOT / "private-data/runtime", dur, period, fus, threshold=prof.candidate_confidence, role_confirmation_threshold=prof.role_confirmation_confidence, tracking_association_iou=prof.tracking_association_iou, tracking_config=tcfg, role_intelligence_config=rcfg, role_profile_id=args.profile, room=f"Benchmark ({item['source']})")
-        sess.backend_tracker = UltralyticsByteTrackAdapter(
-            track_high_thresh=0.35,
-            track_low_thresh=0.10,
-            new_track_thresh=0.25,
-            track_buffer_seconds=2.5 if tcfg.allow_track_recovery else None,
-            frame_rate=sample_fps,
-        )
-        sess.metadata.update(source_mode="recorded_neural", standalone=True, benchmark_source=item["source"], sanitized_url=item["filename"])
-
-        confs: list[float] = []
-        stats, on_frame_cb = _make_frame_collector(confs)
-        sess.on_frame = on_frame_cb
-        repo.create_analysis(sess.id, None, model_profile=args.profile)
-        t0 = time.perf_counter()
-        try:
-            snap = sess.run(_iter_video_frames(cap, fps, stride))
-        finally:
-            cap.release()
-        elapsed = time.perf_counter() - t0
-        repo.save_snapshot(snap)
-        generate_report(ROOT, sess.id, channel=None)
-        snap["report_ready"] = True
-        snap["report_status"] = "ready"
-        repo.save_snapshot(snap)
-
-        obs_yes = int(stats["yes"] or 0)
-        obs_total = int(stats["total"] or 0)
-        first_conf_ts = stats["first_conf_ts"]
-        row = {
-            **item,
-            "status": "completed",
-            "session_id": sess.id,
-            "sample_fps": sample_fps,
-            "sampled_frames": obs_total,
-            "teacher_yes_frames": obs_yes,
-            "predicted_presence_pct": round(100.0 * obs_yes / max(1, obs_total), 2),
-            "mean_confidence_pct": round(100.0 * sum(confs) / len(confs), 2) if confs else None,
-            "first_confirmed_ts": round(float(first_conf_ts), 2) if first_conf_ts is not None else None,
-            "processing_seconds": round(elapsed, 2),
-            "effective_fps": round(obs_total / max(0.001, elapsed), 2),
-            "rss_mb": _rss_mb(),
-            "report_json_path": f"private-data/outputs/{sess.id}/report.json",
-            "report_pdf_path": f"private-data/outputs/{sess.id}/report.pdf",
-        }
-        results.append(row)
-        tmp_res = results_path.with_suffix(".tmp")
-        tmp_res.write_text(json.dumps({"count": len(results), "results": results}, indent=2))
-        os.replace(tmp_res, results_path)
-        print(f"[{idx}/{len(manifest)}] {item['filename']:28s} dur={dur:6.1f}s | YES={obs_yes:4d}/{obs_total:4d} ({row['predicted_presence_pct']:5.1f}%) | eff_fps={row['effective_fps']:5.1f} | RSS={row['rss_mb']}MB")
-
-        gc.collect()
-        try:
-            import torch
-            if hasattr(torch, "mps") and torch.backends.mps.is_available():
-                torch.mps.empty_cache()
-        except Exception:
-            pass
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("This results file is already in use by a benchmark process")
+        raise SystemExit(bool(run(ROOT, videos, results_path, fps_preset=args.fps,
+                                  profile_id=args.profile, device=args.device)))
 
 
 if __name__ == "__main__":

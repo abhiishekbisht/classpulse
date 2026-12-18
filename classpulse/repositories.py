@@ -147,6 +147,11 @@ class StudioRepository:
             row = db.scalar(select(AnalysisSession).where(AnalysisSession.id == _sid(session_id)))
             return dict(row.snapshot) if row and row.snapshot else None
 
+    def analysis_recording_id(self, session_id: str) -> str | None:
+        with self.engine.connect() as conn:
+            recording_id = conn.scalar(select(AnalysisSession.recording_id).where(AnalysisSession.id == _sid(session_id)))
+            return recording_id.hex if recording_id else None
+
     def list_analyses(self, limit: int = 200, offset: int = 0, search: str | None = None) -> list[dict]:
         rows, _ = self.list_analyses_paged(limit=limit, offset=offset, search=search)
         return rows
