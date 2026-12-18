@@ -13,12 +13,13 @@ from .calibration import DoorwayObserver
 from .detection_store import DetectionStore
 from .detectors import Frame
 from .evidence import EvidenceStore, is_pixel_image
-from .intelligence import CandidateEvidence, RoleIntelligenceConfig, TeacherIntelligence
+from .fusion import physical_observations
+from .intelligence import CandidateEvidence, PrimaryTeacherAssociation, RoleIntelligenceConfig, TeacherIntelligence
 from .policy import Interval, Lecture, Policy, State
 from .reporting import ReportService
 from .repositories import StudioRepository
 from .spatial import SpatialContext
-from .tracking import AnonymousTrack, Detection, MIN_ROLE_CONFIDENCE, TrackManager, TrackingConfig
+from .tracking import AnonymousTrack, Detection, MIN_ROLE_CONFIDENCE, TrackManager, TrackingConfig, moving_out_of_view
 
 
 class Phase(str, Enum):
@@ -437,7 +438,8 @@ class Session:
             "heuristic_score": 0.0,
             "candidates": {},
         }
-        last_direct = None
+        primary = PrimaryTeacherAssociation()
+        persistent_primary = self.contextual_role and self.tracking_config.allow_track_recovery
         pending = None
         last_role_score = None
         last_role_detected = None
@@ -624,6 +626,11 @@ class Session:
                 ),
             )
             result["role_decision"] = latest_role_decision
+            if persistent_primary:
+                result["primary_teacher"] = dict(
+                    state=primary.status, track_id=primary.track_id, last_direct=primary.last_direct,
+                    last_supported=primary.last_supported,
+                )
             result["spatial_evidence"] = dict(
                 status=self.spatial_status,
                 profile_enabled=self.spatial_mode,
@@ -733,7 +740,11 @@ class Session:
                 doorway_status.clear()
                 tracker.tracks.clear()
                 teacher_intelligence.reset_role()
-                exit_track = latest_track = last_direct = None
+                exit_track = latest_track = None
+                primary = PrimaryTeacherAssociation()
+                reset_backend = getattr(getattr(self, "backend_tracker", None), "reset", None)
+                if reset_backend:
+                    reset_backend()
                 outside_track = None
                 empty_streak_start = None
                 empty_streak_samples = 0
@@ -761,21 +772,26 @@ class Session:
             last_raw_box = raw_box
             last_sub_threshold = sub_threshold
 
+            tracking_fused, people = physical_observations(fused, self.fusion.unmatched_people)
             candidates = [
                 Detection(
                     t,
-                    row.teacher.box,
+                    row.person.box if row.person else row.teacher.box,
                     row.teacher.confidence,
                     row.teacher.track_id,
                     ambiguous=row.ambiguous,
                     role_eligible=row.role_eligible,
+                    person_confidence=row.person.confidence if row.person else None,
+                    person_box=row.person.box if row.person else None,
+                    teacher_box=row.teacher.box,
                 )
-                for row in fused
+                for row in tracking_fused
             ]
             direct_count = len(candidates)
             candidates.extend(
-                Detection(t, p.box, 0., p.track_id, role="person")
-                for p in self.fusion.unmatched_people
+                Detection(t, p.box, 0., p.track_id, role="person", role_eligible=False,
+                          person_confidence=p.confidence, person_box=p.box)
+                for p in people
             )
             prior_ids = set(tracker.tracks)
             if not self.tracking:
@@ -783,10 +799,7 @@ class Session:
             tracking_started = perf_counter()
             backend = getattr(self, "backend_tracker", None)
             if backend is not None:
-                from dataclasses import replace
-                assignments = backend.update(candidates, image=frame)
-                ids = {tuple(d.box): d.backend_track_id for d in assignments}
-                candidates = [replace(d, backend_track_id=ids.get(tuple(d.box), d.backend_track_id)) for d in candidates]
+                candidates = backend.update(candidates, image=frame)
             tracked = tracker.update(candidates, timestamp=t)
             tracking_ms = (perf_counter() - tracking_started) * 1000
             performance = getattr(getattr(self.fusion, "performance", None), "add_tracking", None)
@@ -803,7 +816,7 @@ class Session:
                 latest_spatial.pop(retired_id, None)
                 doorway_status.pop(retired_id, None)
                 if retired_id == latest_track:
-                    latest_track = last_direct = None
+                    latest_track = None
             if exit_track is not None and t - exit_verified_at > teacher_intelligence.window_seconds:
                 exit_track = None
             # Fragment links require an unopposed trajectory throughout the handoff.
@@ -818,7 +831,7 @@ class Session:
                     doors.pop(track.track_id, None)
                     crossings.pop(track.track_id, None)
             evidence = []
-            for track, candidate in zip(tracked[:direct_count], fused, strict=True):
+            for track, candidate in zip(tracked[:direct_count], tracking_fused, strict=True):
                 observation = track.observations[-1]
                 left, top, right, bottom = observation.box
                 height, width = frame.shape[:2]
@@ -887,13 +900,12 @@ class Session:
                         crossings.setdefault(track.track_id, deque(maxlen=8)).append(event)
                 if self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}:
                     is_v2 = self.role_intelligence_config.mode in {"adaptive_v2", "adaptive_v3"}
-                    is_v3 = self.role_intelligence_config.mode == "adaptive_v3"
-                    prev_conf = bool(latest_track is not None and track.track_id == latest_track)
+                    prev_conf = track.track_id == (primary.track_id if persistent_primary else latest_track)
                     conf_floor = self.role_intelligence_config.retention_confidence_floor if (is_v2 and prev_conf) else min(self.tracking_config.high_confidence_threshold, self.role_confirmation_threshold)
                     reliable_continuity = not (
                         track.first_seen == t and track.transition in {"fragment", "provisional_reset", "discontinuity"}
                     )
-                    effective_ambiguous = False if (is_v3 and prev_conf and len(tracked[:direct_count]) == 1) else track.ambiguous
+                    effective_ambiguous = track.ambiguous
                     valid_role_candidate = (
                         (candidate.role_eligible or (is_v2 and prev_conf))
                         and not effective_ambiguous
@@ -951,6 +963,20 @@ class Session:
                     if exit_track == track.track_id:
                         exit_track = None
                     continue
+            if persistent_primary and primary.track_id and geometry and geometry.entrance_exit_line:
+                supported = next((tr for tr in tracked[direct_count:]
+                                  if tr.track_id == primary.track_id and not tr.ambiguous), None)
+                if supported is not None:
+                    left, _, right, bottom = supported.observations[-1].box
+                    foot = ((left + right) / (2 * frame.shape[1]), bottom / frame.shape[0])
+                    if not geometry.in_ignore_region(foot):
+                        door = doors.setdefault(supported.track_id, DoorwayObserver(
+                            geometry.entrance_exit_line, doorway_region=geometry.entry_exit_doorway,
+                        ))
+                        event = door.update(t, foot, continuity_reliable=supported.transition != "recovered")
+                        doorway_status[supported.track_id] = door.state
+                        if event:
+                            crossings.setdefault(supported.track_id, deque(maxlen=8)).append(event)
             for expired in doors.keys() - tracker.tracks.keys():
                 del doors[expired]
                 crossings.pop(expired, None)
@@ -983,7 +1009,8 @@ class Session:
                 "candidates": decision.evidence
                 or {track_id: {"heuristic_role_score": score} for track_id, score in decision.candidate_scores.items()},
             }
-            if decision.status == "unknown_competing_candidates" and self.contextual_role:
+            if (decision.status == "unknown_competing_candidates" and self.contextual_role
+                    and (not persistent_primary or primary.track_id is None)):
                 if not (self.role_intelligence_config and self.role_intelligence_config.mode == "temporal"):
                     teacher_intelligence.reset_role()
                 exit_track = None
@@ -995,10 +1022,80 @@ class Session:
                     doors.pop(candidate.track_id, None)
             for expired in last_disputed.keys() - tracker.tracks.keys():
                 del last_disputed[expired]
-            selected = next((track for track in tracked if track.track_id == decision.track_id), None)
-            if (selected is None and decision.status == "teacher_selected" and decision.track_id
-                    and self.role_intelligence_config and self.role_intelligence_config.mode in {"adaptive_v2", "adaptive_v3"}):
-                selected = tracker.tracks.get(decision.track_id)
+            selected = next((track for track in tracked[:direct_count]
+                             if track.track_id == decision.track_id and not track.ambiguous), None)
+            direct_support = selected is not None
+            current_primary_observed = False
+            if persistent_primary:
+                acquired = selected
+                primary.seen_while_supported.intersection_update(tracker.tracks)
+                if primary.track_id is None:
+                    if selected is not None and any(
+                        ev.track_id == selected.track_id and not ev.contradictory for ev in evidence
+                    ):
+                        primary.acquire(selected.track_id, t)
+                    else:
+                        selected = None
+                        if primary.status != "departed":
+                            primary.status = "acquiring" if evidence else "searching"
+                    direct_support = selected is not None
+                else:
+                    historical = tracker.tracks.get(primary.track_id)
+                    selected = next((track for track in tracked if track.track_id == primary.track_id
+                                     and not track.ambiguous), None)
+                    direct_support = False
+                    if selected is not None:
+                        obs = selected.observations[-1]
+                        left, _, right, bottom = obs.box
+                        foot = ((left + right) / (2 * frame.shape[1]), bottom / frame.shape[0])
+                        ignored = geometry is not None and geometry.in_ignore_region(foot)
+                        current_primary_observed = not ignored and obs.association_score is not None
+                        retention_floor = teacher_intelligence.config.retention_confidence_floor
+                        direct_support = (not ignored and obs.teacher_confidence is not None
+                                          and obs.teacher_confidence >= retention_floor)
+                        physical_support = (current_primary_observed
+                                            and primary.last_direct is not None
+                                            and t - primary.last_direct <= teacher_intelligence.config.role_continuity_hold_seconds)
+                        if direct_support or physical_support:
+                            primary.observe(t, direct=direct_support, recovered=selected.transition == "recovered")
+                        else:
+                            selected = None
+                    if selected is None:
+                        primary.miss(t, self.tracking_config.occlusion_tolerance_seconds)
+                        if (historical is not None and historical.last_seen < t
+                                and t - historical.last_seen > self.tracking_config.occlusion_tolerance_seconds
+                                and moving_out_of_view(historical, frame.shape[1], frame.shape[0])):
+                            # Leaving the image ends this association. Classroom
+                            # departure still requires the existing separate evidence.
+                            primary.leave_view()
+                            teacher_intelligence.reset_role()
+                            latest_track = None
+                            latest_role_decision.update(status="temporarily_uncertain", reason="primary_left_camera_view")
+                        elif (historical is None and acquired is not None and primary.last_supported is not None
+                              and acquired.first_seen > primary.last_supported
+                              and acquired.track_id not in primary.seen_while_supported
+                              and len(decision.ranked_candidates) == 1
+                              and t - teacher_intelligence.support_start(acquired.track_id)
+                              >= teacher_intelligence.config.freshness_seconds
+                              and any(ev.track_id == acquired.track_id and not ev.contradictory for ev in evidence)):
+                            # This is a fresh role acquisition after loss. The
+                            # successor receives no identity or role history.
+                            primary.acquire(acquired.track_id, t)
+                            selected, direct_support = acquired, True
+                            latest_role_decision["reason"] = "fresh_acquisition_after_track_loss"
+                if selected is not None:
+                    primary.seen_while_supported.update(
+                        tr.track_id for tr in tracked if not tr.ambiguous and tr.track_id != selected.track_id
+                    )
+                latest_role_decision["track_id"] = selected.track_id if selected else None
+                latest_role_decision["primary_state"] = primary.status
+                if primary.track_id is not None:
+                    latest_role_decision["status"] = (
+                        "teacher_selected" if direct_support else "tracking_supported" if selected
+                        else "temporarily_uncertain"
+                    )
+                    if selected is None or selected.track_id != decision.track_id:
+                        latest_role_decision["heuristic_score"] = None
             if not self.contextual_role:
                 selected = (
                     tracked[0]
@@ -1007,11 +1104,10 @@ class Session:
                     and candidates[0].confidence >= self.role_confirmation_threshold
                     else None
                 )
-            if (evidence or direct_count) and selected is None:
-                # Competing or weak direct evidence breaks role continuity.
-                last_direct = None
+                direct_support = selected is not None
+            if not persistent_primary and (evidence or direct_count) and selected is None:
                 latest_track = None
-            role_score = selected.observations[-1].confidence if selected else None
+            role_score = selected.observations[-1].teacher_confidence if direct_support else None
             remember_packet(t, packet)
 
             # Only credit an interval after a later sample establishes elapsed time.
@@ -1023,8 +1119,8 @@ class Session:
                     lecture.add(covered, t, State.NO_DATA)
                     outside_track = None
                 last_end = t
-            detected = selected is not None
-            if detected:
+            detected = direct_support
+            if selected is not None:
                 empty_streak_start = None
                 empty_streak_samples = 0
                 empty_streak_packet = None
@@ -1044,18 +1140,17 @@ class Session:
                 ):
                     self._credit_fragment_samples(lecture, selected, frame.shape, period)
                 latest_track = selected.track_id
-                last_direct = t
                 if selected.track_id == exit_track:
                     exit_verified_at = t
                 if role_confirmed_at is None:
                     role_confirmed_at = t
-                    first_observation = next(
+                    first_observation = next((
                         obs.timestamp
                         for obs in selected.observations
                         if obs.confidence > 0
                         and obs.timestamp >= support_start
                         and obs.timestamp > last_disputed.get(selected.track_id, -1)
-                    )
+                    ), t)
                     self.event_refs[first_observation] = f"{self.id}:first-role"
                     self.ledger.event(
                         self.id,
@@ -1124,6 +1219,8 @@ class Session:
                         exit_track = selected.track_id
                         exit_verified_at = t
                         outside_track = selected.track_id
+                        if persistent_primary:
+                            primary.depart()
                 # Observed classroom presence attributes arrival within attendance_deadline
                 # without inventing timestamps when doorway calibration is absent or unseen (F06).
                 if lecture.first_seen is None:
@@ -1158,30 +1255,21 @@ class Session:
             # Clear the outside association on any loss or conflicting interior sighting.
             state = State.UNKNOWN
             if selected is None:
-                if (
-                    not evidence
-                    and outside_track is None
-                    and last_direct is not None
-                    and t - last_direct <= self.tracking_config.occlusion_tolerance_seconds
-                    and any(track.track_id == latest_track for track in tracked[direct_count:])
-                ):
-                    state = State.INFERRED
-                    empty_streak_start = None
-                    empty_streak_samples = 0
-                    empty_streak_packet = None
-                    negative_evidence_confirmed = False
-                outside_track = None
+                if not persistent_primary:
+                    outside_track = None
             else:
-                state = State.PRESENT
+                state = State.PRESENT if direct_support else State.INFERRED
                 if geometry and geometry.entrance_exit_line and (outside_track == selected.track_id or exit_track is not None):
                     x1, _, x2, bottom = selected.observations[-1].box
                     foot = ((x1 + x2) / (2 * frame.shape[1]), bottom / frame.shape[0])
                     line = geometry.entrance_exit_line
                     inside = line.signed_side(foot) * (1 if line.positive_direction == "entry" else -1)
-                    if inside > 0:
+                    if inside > 0 and not (persistent_primary and outside_track == selected.track_id):
                         outside_track = None
                     else:
                         state = State.ABSENT if inside < 0 and outside_track == selected.track_id else State.UNKNOWN
+            if persistent_primary and outside_track is not None:
+                primary.depart()
             if selected and selected.track_id in doors and doors[selected.track_id].pending is not None:
                 state = State.UNKNOWN  # crossing observed, direction still awaiting dwell confirmation
 
@@ -1196,7 +1284,7 @@ class Session:
                 negative_evidence_confirmed = True
             elif (
                 selected is None
-                and state != State.INFERRED
+                and not current_primary_observed
                 and outside_track is None
                 and not self.fusion.raw_teacher_candidates
             ):
@@ -1213,6 +1301,10 @@ class Session:
                     _promote_trailing_unknown_to_absent(lecture, empty_streak_start)
                     state = State.ABSENT
                     negative_evidence_confirmed = True
+                    if persistent_primary and primary.track_id is not None and primary.track_id not in tracker.tracks:
+                        primary.depart(release=True)
+                        teacher_intelligence.reset_role()
+                        latest_track = None
                     if (
                         lecture.first_seen is not None
                         and not (geometry and geometry.entrance_exit_line)
@@ -1235,7 +1327,7 @@ class Session:
                             f"frame:{packet.identifier}",
                             dict(self.metadata, basis="sustained_negative_evidence_no_doorway"),
                         )
-            elif selected is None and self.fusion.raw_teacher_candidates:
+            elif selected is None and (self.fusion.raw_teacher_candidates or current_primary_observed):
                 empty_streak_start = None
                 empty_streak_samples = 0
                 empty_streak_packet = None
@@ -1248,19 +1340,27 @@ class Session:
             last_frame_size = (int(shape[1]), int(shape[0])) if shape is not None and len(shape) >= 2 else (None, None)
             last_pts_seconds = getattr(packet, "source_pts_seconds", None)
             frame_dets = []
-            for tr, cand in zip(tracked[:direct_count], fused, strict=True):
+            for tr, cand in zip(tracked[:direct_count], tracking_fused, strict=True):
                 if cand.role_eligible:
                     obs = tr.observations[-1]
                     frame_dets.append({
-                        "box_xyxy": [round(float(v), 2) for v in obs.box],
+                        "box_xyxy": [round(float(v), 2) for v in cand.teacher.box],
+                        "person_confidence": obs.person_confidence,
+                        "teacher_confidence": obs.teacher_confidence,
+                        "tracking_association_score": obs.association_score,
                         "confidence": round(float(obs.confidence), 6),
                         "confidence_percent": round(float(obs.confidence) * 100.0, 1),
                         "confidence_color": _confidence_band(obs.confidence),
                         "track_id": tr.track_id,
                         "role_confirmed": bool(detected and tr.track_id == latest_track),
                     })
-            for person, track in zip(self.fusion.unmatched_people, tracked[direct_count:]):
-                frame_dets.append(dict(box_xyxy=list(person.box), confidence=float(person.confidence), track_id=track.track_id, role_confirmed=False, kind="other_person"))
+            for person, track in zip(people, tracked[direct_count:], strict=True):
+                frame_dets.append(dict(
+                    box_xyxy=list(person.box), confidence=float(person.confidence), track_id=track.track_id,
+                    person_confidence=person.confidence, teacher_confidence=None,
+                    tracking_association_score=track.observations[-1].association_score,
+                    primary_teacher=selected is track, role_confirmed=False, kind="other_person",
+                ))
             last_detections = frame_dets
             det_record = {
                 "seq": detection_seq,
@@ -1276,6 +1376,11 @@ class Session:
                 "frame_width": last_frame_size[0],
                 "frame_height": last_frame_size[1],
                 "role_confirmed": bool(detected),
+                "primary_teacher_track_id": selected.track_id if selected else None,
+                "primary_teacher_state": primary.status if persistent_primary else None,
+                "primary_person_observed": direct_support or current_primary_observed,
+                "presence_basis": "teacher_model" if direct_support else "physical_tracking" if selected else None,
+                "primary_teacher_model_confidence": selected.observations[-1].teacher_confidence if selected else None,
                 "observation_state": state.value,
                 "camera_health": "healthy",
             }

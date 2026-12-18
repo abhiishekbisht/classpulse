@@ -9,15 +9,18 @@
 
 The starting service listened on loopback port 8000 using one Uvicorn worker. Its health endpoint reported PostgreSQL connected, E02 and MPS. It reported profile `hybrid_g`, while the checked-out recorded Studio entry point selects `hybrid_g3`. The authenticated system information endpoint was unavailable to the probe, so the running revision was unverified. The checked-out baseline uses 640 px, 0.10 candidate confidence, 0.449 role threshold, NMS 0.50, and G3 track recovery. The E02 and YOLO11n SHA-256 values are recorded in the baseline report and the smoke result.
 
+- Phases 5–9. Recorded Hybrid G3 now separates person confidence from E02 evidence, associates current physical observations across detector classifications, and makes ByteTrack IDs subordinate to spatial, motion, freshness and ambiguity checks. An established association is protected against competing scores. Generic observations can briefly support inferred presence. Historical tracks cannot supply a current detection, box or confidence. Loss requires verified recovery or independent fresh role acquisition.
+
 ## Pending phases
 
-- Phases 5–24 await the next execution instruction. The full benchmark rerun and sustained live acceptance session are scheduled for Phases 22–23.
+- Phase 10 is next. Phases 11–24 remain pending, including the full benchmark and sustained live acceptance session.
 
 ## Modified files
 
 - Planning and checkpoint documentation: `docs/FINAL_IMPLEMENTATION_PLAN.md`, `docs/IMPLEMENTATION_PROGRESS.md`.
 - Shared recorded pipeline and ledger: `classpulse/monitor.py`, `classpulse/recordings.py`, `classpulse/repositories.py`, `classpulse/session.py`, `classpulse/analysis_report.py`.
 - Benchmark runner and acceptance coverage: `scripts/run_36video_benchmark.py`, `tests/test_benchmark_persistence.py`.
+- Phases 5–9: `classpulse/fusion.py`, `classpulse/tracking.py`, `classpulse/intelligence.py`, `classpulse/session.py`, `tests/test_canonical_teacher_tracking.py` and this tracker.
 
 ## Regression results
 
@@ -26,17 +29,34 @@ The starting service listened on loopback port 8000 using one Uvicorn worker. It
 - Real MPS acceptance: `ouc_low_v10.mp4` persisted 26 observations in `classpulse_eval`, with matching CSV and JSON counts and one validated JSON/CSV/PDF report set. PostgreSQL session `e6fb0e45-e008-4c28-a306-8bc636f7cd87` is linked to recording `674a7e97cfe94d218bd170323f492b21`. Effective sampling was 4.7104 FPS from a 5 FPS request. The benchmark measured 6.15 sampled frames processed per wall second and 96.21 sampled frames per second of summed inference time. Both detectors used MPS. A second invocation reused the same session after artifact validation.
 - Smoke evidence is in `private-data/external-testing/results/canonical_phases_1_4_smoke.json` and `canonical_phases_1_4_smoke.log` in the same directory. The clip has no reviewed ground truth in the evaluation, so this run establishes persistence and resume behavior.
 
+## Phases 5–9 verification
+
+- Targeted suite: **52 passed and 3 subtests passed**, including benchmark persistence and artifact validation. Final full suite with MediaMTX and FFmpeg: **223 passed and 10 subtests passed**. The initial full run's upload test failed below the default 10 GiB reserve. It passed on its own and in the final run with a 1 GiB reserve set only for the test process.
+- Recorded comparison used the catalog-authorized originals, Hybrid G3 on MPS at 5 requested FPS, and replayed genuine cached MPS predictions through the final tracking pipeline for the corrected comparison. The source frame index and published raw E02 confidence matched the baseline on all 4,091 samples. Replay logs, per-frame traces, review sheets, test output and `comparison_summary.json` are under `private-data/audits/canonical_phases_5_9/`. The replay did not create or overwrite production reports.
+
+| Footage | Baseline to corrected ID changes across selected samples | Baseline to corrected selected samples |
+| --- | ---: | ---: |
+| Day25, 260.06–263.66 s | 5 → 0 | 16/18 → 13/18 |
+| Day25, 453.45–454.85 s | 2 → 0 | 4/7 → 1/7 |
+| Day25, full recording | 26 → 6 | 1969/2404 → 1787/2404 |
+| Mar31, full recording | 9 → 2 | 1353/1687 → 1355/1687 |
+
+- Visual review of the requested Day25 windows showed the ID changes followed the same lecturer with different box extents. No physical person switch was verified in those reviewed frames. In early Mar31 both versions first selected a foreground bystander. The baseline selected the visible lecturer at 4.204 s. The corrected version stopped selecting the bystander at 6.607 s and acquired the lecturer at 9.610 s after an uncertain interval. This initial wrong acquisition and slower correction remain unresolved.
+- Day25 uncertainty increased from 45.71 s to 123.39 s. Mar31 uncertainty increased from 32.30 s to 66.33 s. The ID counts do not measure physical switches outside the reviewed frames or establish improved accuracy without full ground truth.
+
 ## Git checkpoints
 
 - Preimplementation recovery branch `recovery/pre-canonical-benchmark-bda2872` at `bda2872`.
 - Phase 1 plan and baseline documentation at `4d26146`.
-- The commit introducing this Phases 2–4 entry is the verified benchmark batch checkpoint.
+- Verified Phases 2–4 benchmark batch at `09ad048`.
+- The commit introducing this Phases 5–9 entry is the tracking batch checkpoint.
 
 ## Unresolved defects
 
-- Physical identity fragmentation, role transfer, stale track presence, and temporal report inconsistencies remain in the pending phases. Historical invalid reports remain preserved for Phase 19.
+- Real footage still shows missed continuity and false initial teacher acquisition on Mar31. The Phase 20 field review remains pending. The persistent primary lifecycle in this batch is used by the recorded recovery profile. Live and recorded observation contracts still need consolidation.
+- Historical invalid reports remain preserved for Phase 19.
 - The benchmark validates linked source, counts, configuration and file integrity. Authoritative temporal interval and duration validation remain pending.
 
 ## Exact next execution step
 
-Phase 5. In `Session`, trace the unmatched generic-person conversion and the consumers of `Detection.confidence` in tracking and role selection. Separate physical-person confidence from teacher-role evidence and verify that generic detections provide track support without granting teacher eligibility. Continue from this checkpoint without rerunning the completed phase batch.
+Phase 10. Trace publication and persistence from the current `Session` observation through the repository, report generator and Studio playback. Define a canonical observation contract that keeps current teacher-model confidence and its box separate from physical tracking support and temporal presence. Preserve the verified Phase 5–9 checkpoint and use the recorded Day25 and Mar31 traces as comparison evidence.

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from math import hypot, sqrt
 from time import monotonic, perf_counter
 from .detectors import Detector, Frame, Prediction, ModelError
-from .tracking import intersection_over_union
+from .tracking import intersection_over_union, maximum_weight_one_to_one
 from .performance import PerformanceRecorder
 
 
@@ -30,6 +30,24 @@ class AssociationEvidence:
     association_state: str | None = None
 
 
+def physical_observations(candidates: list[Candidate], people: list[Prediction]):
+    """Keep raw candidates separate from the observations sent to the person tracker."""
+    direct = []
+    for candidate in candidates:
+        box = candidate.person.box if candidate.person else candidate.teacher.box
+        # An unmatched, strongly overlapping person supplies geometry only. The
+        # teacher score stays in the raw detector output when fusion could not pair it.
+        if candidate.person is None and any(
+            intersection_over_union(box, person.box) >= .65 for person in people
+        ):
+            continue
+        if any(intersection_over_union(box, row.person.box if row.person else row.teacher.box) >= .80
+               for row in direct):
+            continue
+        direct.append(candidate)
+    return direct, people
+
+
 def suppress(rows: list[Prediction], threshold: float) -> list[Prediction]:
     if not 0 <= threshold <= 1:
         raise ValueError("NMS threshold must be in [0,1]")
@@ -38,53 +56,6 @@ def suppress(rows: list[Prediction], threshold: float) -> list[Prediction]:
         if not any(other.label == row.label and intersection_over_union(row.box, other.box) > threshold for other in kept):
             kept.append(row)
     return kept
-
-
-def maximum_weight_one_to_one(weights: list[list[float]]) -> dict[int, int]:
-    """Deterministic rectangular Hungarian assignment; zero-weight dummy columns permit misses."""
-    rows = len(weights)
-    if not rows:
-        return {}
-    cols = max((len(row) for row in weights), default=0)
-    cols = max(cols, rows)
-    matrix = [list(row) + [0.0] * (cols - len(row)) for row in weights]
-    # Hungarian algorithm for minimum cost, applied to negative association scores.
-    u, v = [0.0] * (rows + 1), [0.0] * (cols + 1)
-    p, way = [0] * (cols + 1), [0] * (cols + 1)
-    for i in range(1, rows + 1):
-        p[0] = i
-        j0 = 0
-        minv = [float("inf")] * (cols + 1)
-        used = [False] * (cols + 1)
-        while True:
-            used[j0] = True
-            i0 = p[j0]
-            delta, j1 = float("inf"), 0
-            for j in range(1, cols + 1):
-                if used[j]:
-                    continue
-                cur = -matrix[i0 - 1][j - 1] - u[i0] - v[j]
-                if cur < minv[j]:
-                    minv[j], way[j] = cur, j0
-                if minv[j] < delta:
-                    delta, j1 = minv[j], j
-            for j in range(cols + 1):
-                if used[j]:
-                    u[p[j]] += delta
-                    v[j] -= delta
-                else:
-                    minv[j] -= delta
-            j0 = j1
-            if p[j0] == 0:
-                break
-        while True:
-            j1 = way[j0]
-            p[j0] = p[j1]
-            j0 = j1
-            if j0 == 0:
-                break
-    return {p[j] - 1: j - 1 for j in range(1, cols + 1) if p[j] and
-            j - 1 < len(weights[p[j] - 1]) and weights[p[j] - 1][j - 1] > 0}
 
 
 class Fusion:

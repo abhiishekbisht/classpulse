@@ -9,6 +9,50 @@ from typing import Deque
 from .tracking import MIN_ROLE_CONFIDENCE
 
 
+@dataclass
+class PrimaryTeacherAssociation:
+    """Teacher role history independent of candidate rankings and backend IDs."""
+
+    track_id: str | None = None
+    last_direct: float | None = None
+    last_supported: float | None = None
+    status: str = "searching"
+    seen_while_supported: set[str] = field(default_factory=set)
+
+    def acquire(self, track_id: str, now: float) -> None:
+        returning = self.status == "departed"
+        self.track_id = track_id
+        self.last_direct = self.last_supported = now
+        self.status = "returned" if returning else "confirmed"
+        self.seen_while_supported.clear()
+
+    def observe(self, now: float, *, direct: bool, recovered: bool) -> None:
+        if direct:
+            self.last_direct = now
+        self.last_supported = now
+        if self.status == "departed":
+            self.status = "returned"
+        else:
+            self.status = "recovering" if recovered else "tracking"
+
+    def miss(self, now: float, tolerance: float) -> None:
+        if self.status != "departed":
+            self.status = ("occluded" if self.last_supported is not None
+                           and now - self.last_supported <= tolerance else "uncertain")
+
+    def depart(self, *, release: bool = False) -> None:
+        self.status = "departed"
+        if release:
+            self.track_id = None
+            self.last_direct = self.last_supported = None
+
+    def leave_view(self) -> None:
+        self.track_id = None
+        self.last_direct = self.last_supported = None
+        self.status = "uncertain"
+        self.seen_while_supported.clear()
+
+
 @dataclass(frozen=True)
 class CandidateEvidence:
     track_id: str
@@ -408,6 +452,7 @@ class TeacherIntelligence:
                     and span + 1e-9 >= required_span and score >= decision_threshold):
                 eligible.append((track_id, score))
         eligible.sort(key=lambda row: row[1], reverse=True)
+
         if not eligible:
             return TeacherDecision(timestamp, None, max(scores.values(), default=0.0),
                                    "candidate_accumulating", scores,
@@ -552,6 +597,17 @@ class TeacherIntelligence:
             if track_id in current and (is_cur or acq_ok) and score >= threshold:
                 eligible.append((track_id, score))
         eligible.sort(key=lambda row: row[1], reverse=True)
+        if cfg.mode == "adaptive_v3" and self._current is not None:
+            retained = next(((tid, score) for tid, score in eligible if tid == self._current), None)
+            if retained and not current[retained[0]].competing and current[retained[0]].continuity_reliable:
+                self._last_confirmed_ts = timestamp
+                self._last_confirmed_score = retained[1]
+                return TeacherDecision(timestamp, retained[0], retained[1], "teacher_selected",
+                                       scores, "persistent_primary_retained", details, ranked)
+            if (self._last_confirmed_ts is not None
+                    and timestamp - self._last_confirmed_ts <= cfg.role_continuity_hold_seconds):
+                return TeacherDecision(timestamp, None, 0.0, "temporarily_uncertain",
+                                       scores, "primary_teacher_unobserved", details, ranked)
         if not eligible:
             # Hold confirmed role briefly if currently occluded/below threshold within hold window.
             if (self._current is not None and self._last_confirmed_ts is not None
