@@ -151,6 +151,17 @@ Manifest: `private-data/external-testing/manifests/36_video_manifest.json` | Res
 - **Exact 720s Controlled Presence (`punctuality.py`):** Tracked `last_obs_state` so transition intervals `[last_ts, obs_ts]` are attributed to the state active at `last_ts`, eliminating the `+10s` endpoint overcount (`730.0s` → exact `720.0s`, `60.0%` ratio on the `09:00–09:20` controlled scenario).
 - **Regression Coverage:** Added [test_functional_stabilization.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_functional_stabilization.py) (**4/4 passed**).
 
+### C. Sampling-Rate Ablation, Failure Isolation & Ground-Truth Review Tasks (V3 Audit)
+- **35-Video Benchmark Sampling Audit:** `19` long recordings (`14` Mass DOE + `5` MIT OCW) were sampled at **2.0 FPS**, and `16` short CCTV clips at **5.0 FPS** (`39,014` total sampled frames in `1,376.3s` = `13.98x` offline playback speed).
+- **Sampling-Rate Ablation (`hybrid_g2`, `640px`, `mps`):**
+  - `MIT18_06SC_110526_B2_300k.mp4` (58 GT frames): `2.0 FPS` → `TP=18/42` (`42.9%` recall, `0` FP); `5.0 FPS` → `TP=22/42` (`52.4%` recall, `+9.5 pp`, `0` FP); `10.0 FPS` → `TP=26/42` (`61.9%` recall, `+19.0 pp`, `0` FP). In **100%** of missed positive frames (`24`, `20`, `16`), `E02 >= 0.449` produced a candidate that `Hybrid G2` / `ByteTrack` rejected or abstained on.
+  - `RW7TfIi8Npw.mp4` (Mass DOE, `0..120s`): `2.0 FPS` → `115/240` (`47.9%` YES, `91` `E02>=0.449` rejected); `5.0 FPS` → `356/600` (`59.3%` YES, `+11.4 pp`, `167` `E02>=0.449` rejected, `55` no-E02).
+  - `vvAOyVVy67A.mp4` (Mass DOE, `0..120s`): `2.0 FPS` → `100/240` (`41.7%` YES, `109` `E02>=0.449` rejected); `5.0 FPS` → `295/576` (`51.2%` YES, `+9.5 pp`, `205` `E02>=0.449` rejected, `11` no-E02).
+- **Mass DOE Human-Review Tasks:** Extracted `420` distributed frames (`30` frames × `14` Mass DOE videos, `reviewed: false`) into `private-data/external-testing/annotations/mass_doe_pending_review/`.
+- **PostgreSQL Report Persistence (`classpulse_eval`):** Verified `analysis_sessions=45`, `analysis_outputs=135`, `exception_reports=0`, `35/35` benchmark sessions `report_ready=True` in `GET /api/sessions`, and `35/35` returning `200 OK` on `/report`, `/report.pdf`, `/report.csv`, and `/report.json`.
+- **Browser E2E (Playwright + `/Applications/Google Chrome.app`):** Verified evaluation login, video upload (`POST /api/recordings/upload` `200`, `/media` `206`), classroom creation, dated lecture scheduling (`#cp-tt-create-modal`), Reports Video Summaries, and Admin Edit modal with `0` page errors.
+- **Final Regression:** `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -q` (with live MediaMTX + FFmpeg RTSP): **`194 passed, 10 subtests passed, 0 failed`** (`25.61s`).
+
 ### G. Manual AIRC-SMARTCLASS Download Instructions
 To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:
 1. Open `https://data.mendeley.com/datasets/5zp8d2wk7b/1`, `https://data.mendeley.com/datasets/fw5hs57z78/1`, and `https://data.mendeley.com/datasets/kk93h9zzbc/1` in Chrome.

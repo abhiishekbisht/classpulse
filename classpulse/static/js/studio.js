@@ -471,11 +471,7 @@ async function boot() {
   const user = await initShell();
   if (!user) return;
   currentAdminId = user.admin_id || null;
-  await loadMetadata();
   switchSource(sourceMode);
-  if (sourceMode === "upload") {
-    await restoreWorkspace();
-  }
   rafId = window.requestAnimationFrame(renderSyncLoop);
 
   videoEl.addEventListener("timeupdate", () => {
@@ -807,6 +803,11 @@ async function boot() {
   });
   document.getElementById("cp-ev-lb-close")?.addEventListener("click", () => (document.getElementById("cp-ev-lightbox").style.display = "none"));
   document.getElementById("cp-rm-rep-close").addEventListener("click", () => (document.getElementById("cp-rep-modal").style.display = "none"));
+
+  await loadMetadata();
+  if (sourceMode === "upload") {
+    await restoreWorkspace();
+  }
 }
 
 boot();
