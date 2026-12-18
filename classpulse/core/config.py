@@ -30,3 +30,66 @@ CSRF_COOKIE_NAME = "classpulse_csrf"
 SESSION_IDLE_MINUTES = int(os.environ.get("CLASSPULSE_SESSION_IDLE_MINUTES", "30"))
 SESSION_ABSOLUTE_HOURS = int(os.environ.get("CLASSPULSE_SESSION_ABSOLUTE_HOURS", "8"))
 RECENT_AUTH_MINUTES = int(os.environ.get("CLASSPULSE_RECENT_AUTH_MINUTES", "15"))
+
+CLASSPULSE_CONFIG_PATH = ROOT / "configs" / "classpulse.yaml"
+
+DEFAULT_CLASSPULSE_CONFIG: dict[str, dict[str, float]] = {
+    "presence": {
+        "teacher_present_conf": 0.50,
+        "arrival_confirm_sec": 10.0,
+        "departure_confirm_sec": 120.0,
+        "role_release_sec": 5.0,
+        "no_data_after_sec": 60.0,
+    },
+    "punctuality": {
+        "on_time_grace_min": 5.0,
+        "not_attended_after_min": 15.0,
+        "early_end_cutoff_min": 5.0,
+        "presence_criterion": 0.75,
+    },
+}
+
+TEACHER_TIERS: list[dict[str, object]] = [
+    {"min": 0.90, "hex": "#1f9d55", "bgr": (85, 157, 31), "label": "High (>=90%)", "name": "green"},
+    {"min": 0.70, "hex": "#f2b01e", "bgr": (30, 176, 242), "label": "Medium (70-89%)", "name": "yellow"},
+    {"min": 0.00, "hex": "#d62839", "bgr": (57, 40, 214), "label": "Low (<70%)", "name": "red"},
+]
+SECONDARY_HEX = "#8a94a6"
+SECONDARY_BGR = (166, 148, 138)
+
+
+def load_classpulse_config(path: Path | None = None) -> dict[str, dict[str, float]]:
+    """Load presence and punctuality tunables from YAML, merged with safe defaults."""
+    cfg = {
+        "presence": dict(DEFAULT_CLASSPULSE_CONFIG["presence"]),
+        "punctuality": dict(DEFAULT_CLASSPULSE_CONFIG["punctuality"]),
+    }
+    target = path or CLASSPULSE_CONFIG_PATH
+    if target.exists():
+        try:
+            import yaml
+
+            raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+            if isinstance(raw, dict):
+                for section in ("presence", "punctuality"):
+                    sec_val = raw.get(section)
+                    if isinstance(sec_val, dict):
+                        for k, v in sec_val.items():
+                            if k in cfg[section] and v is not None:
+                                cfg[section][k] = float(v)
+        except Exception:
+            pass
+    return cfg
+
+
+def teacher_tier(confidence: float | None) -> dict[str, object] | None:
+    """Return the official confidence tier dict for a 0..1 or 0..100 confidence score."""
+    if confidence is None:
+        return None
+    score = float(confidence)
+    if score > 1.0:
+        score = score / 100.0
+    for tier in TEACHER_TIERS:
+        if score >= float(tier["min"]):
+            return tier
+    return TEACHER_TIERS[-1]

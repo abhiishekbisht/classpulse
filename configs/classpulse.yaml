@@ -1,0 +1,12 @@
+presence:
+  teacher_present_conf: 0.50   # minimum confidence to count a frame as Teacher Present = YES
+  arrival_confirm_sec: 10      # sustained detection before confirming arrival
+  departure_confirm_sec: 120   # sustained absence before confirming departure (2 minutes)
+  role_release_sec: 5          # seconds of missing track before re-selecting teacher
+  no_data_after_sec: 60        # stream interruption longer than this -> No data
+
+punctuality:
+  on_time_grace_min: 5         # 0..5 min after start -> Started on time
+  not_attended_after_min: 15   # >15 min with no arrival -> Not attended
+  early_end_cutoff_min: 5      # departure >5 min before scheduled end -> Ended early
+  presence_criterion: 0.75     # 75% of scheduled period

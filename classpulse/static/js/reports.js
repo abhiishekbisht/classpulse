@@ -2,7 +2,9 @@ import { api } from "./api.js";
 import { initShell } from "./auth_shell.js";
 import { escapeHtml, formatDateTime, formatDuration, promptDialog, showToast, statusBadgeHtml } from "./ui.js";
 
-let mode = window.location.pathname.includes("/reports/history") ? "history" : "exceptions";
+let mode = window.location.pathname.includes("/reports/history") ? "history" : "class_start";
+let classStartReports = [];
+let earlyEndReports = [];
 let reports = [];
 let historyRows = [];
 
@@ -32,6 +34,22 @@ async function loadData() {
       (clsRes.classrooms || []).map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.room_code)}</option>`).join("");
     roomSel.value = prev;
 
+    const selectedRoomCode = prev
+      ? (clsRes.classrooms || []).find((c) => c.id === prev)?.room_code || ""
+      : "";
+    const cardParams = new URLSearchParams();
+    if (f.date) cardParams.set("date", f.date);
+    if (selectedRoomCode) cardParams.set("classroom", selectedRoomCode);
+    if (f.faculty) cardParams.set("faculty", f.faculty);
+    const cardQs = cardParams.toString() ? `?${cardParams.toString()}` : "";
+
+    const [csrRes, eerRes] = await Promise.all([
+      fetch(`/api/reports/class-start${cardQs}`).then((r) => (r.ok ? r.json() : { reports: [] })).catch(() => ({ reports: [] })),
+      fetch(`/api/reports/early-end${cardQs}`).then((r) => (r.ok ? r.json() : { reports: [] })).catch(() => ({ reports: [] })),
+    ]);
+    classStartReports = csrRes.reports || [];
+    earlyEndReports = eerRes.reports || [];
+
     const qs = new URLSearchParams(f).toString();
     const qSuffix = qs ? `?${qs}` : "";
     const pdfBtn = document.querySelector('a[href*="consolidated.pdf"]');
@@ -48,9 +66,93 @@ async function loadData() {
 }
 
 function render() {
+  document.getElementById("cp-rep-tab-start").className = `btn btn-sm ${mode === "class_start" ? "btn-primary" : "btn-ghost"}`;
+  document.getElementById("cp-rep-tab-end").className = `btn btn-sm ${mode === "early_end" ? "btn-primary" : "btn-ghost"}`;
   document.getElementById("cp-rep-tab-exc").className = `btn btn-sm ${mode === "exceptions" ? "btn-primary" : "btn-ghost"}`;
   document.getElementById("cp-rep-tab-hist").className = `btn btn-sm ${mode === "history" ? "btn-primary" : "btn-ghost"}`;
   const wrap = document.getElementById("cp-rep-table-wrap");
+
+  if (mode === "class_start") {
+    if (!classStartReports.length) {
+      wrap.innerHTML = `<div class="empty-state"><p>No late starts or non-attended classes yet.</p></div>`;
+      return;
+    }
+    wrap.innerHTML = `<div class="rpt-grid">${classStartReports
+      .map((r) => {
+        const isAbsent = r.status === "Not attended";
+        const pillCls = isAbsent ? "rpt-pill--absent" : "rpt-pill--late";
+        return `
+          <article class="rpt-card">
+            <div class="rpt-card__head">
+              <div>
+                <h3 class="rpt-card__title">${escapeHtml(r.room_code)} · ${escapeHtml(r.subject)}</h3>
+                <div class="rpt-card__id mono">${escapeHtml(r.report_id)}</div>
+              </div>
+              <span class="rpt-pill ${pillCls}">${escapeHtml(r.status)}</span>
+            </div>
+            <div class="rpt-card__meta">
+              <div><span class="rpt-card__label">Faculty (Timetable)</span><span class="rpt-card__val">${escapeHtml(r.faculty_name || "—")}</span></div>
+              <div><span class="rpt-card__label">Scheduled Start</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.scheduled_start))}</span></div>
+              <div><span class="rpt-card__label">Actual Start</span><span class="rpt-card__val num">${r.actual_start === "Not attended" ? "Not attended" : escapeHtml(formatDateTime(r.actual_start))}</span></div>
+              <div><span class="rpt-card__label">Delay</span><span class="rpt-card__val num">${r.late_minutes !== null && r.late_minutes !== undefined ? `${r.late_minutes} min` : "—"}</span></div>
+            </div>
+            ${r.evidence_frame_url ? `<img class="rpt-card__thumb" src="${escapeHtml(r.evidence_frame_url)}" alt="Evidence frame" />` : ""}
+            <div class="rpt-card__foot">
+              <button type="button" class="btn btn-xs" data-rep-id="${escapeHtml(r.id)}">Review</button>
+              <div style="display:flex;gap:6px;">
+                <a href="/api/reports/class-start/${encodeURIComponent(r.id)}/export?format=pdf" class="btn btn-xs">PDF</a>
+                <a href="/api/reports/class-start/${encodeURIComponent(r.id)}/export?format=csv" class="btn btn-xs">CSV</a>
+                <a href="/api/reports/class-start/${encodeURIComponent(r.id)}/export?format=json" class="btn btn-xs">JSON</a>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("")}</div>`;
+    wrap.querySelectorAll("[data-rep-id]").forEach((btn) => btn.addEventListener("click", () => openDrawer(btn.dataset.repId)));
+    return;
+  }
+
+  if (mode === "early_end") {
+    if (!earlyEndReports.length) {
+      wrap.innerHTML = `<div class="empty-state"><p>No early departures recorded yet.</p></div>`;
+      return;
+    }
+    wrap.innerHTML = `<div class="rpt-grid">${earlyEndReports
+      .map((r) => {
+        const pillCls = r.returned_at ? "rpt-pill--returned" : "rpt-pill--early";
+        return `
+          <article class="rpt-card">
+            <div class="rpt-card__head">
+              <div>
+                <h3 class="rpt-card__title">${escapeHtml(r.room_code)} · ${escapeHtml(r.subject)}</h3>
+                <div class="rpt-card__id mono">${escapeHtml(r.report_id)}</div>
+              </div>
+              <span class="rpt-pill ${pillCls}">${escapeHtml(r.status)}</span>
+            </div>
+            <div class="rpt-card__meta">
+              <div><span class="rpt-card__label">Faculty (Timetable)</span><span class="rpt-card__val">${escapeHtml(r.faculty_name || "—")}</span></div>
+              <div><span class="rpt-card__label">Scheduled End</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.scheduled_end))}</span></div>
+              <div><span class="rpt-card__label">Departure Time</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.departure_at))}</span></div>
+              <div><span class="rpt-card__label">Left Early</span><span class="rpt-card__val num">${r.left_early_minutes !== null && r.left_early_minutes !== undefined ? `${r.left_early_minutes} min` : "—"}</span></div>
+              <div><span class="rpt-card__label">Returned At</span><span class="rpt-card__val num">${r.returned_at ? escapeHtml(formatDateTime(r.returned_at)) : "Did not return"}</span></div>
+            </div>
+            ${r.evidence_frame_url ? `<img class="rpt-card__thumb" src="${escapeHtml(r.evidence_frame_url)}" alt="Evidence frame" />` : ""}
+            <div class="rpt-card__foot">
+              <button type="button" class="btn btn-xs" data-rep-id="${escapeHtml(r.id)}">Review</button>
+              <div style="display:flex;gap:6px;">
+                <a href="/api/reports/early-end/${encodeURIComponent(r.id)}/export?format=pdf" class="btn btn-xs">PDF</a>
+                <a href="/api/reports/early-end/${encodeURIComponent(r.id)}/export?format=csv" class="btn btn-xs">CSV</a>
+                <a href="/api/reports/early-end/${encodeURIComponent(r.id)}/export?format=json" class="btn btn-xs">JSON</a>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("")}</div>`;
+    wrap.querySelectorAll("[data-rep-id]").forEach((btn) => btn.addEventListener("click", () => openDrawer(btn.dataset.repId)));
+    return;
+  }
 
   if (mode === "exceptions") {
     if (!reports.length) {
@@ -169,6 +271,14 @@ async function boot() {
   const user = await initShell();
   if (!user) return;
 
+  document.getElementById("cp-rep-tab-start").addEventListener("click", () => {
+    mode = "class_start";
+    render();
+  });
+  document.getElementById("cp-rep-tab-end").addEventListener("click", () => {
+    mode = "early_end";
+    render();
+  });
   document.getElementById("cp-rep-tab-exc").addEventListener("click", () => {
     mode = "exceptions";
     render();
@@ -181,6 +291,7 @@ async function boot() {
   document.getElementById("cp-rd-close").addEventListener("click", () => (document.getElementById("cp-rep-drawer").style.display = "none"));
 
   await loadData();
+  window.setInterval(loadData, 10000);
 }
 
 boot();

@@ -808,3 +808,15 @@ def report_evidence(identifier: str, filename: str, _auth: AuthContext = Depends
     if not path.is_file():
         raise HTTPException(404,"Evidence not found")
     return FileResponse(path,media_type="image/jpeg",headers={"Cache-Control":"private, no-store"})
+
+
+@app.get("/evidence/{session_id}/{filename}")
+def evidence_frame_file(session_id: str, filename: str, _auth: AuthContext = Depends(require_admin)):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.jpg", filename) or not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
+        raise HTTPException(404, "Evidence not found")
+    ev_path = Path("data") / "evidence" / session_id / filename
+    if not ev_path.is_file():
+        ev_path = report_path(session_id, "json").parent / filename
+    if not ev_path.is_file():
+        raise HTTPException(404, "Evidence not found")
+    return FileResponse(ev_path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})

@@ -44,11 +44,9 @@ def partition_detections(detections, sticky_track_id=None):
 
 
 def confidence_bgr(conf_pct: float):
-    if conf_pct >= 90.0:
-        return (129, 185, 16)  # #10B981
-    if conf_pct >= 70.0:
-        return (11, 158, 245)  # #F59E0B
-    return (94, 63, 244)       # #F43F5E
+    from .core.config import teacher_tier
+    tier = teacher_tier(conf_pct)
+    return tuple(tier["bgr"]) if tier else (57, 40, 214)
 
 
 class PreviewChannel:
@@ -94,16 +92,15 @@ class PreviewChannel:
         h, w = canvas.shape[:2]
         # Direct boxes come from this exact decoded packet, never a neighbouring frame.
         primary, secondary = partition_detections(observation['detections'])
+        from .core.config import SECONDARY_BGR
         for det in secondary:
             box = det.get('box_xyxy') or det.get('bbox')
             if not box:
                 continue
             x1, y1, x2, y2 = [int(v) for v in box]
-            conf = float(det.get('confidence') or 0.0)
-            color = (184, 163, 148)
+            color = SECONDARY_BGR
             cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 1)
-            label = f"#{det.get('track_id') or 'det'} person {conf*100:.0f}%"
-            cv2.putText(canvas, label, (x1, max(16, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, color, 1, cv2.LINE_AA)
+            cv2.putText(canvas, "Secondary person", (x1, max(16, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, color, 1, cv2.LINE_AA)
         if primary:
             box = primary.get('box_xyxy') or primary.get('bbox')
             if box:
@@ -112,8 +109,7 @@ class PreviewChannel:
                 pct = conf * 100.0
                 color = confidence_bgr(pct)
                 cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 3)
-                role_tag = "Verified teacher" if primary.get("reviewed_role") else ("Detected teacher" if primary.get("role_confirmed") else "Primary candidate")
-                label = f"#{primary.get('track_id') or 'det'} {role_tag} {pct:.0f}%"
+                label = f"Teacher {pct:.0f}%"
                 cv2.putText(canvas, label, (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.52, color, 2, cv2.LINE_AA)
         if w > 960:
             canvas = cv2.resize(canvas,(960,round(h*960/w)))

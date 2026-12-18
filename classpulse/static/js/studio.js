@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { initShell } from "./auth_shell.js";
-import { drawDetectionsOnCanvas, interpolateDetections, isTeacherCandidateDet, partitionDetections } from "./overlay.js";
+import { drawDetectionsOnCanvas, getConfidencePercent, interpolateDetections, isTeacherCandidateDet, partitionDetections, primaryConfidenceColor } from "./overlay.js";
 import { escapeHtml, formatDuration, showToast, statusBadgeHtml } from "./ui.js";
 
 let sourceMode = window.location.pathname.includes("/live-feed") ? "live_feed" : "upload";
@@ -46,6 +46,26 @@ function updateOverview(dets = [], snapshot = null) {
   const candCount = dets.filter(isTeacherCandidateDet).length;
   document.getElementById("cp-ov-people").textContent = String(dets.length);
   document.getElementById("cp-ov-cand").textContent = String(candCount);
+
+  const frPresent = document.getElementById("cp-fr-present");
+  const frConf = document.getElementById("cp-fr-conf");
+  const frBar = document.getElementById("cp-fr-bar");
+  if (frPresent && frConf && frBar) {
+    const rawConf = primary ? getConfidencePercent(primary) : null;
+    const isYes = Boolean(primary && rawConf !== null && rawConf >= 50);
+    frPresent.textContent = isYes ? "YES" : "NO";
+    frPresent.className = `pill ${isYes ? "pill-ok" : "pill-neutral"}`;
+    if (isYes && rawConf !== null) {
+      const col = primaryConfidenceColor(rawConf);
+      frConf.textContent = `${rawConf}%`;
+      frBar.style.width = `${Math.max(0, Math.min(100, rawConf))}%`;
+      frBar.style.backgroundColor = col;
+    } else {
+      frConf.textContent = "N/A";
+      frBar.style.width = "0%";
+      frBar.style.backgroundColor = "#8a94a6";
+    }
+  }
   if (snapshot) {
     const pct = snapshot.progress !== undefined && snapshot.progress !== null ? `${Math.round(Number(snapshot.progress) * 100)}%` : "—";
     document.getElementById("cp-ov-prog").textContent = snapshot.lifecycle === "COMPLETED" ? "100%" : pct;

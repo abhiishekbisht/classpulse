@@ -27,9 +27,9 @@ export function getConfidencePercent(det) {
 }
 
 export function primaryConfidenceColor(pct) {
-  if (pct >= 90) return "#15803D"; // Official Green (>= 90%)
-  if (pct >= 70) return "#B45309"; // Official Amber/Yellow (70-89%)
-  return "#BE123C"; // Official Red (< 70%)
+  if (pct >= 90) return "#1f9d55"; // Official Green (>= 90%)
+  if (pct >= 70) return "#f2b01e"; // Official Yellow (70-89%)
+  return "#d62839"; // Official Red (< 70%)
 }
 
 /**
@@ -215,33 +215,29 @@ export function drawDetectionsOnCanvas(
 
   const { primary, secondary } = partitionDetections(detections, stickyTrackId);
 
-  // 1. Draw secondary detections only when not in teacher_only mode (muted grey, reduced opacity, no label unless diagnostic)
+  // 1. Draw secondary detections only when not in teacher_only mode (1px muted grey #8a94a6, no confidence text)
   if (viewMode !== "teacher_only") {
     for (const det of secondary) {
       const box = toCanvasRect(det, natW, natH, scale, offsetX, offsetY, mirrored);
       if (!box) continue;
 
       ctx.save();
-      ctx.strokeStyle = viewMode === "diagnostic" ? "rgba(100, 116, 139, 0.72)" : "rgba(100, 116, 139, 0.42)";
-      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = "#8a94a6";
+      ctx.lineWidth = 1;
       if (det.interpolated) ctx.setLineDash([4, 3]);
       ctx.strokeRect(box.px, box.py, box.pw, box.ph);
       ctx.restore();
 
-      if (viewMode === "diagnostic") {
-        const pct = getConfidencePercent(det);
-        const tid = det.track_id !== undefined && det.track_id !== null ? `#${det.track_id} ` : "";
-        const label = `${tid}person ${pct}%`;
-        ctx.font = '500 10px Urbanist, sans-serif';
-        ctx.textBaseline = "top";
-        const tw = ctx.measureText(label).width + 8;
-        const th = 15;
-        const ly = box.py - th >= 0 ? box.py - th : box.py;
-        ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
-        ctx.fillRect(box.px, ly, tw, th);
-        ctx.fillStyle = "#CBD5E1";
-        ctx.fillText(label, box.px + 4, ly + 2);
-      }
+      const label = "Secondary person";
+      ctx.font = '500 10px Urbanist, sans-serif';
+      ctx.textBaseline = "top";
+      const tw = ctx.measureText(label).width + 8;
+      const th = 15;
+      const ly = box.py - th >= 0 ? box.py - th : box.py;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+      ctx.fillRect(box.px, ly, tw, th);
+      ctx.fillStyle = "#E2E8F0";
+      ctx.fillText(label, box.px + 4, ly + 2);
     }
   }
 
@@ -256,30 +252,20 @@ export function drawDetectionsOnCanvas(
       ctx.save();
       ctx.fillStyle =
         pct >= 90
-          ? "rgba(21, 128, 61, 0.10)"
+          ? "rgba(31, 157, 85, 0.10)"
           : pct >= 70
-          ? "rgba(180, 83, 9, 0.10)"
-          : "rgba(190, 18, 60, 0.10)";
+          ? "rgba(242, 176, 30, 0.10)"
+          : "rgba(214, 40, 57, 0.10)";
       ctx.fillRect(box.px, box.py, box.pw, box.ph);
 
       ctx.strokeStyle = color;
-      ctx.lineWidth = isConfirmed ? 3.75 : 3.0;
+      ctx.lineWidth = isConfirmed ? 3.5 : 3.0;
       if (!isConfirmed || primary.interpolated) ctx.setLineDash([7, 4]);
       ctx.strokeRect(box.px, box.py, box.pw, box.ph);
       ctx.restore();
 
-      const roleText = primary.reviewed_role
-        ? "Verified teacher"
-        : primary.role_confirmed
-        ? "Detected teacher"
-        : "Uncertain candidate";
-      const tid = primary.track_id !== undefined && primary.track_id !== null ? `#${primary.track_id} ` : "";
       const trackTag = primary.interpolated ? " · tracked" : "";
-      const heurTag =
-        viewMode === "diagnostic" && primary.heuristic_role_score !== undefined && primary.heuristic_role_score !== null
-          ? ` · role ${(Number(primary.heuristic_role_score) * 100).toFixed(0)}`
-          : "";
-      const label = `${tid}${roleText} ${pct}%${trackTag}${heurTag}`;
+      const label = `Teacher ${pct}%${trackTag}`;
 
       ctx.font = '600 12px Urbanist, sans-serif';
       ctx.textBaseline = "top";
@@ -288,7 +274,7 @@ export function drawDetectionsOnCanvas(
       const ly = box.py - th >= 0 ? box.py - th : box.py;
       ctx.fillStyle = color;
       ctx.fillRect(box.px, ly, tw, th);
-      ctx.fillStyle = "#FFFFFF";
+      ctx.fillStyle = pct >= 70 && pct < 90 ? "#0e1b16" : "#FFFFFF";
       ctx.fillText(label, box.px + 7, ly + 4);
     }
   }

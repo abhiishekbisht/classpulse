@@ -37,3 +37,9 @@ ClassPulse is a local-first classroom video analysis, scheduled RTSP monitoring,
 - [Viva Preparation](docs/VIVA_PREPARATION.md)
 - [Security Architecture](docs/SECURITY.md)
 - [Repository Audit](docs/AUDIT_20261215.md)
+
+## Presence & Punctuality Configuration
+Tunables are centralized in [`configs/classpulse.yaml`](configs/classpulse.yaml) and loaded by `classpulse/core/config.py`:
+- **`teacher_present_conf: 0.50`** — Chosen above the raw detector candidate floor (`0.449`) to suppress borderline student/background false positives while preserving recall for seated or partially occluded teachers across `>= 0.90` (green `#1f9d55`), `0.70–<0.90` (yellow `#f2b01e`), and `< 0.70` (red `#d62839`) confidence bands.
+- **Temporal confirmation:** `arrival_confirm_sec: 10`, `departure_confirm_sec: 120`, `role_release_sec: 5`, `no_data_after_sec: 60`.
+- **Punctuality rules:** `on_time_grace_min: 5`, `not_attended_after_min: 15`, `early_end_cutoff_min: 5`, `presence_criterion: 0.75`.

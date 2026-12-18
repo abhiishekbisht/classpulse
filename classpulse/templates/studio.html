@@ -156,11 +156,27 @@
           <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Camera health</span><span id="cp-ov-health"></span></div>
         </div>
 
+        <div id="cp-frame-result" style="display:grid;gap:8px;padding:10px 12px;border-radius:10px;background:var(--bg-inset);border:1px solid var(--border-subtle);">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:0.75rem;font-weight:700;letter-spacing:0.06em;color:var(--muted);">TEACHER PRESENT</span>
+            <span class="pill pill-neutral" id="cp-fr-present">NO</span>
+          </div>
+          <div style="display:grid;gap:4px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.75rem;">
+              <span style="font-weight:700;letter-spacing:0.06em;color:var(--muted);">CONFIDENCE SCORE</span>
+              <span class="num" id="cp-fr-conf" style="font-weight:700;">N/A</span>
+            </div>
+            <div style="height:6px;border-radius:999px;background:var(--border);overflow:hidden;">
+              <div id="cp-fr-bar" style="height:100%;width:0%;background:#8a94a6;transition:width 120ms ease, background-color 120ms ease;"></div>
+            </div>
+          </div>
+        </div>
+
         <div class="legend-grid">
-          <div><span style="color:#15803D;">&#9679;</span> Teacher &ge; 90%</div>
-          <div><span style="color:#B45309;">&#9679;</span> Teacher 70–89%</div>
-          <div><span style="color:#BE123C;">&#9679;</span> Teacher &lt; 70%</div>
-          <div><span style="color:#64748B;">&#9679;</span> Secondary person</div>
+          <div><span style="color:#1f9d55;">&#9679;</span> Teacher &ge; 90%</div>
+          <div><span style="color:#f2b01e;">&#9679;</span> Teacher 70–89%</div>
+          <div><span style="color:#d62839;">&#9679;</span> Teacher &lt; 70%</div>
+          <div><span style="color:#8a94a6;">&#9679;</span> Secondary person</div>
         </div>
       </div>
 

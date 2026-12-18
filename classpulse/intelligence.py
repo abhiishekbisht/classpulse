@@ -67,7 +67,7 @@ class RoleIntelligenceConfig:
     freshness_seconds: float = 2.0
     release_score: float = .35
     history_capacity: int = 256
-    role_continuity_hold_seconds: float = 2.5
+    role_continuity_hold_seconds: float = 5.0
     continuity_decay_per_second: float = .06
     retention_confidence_floor: float = .22
 

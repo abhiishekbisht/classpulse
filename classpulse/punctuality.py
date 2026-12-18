@@ -627,3 +627,249 @@ class ScheduledLectureMonitor:
             except Exception:
                 logger.exception("ScheduledLectureMonitor tick failed")
             self._stop.wait(self.poll_interval)
+
+
+class PunctualityStateMachine:
+    """Per-second punctuality & presence state machine backed by configs/classpulse.yaml."""
+
+    def __init__(
+        self,
+        *,
+        scheduled_start: datetime,
+        scheduled_end: datetime,
+        room_code: str,
+        subject: str,
+        faculty_name: str,
+        session_id: str | None = None,
+        config: dict[str, dict[str, float]] | None = None,
+        on_report: Any = None,
+    ) -> None:
+        from .core.config import load_classpulse_config
+
+        cfg = config or load_classpulse_config()
+        pres = cfg["presence"]
+        punc = cfg["punctuality"]
+        self.teacher_present_conf = float(pres["teacher_present_conf"])
+        self.arrival_confirm_sec = float(pres["arrival_confirm_sec"])
+        self.departure_confirm_sec = float(pres["departure_confirm_sec"])
+        self.no_data_after_sec = float(pres["no_data_after_sec"])
+        self.on_time_grace_min = float(punc["on_time_grace_min"])
+        self.not_attended_after_min = float(punc["not_attended_after_min"])
+        self.early_end_cutoff_min = float(punc["early_end_cutoff_min"])
+        self.presence_criterion = float(punc["presence_criterion"])
+
+        self.scheduled_start = scheduled_start
+        self.scheduled_end = scheduled_end
+        self.room_code = room_code
+        self.subject = subject
+        self.faculty_name = faculty_name
+        self.session_id = session_id or uuid.uuid4().hex[:8]
+        self.on_report = on_report
+
+        self.arrived = False
+        self.actual_start_ts: datetime | None = None
+        self.start_status = "Pending"
+        self.end_status = "Pending"
+        self.departed = False
+        self.departure_ts: datetime | None = None
+        self.return_ts: datetime | None = None
+
+        self._consec_present_sec = 0.0
+        self._consec_absent_sec = 0.0
+        self._no_data_gap_sec = 0.0
+        self._candidate_arrival_ts: datetime | None = None
+        self._candidate_departure_ts: datetime | None = None
+        self._candidate_return_ts: datetime | None = None
+        self._last_t: datetime | None = None
+
+        self.present_sec = 0.0
+        self.absent_sec = 0.0
+        self.no_data_sec = 0.0
+        self.reports: dict[str, dict[str, Any]] = {}
+        self._csr_id = f"CSR-{scheduled_start.strftime('%Y%m%d')}-{room_code}-{self.session_id[:4]}"
+        self._eer_id = f"EER-{scheduled_start.strftime('%Y%m%d')}-{room_code}-{self.session_id[:4]}"
+
+    def _emit(self, key: str, payload: dict[str, Any]) -> None:
+        self.reports[key] = payload
+        if callable(self.on_report):
+            self.on_report(payload)
+
+    def step(
+        self,
+        t: datetime,
+        teacher_present: bool | None,
+        confidence: float | None = None,
+        *,
+        camera_ok: bool = True,
+        evidence_frame_url: str | None = None,
+    ) -> dict[str, Any]:
+        dt = 1.0 if self._last_t is None else max(0.0, (t - self._last_t).total_seconds())
+        self._last_t = t
+
+        if not camera_ok or teacher_present is None:
+            self.no_data_sec += dt
+            self._no_data_gap_sec += dt
+            self._consec_present_sec = 0.0
+            self._candidate_arrival_ts = None
+            self._candidate_return_ts = None
+            if not self.arrived and self._no_data_gap_sec > self.no_data_after_sec:
+                self.start_status = "No data"
+            return self.summary(now=t)
+
+        self._no_data_gap_sec = 0.0
+        is_present = bool(teacher_present) and (
+            confidence is None or float(confidence) >= self.teacher_present_conf
+        )
+
+        if is_present:
+            self.present_sec += dt
+            self._consec_absent_sec = 0.0
+            self._candidate_departure_ts = None
+            self._consec_present_sec += dt
+
+            if not self.arrived:
+                if self._candidate_arrival_ts is None:
+                    self._candidate_arrival_ts = t
+                if self._consec_present_sec >= self.arrival_confirm_sec:
+                    self.arrived = True
+                    self.actual_start_ts = self._candidate_arrival_ts
+                    delay_min = max(0.0, (self.actual_start_ts - self.scheduled_start).total_seconds() / 60.0)
+                    if delay_min <= self.on_time_grace_min:
+                        self.start_status = "Started on time"
+                    elif delay_min <= self.not_attended_after_min:
+                        self.start_status = "Late start"
+                        self._emit(
+                            "class_start",
+                            {
+                                "report_id": self._csr_id,
+                                "report_type": "class_start",
+                                "room_code": self.room_code,
+                                "subject": self.subject,
+                                "faculty_name": self.faculty_name,
+                                "scheduled_start": self.scheduled_start.isoformat(),
+                                "actual_start": self.actual_start_ts.isoformat(),
+                                "late_minutes": round(delay_min, 1),
+                                "status": "Late start",
+                                "confirmed_at": t.isoformat(),
+                                "evidence_frame_url": evidence_frame_url,
+                            },
+                        )
+                    else:
+                        self.start_status = "Not attended"
+                        self._emit(
+                            "class_start",
+                            {
+                                "report_id": self._csr_id,
+                                "report_type": "class_start",
+                                "room_code": self.room_code,
+                                "subject": self.subject,
+                                "faculty_name": self.faculty_name,
+                                "scheduled_start": self.scheduled_start.isoformat(),
+                                "actual_start": "Not attended",
+                                "subsequent_arrival_at": self.actual_start_ts.isoformat(),
+                                "late_minutes": None,
+                                "status": "Not attended",
+                                "confirmed_at": (
+                                    self.scheduled_start + timedelta(minutes=self.not_attended_after_min)
+                                ).isoformat(),
+                                "evidence_frame_url": evidence_frame_url,
+                            },
+                        )
+            elif self.departed:
+                if self._candidate_return_ts is None:
+                    self._candidate_return_ts = t
+                if self._consec_present_sec >= self.arrival_confirm_sec:
+                    self.departed = False
+                    self.return_ts = self._candidate_return_ts
+                    if "early_end" in self.reports:
+                        rep = dict(self.reports["early_end"])
+                        rep["returned_at"] = self.return_ts.isoformat()
+                        rep["ended_early"] = False
+                        rep["status"] = "Early departure (returned)"
+                        self._emit("early_end", rep)
+        else:
+            self.absent_sec += dt
+            self._consec_present_sec = 0.0
+            self._candidate_arrival_ts = None
+            self._candidate_return_ts = None
+
+            elapsed_min = (t - self.scheduled_start).total_seconds() / 60.0
+            if not self.arrived and elapsed_min >= self.not_attended_after_min and self.start_status not in ("No data", "Not attended"):
+                self.start_status = "Not attended"
+                self._emit(
+                    "class_start",
+                    {
+                        "report_id": self._csr_id,
+                        "report_type": "class_start",
+                        "room_code": self.room_code,
+                        "subject": self.subject,
+                        "faculty_name": self.faculty_name,
+                        "scheduled_start": self.scheduled_start.isoformat(),
+                        "actual_start": "Not attended",
+                        "late_minutes": None,
+                        "status": "Not attended",
+                        "confirmed_at": t.isoformat(),
+                        "evidence_frame_url": evidence_frame_url,
+                    },
+                )
+            elif self.arrived and not self.departed:
+                self._consec_absent_sec += dt
+                if self._candidate_departure_ts is None:
+                    self._candidate_departure_ts = t
+                if self._consec_absent_sec >= self.departure_confirm_sec:
+                    self.departed = True
+                    self.departure_ts = self._candidate_departure_ts
+                    self.return_ts = None
+                    left_early_min = (self.scheduled_end - self.departure_ts).total_seconds() / 60.0
+                    if left_early_min > self.early_end_cutoff_min:
+                        self.end_status = "Ended early"
+                        self._emit(
+                            "early_end",
+                            {
+                                "report_id": self._eer_id,
+                                "report_type": "early_end",
+                                "room_code": self.room_code,
+                                "subject": self.subject,
+                                "faculty_name": self.faculty_name,
+                                "scheduled_end": self.scheduled_end.isoformat(),
+                                "departure_at": self.departure_ts.isoformat(),
+                                "left_early_minutes": round(left_early_min, 1),
+                                "returned_at": None,
+                                "ended_early": True,
+                                "status": "Ended early",
+                                "confirmed_at": t.isoformat(),
+                                "evidence_frame_url": evidence_frame_url,
+                            },
+                        )
+
+        return self.summary(now=t)
+
+    def finalize(self, t: datetime | None = None) -> dict[str, Any]:
+        now = t or self.scheduled_end
+        if self.start_status == "Pending":
+            self.start_status = "No data" if (self.no_data_sec > 0 and self.present_sec == 0 and self.absent_sec == 0) else "Not attended"
+        if self.start_status in ("Not attended", "No data"):
+            self.end_status = self.start_status
+        elif self.departed and self.departure_ts is not None and (self.scheduled_end - self.departure_ts).total_seconds() > self.early_end_cutoff_min * 60:
+            self.end_status = "Ended early"
+        else:
+            self.end_status = "Ended on time"
+        return self.summary(now=now)
+
+    def summary(self, *, now: datetime | None = None) -> dict[str, Any]:
+        total_sec = max(1.0, (self.scheduled_end - self.scheduled_start).total_seconds())
+        ratio = self.present_sec / total_sec
+        return {
+            "room_code": self.room_code,
+            "subject": self.subject,
+            "faculty_name": self.faculty_name,
+            "scheduled_start": self.scheduled_start.isoformat(),
+            "scheduled_end": self.scheduled_end.isoformat(),
+            "start_status": self.start_status,
+            "end_status": self.end_status,
+            "present_minutes": round(self.present_sec / 60.0, 1),
+            "present_pct": round(ratio * 100.0, 1),
+            "reached_75_pct": ratio >= self.presence_criterion,
+            "no_data_minutes": round(self.no_data_sec / 60.0, 1),
+            "reports": list(self.reports.values()),
+        }

@@ -24,12 +24,10 @@ from .calibration import CameraCalibration
 
 def _official_band_bgr(confidence: float | None) -> tuple[int, int, int]:
     if confidence is None:
-        return (120, 130, 136)
-    if confidence >= 0.90:
-        return (69, 138, 11)   # Green (#0b8a45 -> BGR)
-    if confidence >= 0.70:
-        return (0, 165, 225)   # Yellow/Amber
-    return (24, 35, 180)       # Red
+        return (166, 148, 138)
+    from .core.config import teacher_tier
+    tier = teacher_tier(confidence)
+    return tuple(tier["bgr"]) if tier else (57, 40, 214)
 
 
 @dataclass(frozen=True)
@@ -160,6 +158,7 @@ class ClassroomVideoAnnotator:
                     cv2.rectangle(canvas, (int(px1), int(py1)), (int(px2), int(py2)), (210, 130, 40), 1)
 
             # 4. Teacher candidates & confirmed role track (primary/secondary hierarchy)
+            from .core.config import SECONDARY_BGR
             from .progressive import confidence_bgr, partition_detections
             box_font = max(0.36, min(0.52, w / 1000.0))
             primary_det, secondary_dets = partition_detections(state.detections)
@@ -179,7 +178,7 @@ class ClassroomVideoAnnotator:
                 tid = str(det.get("track_id") or "cand")
                 is_role = bool(det.get("role_confirmed"))
                 is_verified = bool(det.get("reviewed_role"))
-                color = confidence_bgr(float(pct or 0.0)) if is_primary else (139, 116, 100)
+                color = confidence_bgr(float(pct or 0.0)) if is_primary else SECONDARY_BGR
                 if is_primary:
                     thickness = 4 if (is_role or is_verified) else 3
                     if is_role or is_verified:
@@ -205,14 +204,15 @@ class ClassroomVideoAnnotator:
 
                 if is_primary:
                     pct_str = f"{pct:.0f}%" if pct is not None else "N/A"
-                    posture = det.get("posture_label")
-                    role_tag = "Verified teacher" if is_verified else ("Detected teacher" if is_role else "Uncertain candidate")
-                    label = f"#{tid} {role_tag} {pct_str}" + (f" · {posture}" if posture and posture != "unknown" else "")
+                    label = f"Teacher {pct_str}"
                     (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, box_font, 1)
                     hud_h = 44 if w < 640 else 52
                     ly = max(hud_h + th + 10, y1)
                     cv2.rectangle(canvas, (x1, ly - th - 8), (x1 + tw + 10, ly), color, -1)
-                    cv2.putText(canvas, label, (x1 + 5, ly - 5), cv2.FONT_HERSHEY_SIMPLEX, box_font, (255, 255, 255), 1, cv2.LINE_AA)
+                    text_color = (22, 27, 14) if (pct is not None and 70.0 <= pct < 90.0) else (255, 255, 255)
+                    cv2.putText(canvas, label, (x1 + 5, ly - 5), cv2.FONT_HERSHEY_SIMPLEX, box_font, text_color, 1, cv2.LINE_AA)
+                else:
+                    cv2.putText(canvas, "Secondary person", (x1, max(16, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, box_font * 0.85, color, 1, cv2.LINE_AA)
 
         # 5. Top translucent graphite HUD
         self._draw_hud(canvas, state, frame_timestamp=frame_timestamp, fresh=fresh)
