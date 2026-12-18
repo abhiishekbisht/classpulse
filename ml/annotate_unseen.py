@@ -107,6 +107,7 @@ def index():
       <span id="counter" class="mono" style="margin-left:12px;color:#c0ef80;">0 / 0 reviewed</span>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <label class="mono">Manifest: <select id="manifest-sel" style="max-width:260px;"></select></label>
       <label class="mono">Annotator: <input id="annotator" value="human_reviewer" style="width:140px;" /></label>
       <button id="prev-btn">&lt; Prev</button>
       <select id="frame-sel"></select>
@@ -143,6 +144,56 @@ def index():
       <div id="save-msg" class="mono" style="color:#69d7a1;"></div>
     </div>
   </div>
+
+  <div id="temporal-section" style="background:#1c2026;border:1px solid #2b3038;border-radius:10px;padding:12px;display:grid;gap:10px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <strong>Video &amp; Temporal Interval Ground Truth</strong>
+      <span id="video-status" class="mono" style="color:#9299a3;">No source video in this manifest</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 360px;gap:12px;align-items:start;">
+      <div style="display:grid;gap:8px;">
+        <video id="gt-video" controls preload="metadata" style="width:100%;max-height:420px;background:#000;border-radius:8px;display:none;"></video>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span class="mono" id="video-time">t = 0.00s</span>
+          <button type="button" onclick="stepVideo(-0.2)">-0.2s</button>
+          <button type="button" onclick="stepVideo(0.2)">+0.2s</button>
+          <button type="button" onclick="setRate(0.5)">0.5x</button>
+          <button type="button" onclick="setRate(1)">1x</button>
+          <button type="button" onclick="setRate(2)">2x</button>
+          <button type="button" id="mark-entry-btn" title="Shortcut: E">Mark Entry (Now)</button>
+          <button type="button" id="mark-exit-btn" title="Shortcut: X">Mark Exit (Now)</button>
+        </div>
+      </div>
+      <div style="display:grid;gap:8px;">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <label class="mono">Start(s): <input id="iv-start" type="number" step="0.01" min="0" style="width:82px;" /></label>
+          <button type="button" onclick="document.getElementById('iv-start').value = currentVideoTime().toFixed(2)">Now</button>
+          <label class="mono">End(s): <input id="iv-end" type="number" step="0.01" min="0" style="width:82px;" /></label>
+          <button type="button" onclick="document.getElementById('iv-end').value = currentVideoTime().toFixed(2)">Now</button>
+        </div>
+        <input id="iv-notes" placeholder="Interval note (optional)…" />
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="primary" onclick="addInterval('teacher_present')">+ Present</button>
+          <button type="button" onclick="addInterval('teacher_absent')">+ Absent</button>
+          <button type="button" onclick="addInterval('temporarily_outside')">+ Outside</button>
+          <button type="button" onclick="addInterval('teacher_occluded')">+ Occluded</button>
+          <button type="button" onclick="addInterval('role_uncertain')">+ Uncertain</button>
+          <button type="button" onclick="addInterval('missing_footage')">+ Missing Footage</button>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:#c9d1d9;">
+          <label><input type="checkbox" id="tg-start-present" /> Already present at start</label>
+          <label><input type="checkbox" id="tg-end-present" /> Still present at end</label>
+          <label style="color:#c0ef80;"><input type="checkbox" id="tg-reviewed" /> Human Verified (ready for eval)</label>
+        </div>
+        <div class="mono" style="font-size:11px;color:#9299a3;">Entry(s): <span id="tg-entry">N/A</span> | Exit(s): <span id="tg-exit">N/A</span></div>
+        <div id="intervals-list" style="display:grid;gap:4px;max-height:160px;overflow:auto;"></div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" id="save-temporal-btn" class="primary">Save Temporal GT</button>
+          <span id="temporal-msg" class="mono" style="color:#69d7a1;"></span>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 <script>
 let manifest = null;
@@ -150,31 +201,86 @@ let idx = 0;
 let boxes = [];
 let img = new Image();
 let dragStart = null;
+let temporalGt = { annotator: "", reviewed: false, already_present_at_start: null, still_present_at_end: null, observable_entry_at: null, observable_exit_at: null, intervals: [] };
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
+const gtVideo = document.getElementById("gt-video");
+
+function currentVideoTime() {
+  return gtVideo && !Number.isNaN(gtVideo.currentTime) ? gtVideo.currentTime : 0;
+}
+function stepVideo(delta) {
+  if (!gtVideo || !gtVideo.src) return;
+  gtVideo.currentTime = Math.max(0, (gtVideo.currentTime || 0) + delta);
+}
+function setRate(r) {
+  if (gtVideo) gtVideo.playbackRate = r;
+}
+if (gtVideo) {
+  gtVideo.addEventListener("timeupdate", () => {
+    document.getElementById("video-time").textContent = `t = ${currentVideoTime().toFixed(2)}s`;
+  });
+}
+
+async function loadManifestList() {
+  const res = await fetch("/api/manifests");
+  const data = await res.json();
+  const msel = document.getElementById("manifest-sel");
+  msel.innerHTML = (data.manifests || []).map(m =>
+    `<option value="${m.path}" ${m.active ? "selected" : ""}>${m.name} (${m.reviewed_frames}/${m.total_frames})</option>`
+  ).join("");
+}
+
+document.getElementById("manifest-sel").onchange = async (e) => {
+  await fetch("/api/manifests/select", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ manifest_path: e.target.value }),
+  });
+  await load();
+};
 
 async function load() {
+  await loadManifestList();
   const res = await fetch("/api/manifest");
   manifest = await res.json();
+  const frames = manifest.frames || [];
   const sel = document.getElementById("frame-sel");
-  sel.innerHTML = manifest.frames.map((f, i) => `<option value="${i}">${i + 1}: ${f.id} ${f.reviewed ? "✓" : ""}</option>`).join("");
+  sel.innerHTML = frames.map((f, i) => `<option value="${i}">${i + 1}: ${f.id} ${f.reviewed ? "✓" : ""}</option>`).join("");
   updateCounter();
-  const firstUnrev = manifest.frames.findIndex(f => !f.reviewed);
-  selectFrame(firstUnrev >= 0 ? firstUnrev : 0);
+  if (frames.length > 0) {
+    const firstUnrev = frames.findIndex(f => !f.reviewed);
+    selectFrame(firstUnrev >= 0 ? firstUnrev : 0);
+  } else {
+    canvas.width = 640;
+    canvas.height = 180;
+    ctx.fillStyle = "#0e1013";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#9299a3";
+    ctx.font = "14px sans-serif";
+    ctx.fillText("No frame samples in this manifest — use Video & Temporal GT below.", 24, 96);
+    document.getElementById("frame-meta").textContent = `${manifest.dataset || "manifest"} | 0 frames`;
+    document.getElementById("boxes-list").textContent = "N/A";
+    document.getElementById("save-msg").textContent = "";
+  }
+  await loadTemporal();
 }
 
 function updateCounter() {
-  const rev = manifest.frames.filter(f => f.reviewed).length;
-  document.getElementById("counter").textContent = `${rev} / ${manifest.frames.length} reviewed`;
+  const frames = manifest.frames || [];
+  const rev = frames.filter(f => f.reviewed).length;
+  document.getElementById("counter").textContent = `${rev} / ${frames.length} reviewed`;
   const sel = document.getElementById("frame-sel");
   Array.from(sel.options).forEach((o, i) => {
-    const f = manifest.frames[i];
-    o.textContent = `${i + 1}: ${f.id} ${f.reviewed ? "✓" : ""}`;
+    const f = frames[i];
+    if (f) o.textContent = `${i + 1}: ${f.id} ${f.reviewed ? "✓" : ""}`;
   });
 }
 
 function selectFrame(i) {
-  idx = Math.max(0, Math.min(manifest.frames.length - 1, i));
+  const frames = manifest.frames || [];
+  if (!frames.length) return;
+  idx = Math.max(0, Math.min(frames.length - 1, i));
   document.getElementById("frame-sel").value = String(idx);
   const f = manifest.frames[idx];
   boxes = Array.isArray(f.teacher_boxes) ? f.teacher_boxes.map(b => [...b]) : [];
@@ -265,9 +371,125 @@ document.getElementById("prev-btn").onclick = () => selectFrame(idx - 1);
 document.getElementById("next-btn").onclick = () => selectFrame(idx + 1);
 document.getElementById("frame-sel").onchange = (e) => selectFrame(Number(e.target.value));
 document.getElementById("next-unrev-btn").onclick = () => {
-  const nxt = manifest.frames.findIndex((f, i) => i > idx && !f.reviewed);
+  const frames = manifest.frames || [];
+  const nxt = frames.findIndex((f, i) => i > idx && !f.reviewed);
   if (nxt >= 0) selectFrame(nxt);
 };
+
+async function loadTemporal() {
+  const res = await fetch("/api/temporal-intervals");
+  temporalGt = await res.json();
+  if (!Array.isArray(temporalGt.intervals)) temporalGt.intervals = [];
+  document.getElementById("tg-start-present").checked = Boolean(temporalGt.already_present_at_start);
+  document.getElementById("tg-end-present").checked = Boolean(temporalGt.still_present_at_end);
+  document.getElementById("tg-reviewed").checked = Boolean(temporalGt.reviewed);
+  document.getElementById("tg-entry").textContent = temporalGt.observable_entry_at != null ? `${temporalGt.observable_entry_at}s` : "N/A";
+  document.getElementById("tg-exit").textContent = temporalGt.observable_exit_at != null ? `${temporalGt.observable_exit_at}s` : "N/A";
+  if (manifest && manifest.source_video) {
+    gtVideo.style.display = "block";
+    gtVideo.src = `/api/video?t=${Date.now()}`;
+    document.getElementById("video-status").textContent = `${manifest.source_video} (${manifest.duration_s || "?"}s)`;
+  } else {
+    gtVideo.style.display = "none";
+    gtVideo.removeAttribute("src");
+    document.getElementById("video-status").textContent = "No source video in this manifest";
+  }
+  renderIntervals();
+}
+
+function renderIntervals() {
+  const list = document.getElementById("intervals-list");
+  if (!temporalGt.intervals.length) {
+    list.innerHTML = `<div class="mono" style="color:#9299a3;">No temporal intervals recorded yet.</div>`;
+    return;
+  }
+  list.innerHTML = temporalGt.intervals.map((iv, i) => `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;background:#262b33;padding:4px 8px;border-radius:6px;">
+      <span class="mono" style="font-size:11px;">[${Number(iv.start_s).toFixed(2)}s - ${Number(iv.end_s).toFixed(2)}s] <strong>${iv.category}</strong> ${iv.notes ? "(" + iv.notes + ")" : ""}</span>
+      <button type="button" class="danger" style="padding:2px 6px;font-size:11px;" onclick="removeInterval(${i})">Del</button>
+    </div>
+  `).join("");
+}
+
+function removeInterval(i) {
+  temporalGt.intervals.splice(i, 1);
+  renderIntervals();
+  saveTemporal(true);
+}
+
+function addInterval(category) {
+  const start = parseFloat(document.getElementById("iv-start").value);
+  const end = parseFloat(document.getElementById("iv-end").value);
+  const notes = document.getElementById("iv-notes").value.trim();
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start || start < 0) {
+    document.getElementById("temporal-msg").textContent = "Invalid start/end seconds";
+    return;
+  }
+  temporalGt.intervals.push({ start_s: start, end_s: end, category, notes });
+  temporalGt.intervals.sort((a, b) => a.start_s - b.start_s);
+  document.getElementById("iv-start").value = end.toFixed(2);
+  document.getElementById("iv-end").value = "";
+  renderIntervals();
+  saveTemporal(true);
+}
+
+document.getElementById("mark-entry-btn").onclick = () => {
+  const now = Number(currentVideoTime().toFixed(2));
+  temporalGt.observable_entry_at = now;
+  document.getElementById("iv-start").value = now.toFixed(2);
+  document.getElementById("tg-entry").textContent = `${now}s`;
+  saveTemporal(true);
+};
+
+document.getElementById("mark-exit-btn").onclick = () => {
+  const now = Number(currentVideoTime().toFixed(2));
+  temporalGt.observable_exit_at = now;
+  document.getElementById("iv-end").value = now.toFixed(2);
+  document.getElementById("tg-exit").textContent = `${now}s`;
+  saveTemporal(true);
+};
+
+async function saveTemporal(isAuto = false) {
+  const payload = {
+    annotator: document.getElementById("annotator").value.trim() || "human_reviewer",
+    reviewed: document.getElementById("tg-reviewed").checked,
+    already_present_at_start: document.getElementById("tg-start-present").checked,
+    still_present_at_end: document.getElementById("tg-end-present").checked,
+    observable_entry_at: temporalGt.observable_entry_at,
+    observable_exit_at: temporalGt.observable_exit_at,
+    intervals: temporalGt.intervals,
+  };
+  const res = await fetch("/api/temporal-intervals", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    document.getElementById("temporal-msg").textContent = data.detail || "Temporal save failed";
+    return;
+  }
+  temporalGt = data.temporal_ground_truth;
+  renderIntervals();
+  document.getElementById("temporal-msg").textContent = isAuto ? "Autosaved temporal GT" : "Saved temporal GT";
+}
+
+document.getElementById("save-temporal-btn").onclick = () => saveTemporal(false);
+document.addEventListener("keydown", (e) => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+  if (e.code === "Space" && gtVideo && gtVideo.src) {
+    e.preventDefault();
+    if (gtVideo.paused) gtVideo.play(); else gtVideo.pause();
+  } else if (e.key === "ArrowLeft" && gtVideo && gtVideo.src) {
+    stepVideo(-0.5);
+  } else if (e.key === "ArrowRight" && gtVideo && gtVideo.src) {
+    stepVideo(0.5);
+  } else if (e.key === "e" || e.key === "E") {
+    document.getElementById("mark-entry-btn").click();
+  } else if (e.key === "x" || e.key === "X") {
+    document.getElementById("mark-exit-btn").click();
+  }
+});
 
 load();
 </script>
@@ -278,6 +500,19 @@ load();
 @app.get("/api/manifest")
 def get_manifest():
     return _load_manifest()
+
+
+@app.get("/api/video")
+def get_manifest_video():
+    data = _load_manifest()
+    src = data.get("source_video")
+    if not src:
+        raise HTTPException(404, "No source_video configured in active manifest")
+    root = Path("private-data").resolve()
+    candidate = Path(src).resolve()
+    if root not in candidate.parents or not candidate.is_file():
+        raise HTTPException(404, "Source video not found inside private-data/")
+    return FileResponse(candidate, media_type="video/mp4")
 
 
 @app.get("/api/frame/{frame_idx}/image")
@@ -381,6 +616,7 @@ def get_temporal_intervals():
 @app.put("/api/temporal-intervals")
 def update_temporal_intervals(payload: TemporalGroundTruthUpdate):
     data = _load_manifest()
+    duration_s = data.get("duration_s")
     ordered = sorted(payload.intervals, key=lambda x: (x.start_s, x.end_s))
     prev_end = 0.0
     for item in ordered:
@@ -388,6 +624,8 @@ def update_temporal_intervals(payload: TemporalGroundTruthUpdate):
             raise HTTPException(422, f"Unsupported temporal category: {item.category}")
         if item.end_s <= item.start_s or item.start_s < 0:
             raise HTTPException(422, f"Invalid interval [{item.start_s}, {item.end_s})")
+        if duration_s is not None and item.end_s > float(duration_s) + 1e-3:
+            raise HTTPException(422, f"Interval end {item.end_s} exceeds source duration {duration_s}")
         if item.start_s < prev_end - 1e-6:
             raise HTTPException(422, f"Overlapping temporal interval at {item.start_s} < {prev_end}")
         prev_end = item.end_s

@@ -146,3 +146,21 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
   - `node --check classpulse/static/js/*.js` and `python -m compileall -q classpulse tests scripts ml` passed.
   - Full `pytest` suite with live MediaMTX + FFmpeg RTSP (`CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 CLASSPULSE_UPLOAD_MIN_FREE_BYTES=1073741824`): **`255 passed, 10 subtests passed, 0 failed`** (`47.05s`).
 - **Remaining Blocker for Real-World Accuracy:** `420` Mass DOE frames (`private-data/external-testing/annotations/mass_doe_pending_review/*_annotation_template.json`) and temporal intervals on `Day25`/`Mar31` remain `reviewed: false`. Real-world teacher-role accuracy improvement remains explicitly **BLOCKED** pending human review via `.venv/bin/python -m ml.annotate_unseen --port 8765`.
+
+## Annotation Readiness, College CCTV GT Templates & Temporal Evaluation — 2026-12-18
+
+- **Localhost Annotator UI & Video Playback ([ml/annotate_unseen.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/annotate_unseen.py)):**
+  - Added `GET /api/video` (scoped to `private-data/`), manifest switcher dropdown (`#manifest-sel`), guarded empty-frame manifests, HTML5 `<video>` playback with `0.5x`/`1x`/`2x` speed and `-0.2s`/`+0.2s` stepping, keyboard shortcuts (`Space`, `←`/`→`, `E`/`X`), 1-click **Mark Entry** / **Mark Exit** / interval category buttons, autosave, and explicit **Human Verified** checkbox (`reviewed: false` by default).
+  - Enforced source-video bounds (`duration_s`) and non-overlapping interval validation on `PUT /api/temporal-intervals`.
+- **Authorized College CCTV Temporal Templates (unreviewed, zero fabricated labels):**
+  - `private-data/external-testing/annotations/college_cctv/Day25_CamD_1_annotation_template.json` (`481.15s`).
+  - `private-data/external-testing/annotations/college_cctv/Mar31_CamD_1_Credits_annotation_template.json` (`337.60s`).
+- **Reproducible Temporal Evaluation Pipeline ([ml/evaluate_temporal.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/evaluate_temporal.py)):**
+  - Added CLI (`python -m ml.evaluate_temporal`) comparing human-verified `temporal_ground_truth.intervals` against `report.json` `timeline` segments (`gt_present_s`, `pred_confirmed_s`, `pred_inferred_s`, duration errors, `false_presence_s`, `false_absence_s`, `uncertainty_coverage_s`, `missing_footage_s`, entry/exit timestamp errors).
+  - Strictly skips/rejects unreviewed manifests (`verified_temporal_manifests: 0`, `pending_unreviewed_manifests: 17` until human review is completed).
+- **Documentation & Browser Verification ([docs/ANNOTATION_USER_GUIDE.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/ANNOTATION_USER_GUIDE.md)):**
+  - Verified `http://127.0.0.1:8765` in Playwright Chrome (`17` manifests, video loading, temporal interval add/autosave/delete, Mass DOE canvas load, `0` page errors).
+  - Restarted stale `uvicorn` PID `85551` on `http://127.0.0.1:8000` (now PID `89838`) and verified `/admin/storage`, retention dry-run preview, `/timetable` (`accept=".csv,.xlsx,.pdf"`), and `/reports` in Playwright Chrome (`0` page errors, `0` HTTP 5xx).
+- **Full Regression & Static Checks:**
+  - `node --check classpulse/static/js/*.js` and `.venv/bin/python -m compileall -q classpulse tests scripts ml` passed.
+  - Full `pytest` suite with live MediaMTX + FFmpeg RTSP (`CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKIES=1 CLASSPULSE_UPLOAD_MIN_FREE_BYTES=1073741824`): **`257 passed, 10 subtests passed, 0 failed`** (`48.34s`).
