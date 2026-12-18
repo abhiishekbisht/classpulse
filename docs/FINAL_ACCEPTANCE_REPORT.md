@@ -24,7 +24,7 @@ Independent college CCTV teacher-role accuracy remains unverified. The prior SCB
 - Recurring lectures materialize at their own timezone-local start. A camera-less room no longer blocks another due lecture. The scheduler changes to the next occurrence in the same tick and clears the previous role through a new live session. Active interrupted sessions resume under the same occurrence-specific job ID. Downtime is recorded as No Data. Future cancellation and substitution preserve the occurrence and capture an audit record.
 - The scheduled writer now persists canonical Class Start and Early End evaluations. A provisional departure can be updated to a confirmed return without a duplicate report or a final early-departure event. Missing coverage and insufficient temporal support remain visible. Policy changes require a recently authenticated super-admin and are applied to new captures. Stored report policy snapshots are preserved.
 - The 55-minute acceptance scenarios reconciled exactly. The first case produced 2,580 s of presence and 720 s of confirmed absence. The second produced 2,880 s of presence, 420 s of temporary absence, and zero seconds of final early departure.
-- The JSON, CSV, and PDF paths reuse the same report evaluation. Typed report and evidence routes check authorization. Exception details may show a nearby actual image only when the linked analysis, occurrence, and file checksum match. A missing or distant frame is left unavailable.
+- The JSON, CSV, and PDF paths reuse the same report evaluation. Typed report and evidence routes check authorization. Exception details may show a nearby actual image only when the linked analysis, occurrence, and file checksum match. The bounded renderer prioritizes real frames near schedule landmarks and retains recent role transitions. A missing or distant frame is left unavailable.
 
 ## Operations and security
 
@@ -32,14 +32,14 @@ Production uses secure session cookies and explicit camera CIDRs. The validated 
 
 Retention checks a committed observation CSV before pruning raw database samples. It keeps published JSON, CSV, PDF, evidence, benchmark artifacts, and historical records without verified exports. Maintenance writes are serialized and audited. This work did not execute a production retention operation, backup restore, or reset.
 
-Frequency-based retention execution, institution-wide holiday calendars, and versioned multi-group institutional schedules remain separate integration work. The current hardware and architecture support one active inference slot. Concurrent camera throughput, long-term resource growth, and institutional network behavior are unverified.
+Recurring revisions use explicit effective dates within the same classroom, weekday, time window, and timezone. Configured closure dates stop automatic starts. Daily idle retention supports opt-in preview or apply mode. The institutional closure list, schedule revisions, and retention mode are operator inputs. The current hardware and architecture support one active inference slot. Concurrent camera throughput, long-term resource growth, and institutional network behavior are unverified.
 
 ## Test results
 
-- Full suite with the local MediaMTX and FFmpeg fixture passed **274 tests and 10 subtests**. Two existing dependency deprecation warnings were reported. The isolated test process used a 1 GiB upload reserve. The production reserve remains 10 GiB by default.
+- Full suite with the local MediaMTX and FFmpeg fixture passed **277 tests and 10 subtests**. Two existing dependency deprecation warnings were reported. The isolated test process used a 1 GiB upload reserve. The production reserve remains 10 GiB by default.
 - Targeted reporting, scheduled resume, policy authorization, retention, and security tests passed. Python compilation, JavaScript module parsing, and `git diff --check` passed.
 - Pyright 1.1.407 reported **108 workspace-policy errors** at both `6f01cd0` and the final candidate. The diagnostic comparison found no new signatures. The existing backlog remains open.
-- Chrome rendered Reports at 1440×900, 1280×800, 768×1024, and 390×844 with the Urbanist font, no page errors, no HTTP 5xx responses, and no horizontal overflow. About and Alerts were exercised where visible.
+- Chrome rendered Reports at 1440×900, 1280×800, 768×1024, and 390×844 with the Urbanist font, no page errors, no HTTP 5xx responses, and no horizontal overflow. About and Alerts were exercised where visible. The policy form was exercised with both a recent session and a simulated expiration that required the password and MFA form.
 - The replay, type-check, browser, and RTSP logs are in `private-data/audits/final_readiness/`. The latest benchmark and the existing historical reports were not overwritten.
 
 ## Deployment

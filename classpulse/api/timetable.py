@@ -48,6 +48,7 @@ class ScheduleCreateRequest(BaseModel):
     assigned_faculty: str
     schedule_kind: str = Field(default="dated", pattern="^(dated|recurring)$")
     schedule_date: str | None = None
+    effective_from: str | None = None
     day_of_week: int | None = Field(default=None, ge=0, le=6)
     start_time: str
     end_time: str
@@ -82,6 +83,7 @@ def create_schedule(request: ScheduleCreateRequest):
             assigned_faculty=request.assigned_faculty,
             schedule_kind=request.schedule_kind,
             schedule_date=request.schedule_date,
+            effective_from=request.effective_from,
             day_of_week=request.day_of_week,
             start_time=request.start_time,
             end_time=request.end_time,

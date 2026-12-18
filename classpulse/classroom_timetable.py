@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time as dt_time, timezone
+import os
 import re
 from typing import Any
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .calibration import CameraCalibration
@@ -86,7 +87,8 @@ def _schedule_dict(row: TimetableSchedule, room_code: str | None = None) -> dict
         "assigned_faculty": row.assigned_faculty,
         "faculty_role_note": "Timetable metadata only; not a model-verified identity.",
         "schedule_kind": row.schedule_kind,
-        "schedule_date": row.schedule_date.isoformat() if row.schedule_date else None,
+        "schedule_date": row.schedule_date.isoformat() if row.schedule_date and row.schedule_kind == "dated" else None,
+        "effective_from": row.schedule_date.isoformat() if row.schedule_date and row.schedule_kind == "recurring" else None,
         "day_of_week": row.day_of_week,
         "start_time": row.start_time,
         "end_time": row.end_time,
@@ -227,6 +229,15 @@ class TimetableRepository:
         self.engine = get_engine()
 
     @staticmethod
+    def closed_dates() -> set[date]:
+        return {date.fromisoformat(value.strip()) for value in os.getenv("CLASSPULSE_CLOSED_DATES", "").split(",")
+                if value.strip()}
+
+    @staticmethod
+    def _slot(schedule: TimetableSchedule) -> tuple:
+        return (schedule.classroom_id, schedule.day_of_week, schedule.start_time, schedule.end_time, schedule.timezone)
+
+    @staticmethod
     def _schedules_conflict(a_kind: str, a_date: date | None, a_dow: int | None, a_start: str, a_end: str, b: TimetableSchedule) -> bool:
         if not (a_start < b.end_time and b.start_time < a_end):
             return False
@@ -235,9 +246,9 @@ class TimetableRepository:
         if a_kind == "recurring" and b.schedule_kind == "recurring":
             return a_dow == b.day_of_week
         if a_kind == "dated" and b.schedule_kind == "recurring" and a_date is not None:
-            return a_date.weekday() == b.day_of_week
+            return a_date.weekday() == b.day_of_week and (b.schedule_date is None or a_date >= b.schedule_date)
         if a_kind == "recurring" and b.schedule_kind == "dated" and b.schedule_date is not None:
-            return b.schedule_date.weekday() == a_dow
+            return b.schedule_date.weekday() == a_dow and (a_date is None or b.schedule_date >= a_date)
         return False
 
     def list_schedules(self, classroom_id: str | None = None) -> list[dict[str, Any]]:
@@ -261,6 +272,7 @@ class TimetableRepository:
         timezone_name: str = "Asia/Kolkata",
         schedule_date: str | None = None,
         day_of_week: int | None = None,
+        effective_from: str | None = None,
     ) -> dict[str, Any]:
         subj = (subject or "").strip()
         faculty = (assigned_faculty or "").strip()
@@ -274,7 +286,11 @@ class TimetableRepository:
         kind = (schedule_kind or "dated").strip().lower()
         if kind not in {"dated", "recurring"}:
             raise ValueError("schedule_kind must be 'dated' or 'recurring'.")
-        parsed_date = date.fromisoformat(schedule_date) if (kind == "dated" and schedule_date) else None
+        if effective_from and kind != "recurring":
+            raise ValueError("An effective date applies to a recurring schedule")
+        parsed_date = date.fromisoformat(schedule_date) if (kind == "dated" and schedule_date) else (
+            date.fromisoformat(effective_from) if effective_from else None
+        )
         if kind == "dated" and parsed_date is None:
             raise ValueError("schedule_date is required for dated lectures.")
         if kind == "recurring":
@@ -286,11 +302,19 @@ class TimetableRepository:
 
         cid = _uuid(classroom_id)
         with Session(self.engine, expire_on_commit=False) as db, db.begin():
-            room = db.get(Classroom, cid)
+            room = db.get(Classroom, cid, with_for_update=True)
             if not room:
                 raise KeyError(classroom_id)
             existing = list(db.scalars(select(TimetableSchedule).where(TimetableSchedule.classroom_id == cid)))
             for ex in existing:
+                if (kind == ex.schedule_kind == "recurring" and parsed_date is not None and parsed_date != ex.schedule_date
+                        and self._slot(ex) == (cid, day_of_week, start_time, end_time, timezone_name)):
+                    materialized = db.scalar(select(LectureOccurrence.id).where(
+                        LectureOccurrence.schedule_id == ex.id, LectureOccurrence.occurrence_date >= parsed_date,
+                    ).limit(1))
+                    if materialized is not None:
+                        raise ValueError("An affected occurrence is already materialized. Update its assignment first.")
+                    continue
                 if self._schedules_conflict(kind, parsed_date, day_of_week, start_time, end_time, ex):
                     raise ValueError(f"Overlapping lecture in classroom {room.room_code} ({ex.subject} {ex.start_time}–{ex.end_time}).")
 
@@ -372,7 +396,7 @@ class TimetableRepository:
             sched = db.get(TimetableSchedule, _uuid(schedule_id), with_for_update=True)
             if not sched:
                 raise KeyError(schedule_id)
-            room = db.get(Classroom, sched.classroom_id)
+            room = db.get(Classroom, sched.classroom_id, with_for_update=True)
             if not room:
                 raise KeyError(str(sched.classroom_id))
             if sched.schedule_kind == "recurring" and sched.day_of_week is not None and occ_date.weekday() != sched.day_of_week:
@@ -382,6 +406,20 @@ class TimetableRepository:
             ))
             if existing:
                 return _occurrence_dict(existing, room.room_code, room.department)
+            if occ_date in self.closed_dates():
+                raise ValueError("The institution is closed on the selected date")
+            if sched.schedule_kind == "recurring":
+                latest = db.scalar(select(TimetableSchedule.id).where(
+                    TimetableSchedule.schedule_kind == "recurring",
+                    TimetableSchedule.classroom_id == sched.classroom_id,
+                    TimetableSchedule.day_of_week == sched.day_of_week,
+                    TimetableSchedule.start_time == sched.start_time,
+                    TimetableSchedule.end_time == sched.end_time,
+                    TimetableSchedule.timezone == sched.timezone,
+                    or_(TimetableSchedule.schedule_date.is_(None), TimetableSchedule.schedule_date <= occ_date),
+                ).order_by(TimetableSchedule.schedule_date.desc().nulls_last()).limit(1))
+                if latest != sched.id:
+                    raise ValueError("Select the recurring schedule revision effective on this date")
             occ_start, occ_end = _occurrence_bounds(occ_date, sched.start_time, sched.end_time, sched.timezone)
             overlap_occ = db.scalar(
                 select(LectureOccurrence).where(
@@ -409,19 +447,24 @@ class TimetableRepository:
 
     def materialize_due_recurring(self, now: datetime) -> None:
         """Materialize a recurring period on its institutional date once it becomes due."""
+        closed = self.closed_dates()
         with Session(self.engine) as db:
             schedules = db.scalars(select(TimetableSchedule).where(TimetableSchedule.schedule_kind == "recurring"))
-            due: list[tuple[str, str]] = []
+            due: dict[tuple, tuple[date, str, date]] = {}
             for schedule in schedules:
                 day = now.astimezone(_zone(schedule.timezone)).date()
-                if day.weekday() != schedule.day_of_week:
+                effective = schedule.schedule_date or date.min
+                if day.weekday() != schedule.day_of_week or day in closed or effective > day:
                     continue
                 start, end = _occurrence_bounds(day, schedule.start_time, schedule.end_time, schedule.timezone)
                 if start <= now < end:
-                    due.append((str(schedule.id), day.isoformat()))
-        for schedule_id, day in due:
+                    slot = self._slot(schedule)
+                    previous = due.get(slot)
+                    if previous is None or effective > previous[0]:
+                        due[slot] = effective, str(schedule.id), day
+        for _, schedule_id, day in due.values():
             try:
-                self.create_occurrence_from_schedule(schedule_id, day)
+                self.create_occurrence_from_schedule(schedule_id, day.isoformat())
             except (KeyError, ValueError) as exc:
                 from .pipeline_errors import log_failure
                 log_failure(schedule_id, "schedule_materialization", exc)

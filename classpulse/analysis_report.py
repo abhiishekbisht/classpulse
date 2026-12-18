@@ -232,7 +232,11 @@ def generate_report(
         report["evaluation_identity"] = snapshot["evaluation_identity"]
     evidence = report["evidence"]
     if channel:
-        for i,frame in enumerate(channel.evidence):
+        frames = [*channel.evidence, *getattr(channel, "evidence_landmarks", {}).values(),
+                  *getattr(channel, "evidence_transitions", ())]
+        ordered = sorted({frame["source_timestamp"]: frame for frame in frames}.values(),
+                         key=lambda frame: frame["source_timestamp"])
+        for i, frame in enumerate(ordered):
             name=f'evidence-{i:02}.jpg'
             _atomic_write_bytes(folder/name, base64.b64decode(frame['jpeg'].split(',',1)[1]))
             observed = frame.get("observation")

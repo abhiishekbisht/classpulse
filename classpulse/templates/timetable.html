@@ -51,6 +51,8 @@
       <div class="form-field" id="cp-tt-policy-reauth" style="display:none;">
         <label for="policy-password">Confirm current password</label>
         <input id="policy-password" type="password" autocomplete="current-password">
+        <label for="policy-mfa">Authenticator or recovery code</label>
+        <input id="policy-mfa" type="text" autocomplete="one-time-code">
       </div>
     </div>
     <div class="modal-foot"><button type="submit" class="btn btn-primary btn-sm">Save policy</button></div>
@@ -95,6 +97,8 @@
         </select>
       </div>
       <div class="form-field" id="tt-date-wrap"><label for="tt-date">Date</label><input id="tt-date" type="date" /></div>
+      <div class="form-field" id="tt-effective-wrap" style="display:none;"><label for="tt-effective">Effective from (optional)</label><input id="tt-effective" type="date" /></div>
+      <div class="form-field"><label for="tt-timezone">Institutional timezone</label><input id="tt-timezone" type="text" value="Asia/Kolkata" required /></div>
       <div class="form-field" id="tt-day-wrap" style="display:none;">
         <label for="tt-day">Weekday</label>
         <select id="tt-day">

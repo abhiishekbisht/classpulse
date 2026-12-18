@@ -58,3 +58,5 @@ Added `.vscode/settings.json`, `pyrightconfig.json`, `scripts/typecheck.sh` and 
 ## Final readiness follow-up
 
 The matched Pyright 1.1.407 workspace-policy comparison used the same Python 3.11 environment and source scope at `6f01cd0` and the final candidate. It reported **108 existing errors** in each. The final check covered 131 files compared with 128 at the baseline. Diagnostic signatures matched by relative path, rule, and message. Python compilation, all Studio JavaScript module syntax checks, and `git diff --check` passed. The final RTSP suite passed **274 tests and 10 subtests** with two dependency deprecation warnings.
+
+The calendar, evidence, and maintenance follow-up retained the same **108** existing Pyright errors with zero new signatures. The full suite passed **277 tests and 10 subtests**. The final targeted group passed **16 tests** after the typing and browser form adjustments.

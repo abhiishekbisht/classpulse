@@ -357,6 +357,7 @@ def retention_cleanup(
     dry_run: bool = True,
     actor_id: str | None = None,
     root: Path = ROOT,
+    audit_preview: bool = False,
 ) -> dict[str, Any]:
     """Prune archived raw rows with a verified CSV and stale temporary outputs."""
     from datetime import timedelta
@@ -416,6 +417,12 @@ def retention_cleanup(
                     detail_json={"observation_days": observation_days, "artifact_days": artifact_days,
                                  "removed_observations": removed_obs, "removed_artifact_files": removed_files,
                                  "failed_artifact_files": failed_files},
+                ))
+            elif audit_preview:
+                db.add(SecurityAuditLog(
+                    actor_admin_id=actor_id, action="retention_cleanup", outcome="preview",
+                    detail_json={"observation_days": observation_days, "artifact_days": artifact_days,
+                                 "estimated_observation_rows": obs_rows, "estimated_artifact_files": len(temp_outputs)},
                 ))
 
         return {

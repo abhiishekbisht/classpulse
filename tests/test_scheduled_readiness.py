@@ -183,6 +183,26 @@ def test_schedule_override_preserves_cancelled_occurrence_and_audits_substitute(
     assert stored["status"] == "cancelled" and stored["id"] == cancelled["id"]
 
 
+def test_recurring_revisions_and_holidays_use_the_local_occurrence_date(classroom, monkeypatch):
+    room = classroom()
+    repo = TimetableRepository()
+    def create(faculty: str, effective_from: str | None = None):
+        return repo.create_schedule(
+            classroom_id=room, subject="Fixture", schedule_kind="recurring", day_of_week=2,
+            start_time="09:00", end_time="09:55", timezone_name="Asia/Kolkata",
+            assigned_faculty=faculty, effective_from=effective_from,
+        )
+
+    initial = create("Initial")
+    revision = create("Revision", "2026-11-11")
+    assert revision["effective_from"] == "2026-11-11"
+    monkeypatch.setenv("CLASSPULSE_CLOSED_DATES", "2026-11-18")
+    for dt in (4, 11, 18, 25):
+        repo.materialize_due_recurring(datetime(2026, 11, dt, 3, 35, tzinfo=timezone.utc))
+    actual = {item["occurrence_date"]: item["schedule_id"] for item in repo.list_occurrences(room)}
+    assert actual == {"2026-11-04": initial["id"], "2026-11-11": revision["id"], "2026-11-25": revision["id"]}
+
+
 def test_scheduled_restart_resumes_same_job_and_marks_gap_no_data(classroom, tmp_path):
     url = "rtsp://127.0.0.1:8554/classroom"
     row = occurrence(classroom(url), "09:00", "09:55")

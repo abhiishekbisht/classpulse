@@ -1,7 +1,7 @@
 """Automatic lecture start, presence/departure intelligence, and scheduled classroom feed monitor."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -861,6 +861,7 @@ class ScheduledLectureMonitor:
         self.active_occurrence_id: str | None = None
         self.active_session_id: str | None = None
         self._materialized_minute: datetime | None = None
+        self._maintenance_day: date | None = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -903,9 +904,11 @@ class ScheduledLectureMonitor:
             return
 
         self._recover_expired(now)
+        from .classroom_timetable import TimetableRepository
+
+        closed = TimetableRepository.closed_dates()
         minute = now.replace(second=0, microsecond=0)
         if self._materialized_minute != minute:
-            from .classroom_timetable import TimetableRepository
             TimetableRepository().materialize_due_recurring(now)
             self._materialized_minute = minute
         with Session(self.engine) as db:
@@ -917,7 +920,7 @@ class ScheduledLectureMonitor:
                 .order_by(LectureOccurrence.scheduled_start_at, LectureOccurrence.id)
             ).all()
             for occurrence, room in due:
-                if not room.camera_stream_url:
+                if not room.camera_stream_url or occurrence.occurrence_date in closed:
                     continue
                 occ_id = str(occurrence.id)
                 job_id = uuid.uuid5(uuid.NAMESPACE_URL, f"classpulse/scheduled-monitoring/{occ_id}")
@@ -940,6 +943,30 @@ class ScheduledLectureMonitor:
                 self.active_occurrence_id = occ_id
                 self.active_session_id = job_id.hex
                 return
+        self._idle_retention(now)
+
+    def _idle_retention(self, now: datetime) -> None:
+        mode = os.getenv("CLASSPULSE_AUTO_RETENTION", "").strip().lower()
+        if mode not in {"preview", "apply"} or self._maintenance_day == now.date():
+            return
+        from .data_management import retention_cleanup
+        from .models import SecurityAuditLog
+
+        actor = f"scheduled-retention-{mode}"
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        with Session(self.engine) as db:
+            previous = db.scalar(select(SecurityAuditLog.id).where(
+                SecurityAuditLog.actor_admin_id == actor, SecurityAuditLog.action == "retention_cleanup",
+                SecurityAuditLog.created_at >= day_start,
+            ).limit(1))
+        if previous is None:
+            retention_cleanup(
+                root=self.live_feed.root, dry_run=mode == "preview", actor_id=actor,
+                observation_days=int(os.getenv("CLASSPULSE_RETENTION_OBSERVATION_DAYS", "30")),
+                artifact_days=int(os.getenv("CLASSPULSE_RETENTION_TEMP_DAYS", "90")),
+                audit_preview=mode == "preview",
+            )
+        self._maintenance_day = now.date()
 
     def _recover_expired(self, now: datetime) -> None:
         from .report_completion import complete_analysis_report

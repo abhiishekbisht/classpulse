@@ -1,9 +1,10 @@
 """A bounded latest-frame channel, independent from durable observations."""
 import base64
+from collections import deque
 import threading
 import time
 import cv2
-from .presence import ObservationRow
+from .presence import ObservationRow, SUPPORTED, State, observation_state
 
 def partition_detections(detections, sticky_track_id=None, *, observation=None):
     """Select at most one primary detection (confirmed teacher first, else highest candidate) with temporal continuity."""
@@ -71,25 +72,47 @@ class PreviewChannel:
         self.started = time.perf_counter()
         self.count, self.render_seconds = 0, 0.0
         self.evidence: list[ObservationRow] = []
+        self.evidence_landmarks: dict[float, ObservationRow] = {}
+        self.evidence_transitions: deque[ObservationRow] = deque(maxlen=10)
+        self._capture_points: list[float] = []
+        self._previous_state: State | None = None
         self.dropped_frames = 0
         self.pending = None
+        self.pending_evidence = None
         self.stopping = False
         self.renderer = threading.Thread(target=self._render_loop, daemon=True)
         self.renderer.start()
 
+    def set_evidence_window(self, duration: float, offset: float, policy: dict[str, float]) -> None:
+        self._capture_points = sorted({value - offset for value in (
+            0., min(duration, policy["arrival_grace_seconds"]),
+            min(duration, policy["arrival_window_seconds"]), duration,
+        ) if value >= offset})
+
     def publish(self, packet, observation, duration):
         from dataclasses import replace
-        # The renderer owns this pixel copy; inference can immediately reuse its buffer.
-        packet = replace(packet, image=packet.image.copy())
         with self.condition:
-            if self.pending is not None:
+            points = tuple(point for point in self._capture_points if packet.timestamp >= point)
+            if points:
+                self._capture_points = [point for point in self._capture_points if point not in points]
+            landmarks = tuple(point for point in points if packet.timestamp - point <= 2.)
+            state = observation_state(observation)
+            transition = (self._previous_state not in SUPPORTED and state in SUPPORTED) or (
+                self._previous_state != State.ABSENT and state == State.ABSENT
+            )
+            self._previous_state = state
+            if self.pending is not None and self.pending is not self.pending_evidence:
                 self.dropped_frames += 1
-            self.pending = (packet, observation, duration)
+            # This bounded renderer owns a copy even when the decoder reuses its buffer.
+            self.pending = (replace(packet, image=packet.image.copy()), observation, duration, landmarks, transition)
+            if landmarks or transition:
+                self.pending_evidence = self.pending
             self.condition.notify_all()
 
     def publish_status(self, row):
         with self.condition:
             self.pending = None
+            self._previous_state = State.NO_DATA
             self.sequence += 1
             self.latest = dict(session_id=self.session_id, source_timestamp=row["source_video_seconds"],
                                detections=[], camera_health=row["camera_health"], observation=row["observation"])
@@ -98,10 +121,15 @@ class PreviewChannel:
     def _render_loop(self):
         while True:
             with self.condition:
-                self.condition.wait_for(lambda:self.pending is not None or self.stopping)
-                if self.pending is None and self.stopping:
+                self.condition.wait_for(lambda: self.pending is not None or self.pending_evidence is not None or self.stopping)
+                if self.pending is None and self.pending_evidence is None and self.stopping:
                     return
-                item, self.pending = self.pending, None
+                if self.pending_evidence is not None:
+                    item, self.pending_evidence = self.pending_evidence, None
+                    if item is self.pending:
+                        self.pending = None
+                else:
+                    item, self.pending = self.pending, None
             if item is None:
                 continue
             try:
@@ -110,7 +138,7 @@ class PreviewChannel:
                 import logging
                 logging.getLogger(__name__).exception("Preview rendering failed")
 
-    def _render(self, packet, observation, duration):
+    def _render(self, packet, observation, duration, landmarks, transition):
         start = time.perf_counter()
         canvas = packet.image.copy()
         h, w = canvas.shape[:2]
@@ -157,6 +185,10 @@ class PreviewChannel:
         # Eight representative evidence frames maximum; never stored in PostgreSQL.
         if len(self.evidence)<8 and (not self.evidence or pts-self.evidence[-1]['source_timestamp'] >= max(1,duration/8)):
             self.evidence.append(result)
+        for landmark in landmarks:
+            self.evidence_landmarks[landmark] = result
+        if transition:
+            self.evidence_transitions.append(result)
         with self.condition:
             if self.latest and self.latest.get("source_timestamp", -1) > pts:
                 return
@@ -176,6 +208,13 @@ class PreviewChannel:
             self.stopping = True
             self.condition.notify_all()
         self.renderer.join(timeout=10)
+        with self.condition:
+            if self.latest and self.latest.get("jpeg"):
+                timestamp = self.latest.get("source_timestamp")
+                if isinstance(timestamp, (int, float)):
+                    for point in self._capture_points:
+                        if 0. <= point - timestamp <= 2.:
+                            self.evidence_landmarks[point] = self.latest
 
     def next(self, after):
         with self.condition:

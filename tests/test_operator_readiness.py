@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 from uuid import UUID, uuid4
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -13,6 +14,7 @@ from classpulse.auth import require_admin
 from classpulse.data_management import retention_cleanup
 from classpulse.models import AnalysisSession, SecurityAuditLog
 from classpulse.monitoring_policy import policy_revisions
+from classpulse.punctuality import ScheduledLectureMonitor
 from classpulse.repositories import StudioRepository
 from tests.auth_test_helper import make_test_auth_context
 
@@ -74,3 +76,17 @@ def test_retention_preserves_verified_exports_and_audits_cleanup(tmp_path):
     with Session(repo.engine) as db:
         entry = db.scalar(select(SecurityAuditLog).where(SecurityAuditLog.actor_admin_id == actor))
         assert entry is not None and entry.action == "retention_cleanup"
+
+
+def test_idle_retention_preview_does_not_delete_and_runs_at_most_daily(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr("classpulse.data_management.retention_cleanup", lambda **kwargs: calls.append(kwargs))
+    scheduler = ScheduledLectureMonitor(live_feed=SimpleNamespace(root=tmp_path), webcam=None, monitor=None)
+    now = datetime(2077, 11, 4, 3, tzinfo=timezone.utc)
+    monkeypatch.delenv("CLASSPULSE_AUTO_RETENTION", raising=False)
+    scheduler._idle_retention(now)
+    assert not calls
+    monkeypatch.setenv("CLASSPULSE_AUTO_RETENTION", "preview")
+    scheduler._idle_retention(now)
+    scheduler._idle_retention(now + timedelta(hours=1))
+    assert len(calls) == 1 and calls[0]["dry_run"] is True and calls[0]["audit_preview"] is True

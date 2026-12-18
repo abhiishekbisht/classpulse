@@ -69,3 +69,5 @@ FastAPI serves the Jinja templates and modules in `classpulse/static/js`. The op
 | Limits | The deployment still uses one inference worker. Legacy direct observation endpoints retain a compatibility evaluator. Independent CCTV accuracy, grouped schedule versioning, holiday exceptions, external egress enforcement, and simultaneous camera capacity remain open. |
 
 The audit uses the existing 35-recording benchmark, the authorized Day25 and Mar31 comparison, the SCB5 validation scope documented in the model manifest, and controlled fixtures. The cached replay runs tracking and role inference on the original model predictions. Its wall time excludes neural inference.
+
+The follow-up adds effective-date revisions for recurring slots, configurable institutional closure dates, and audited idle retention. The preview renderer keeps one latest frame and one prioritized evidence frame, including near scheduled deadlines. The deployment still requires authoritative institutional calendar data and an approved retention policy.

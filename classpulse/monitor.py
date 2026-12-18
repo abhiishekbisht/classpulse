@@ -2,6 +2,7 @@
 import json
 import math
 from dataclasses import asdict, replace
+from datetime import datetime
 import re
 import threading
 from pathlib import Path
@@ -193,6 +194,11 @@ class Monitor:
             from .punctuality import LecturePunctualityEngine
 
             p_engine = LecturePunctualityEngine()
+            if channel:
+                scheduled_seconds = (datetime.fromisoformat(lecture_context["scheduled_end_at"])
+                                     - datetime.fromisoformat(lecture_context["scheduled_start_at"])).total_seconds()
+                channel.set_evidence_window(scheduled_seconds, lecture_context["recording_offset_seconds"],
+                                            p_engine.report_policy)
             last_push = -1.0
             last_event = None
 

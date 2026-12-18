@@ -32,6 +32,21 @@ def test_disconnected_preview_does_not_lose_observations():
         assert result['lifecycle']=='COMPLETED'
 
 
+def test_scheduled_evidence_keeps_boundary_frame_and_latest_preview():
+    from classpulse.canonical_reports import DEFAULT_POLICY_SNAPSHOT
+
+    channel = PreviewChannel("scheduled")
+    channel.set_evidence_window(1200., 10., DEFAULT_POLICY_SNAPSHOT)
+    for i, stamp in enumerate((289.8, 290., 290.2, 290.4, 291.)):
+        frame = Frame(i, stamp, np.zeros((80, 120, 3), dtype=np.uint8))
+        channel.publish(frame, dict(seq=i, detections=[], source_video_seconds=stamp,
+                                    observation_state="unknown"), 1190.)
+    channel.finish("COMPLETED")
+    assert channel.evidence_landmarks[290.]["source_timestamp"] == 290.
+    assert channel.latest is not None and channel.latest["source_timestamp"] == 291.
+    assert channel.pending is None and channel.pending_evidence is None
+
+
 def test_stop_closes_session_and_keeps_observations():
     with TemporaryDirectory() as directory:
         session=Session(Path(directory),10,.2,Fusion(SyntheticDetector({})))

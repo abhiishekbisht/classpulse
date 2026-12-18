@@ -140,7 +140,8 @@ function renderSchedules() {
             <td>${escapeHtml(s.subject)}</td>
             <td>${escapeHtml(s.assigned_faculty || "—")}</td>
             <td>${escapeHtml(DAYS[s.day_of_week ?? 0] || "—")}</td>
-            <td class="mono">${escapeHtml(s.start_time)} – ${escapeHtml(s.end_time)}</td>
+            <td class="mono">${escapeHtml(s.start_time)} – ${escapeHtml(s.end_time)}
+              ${s.effective_from ? `<div>From ${escapeHtml(s.effective_from)}</div>` : ""}</td>
             <td><button type="button" class="btn btn-xs btn-danger" data-del-sch="${escapeHtml(s.id)}">Delete</button></td>
           </tr>`
           )
@@ -154,7 +155,7 @@ function renderSchedules() {
       await confirmDialog({
         title: "Delete recurring schedule?",
         description: "This removes the recurring weekly schedule rule from the timetable.",
-        impact: "Future automatic occurrence generation for this rule will stop. Completed historical reports remain preserved.",
+        impact: "An earlier revision can become effective again. Existing occurrences and reports stay in the timetable.",
         confirmLabel: "Delete Schedule",
         danger: true,
         onConfirm: async () => {
@@ -198,6 +199,7 @@ function bindMonitoringPolicy(user) {
   const form = document.getElementById("cp-tt-policy-form");
   const reauth = document.getElementById("cp-tt-policy-reauth");
   const password = document.getElementById("policy-password");
+  const mfa = document.getElementById("policy-mfa");
   button.style.display = "inline-flex";
   button.addEventListener("click", async () => {
     try {
@@ -215,6 +217,7 @@ function bindMonitoringPolicy(user) {
   });
   document.getElementById("cp-tt-policy-close").addEventListener("click", () => {
     password.value = "";
+    mfa.value = "";
     modal.style.display = "none";
   });
   form.addEventListener("submit", async (event) => {
@@ -222,7 +225,7 @@ function bindMonitoringPolicy(user) {
     const submit = form.querySelector('button[type="submit"]');
     submit.disabled = true;
     try {
-      if (reauth.style.display !== "none") await api.reauth(password.value);
+      if (reauth.style.display !== "none") await api.reauth(password.value, mfa.value.trim() || null);
       const body = Object.fromEntries(Array.from(new FormData(form), ([key, value]) => [key, Number(value)]));
       body.presence_criterion /= 100;
       await api.saveMonitoringPolicy(body);
@@ -236,6 +239,7 @@ function bindMonitoringPolicy(user) {
       showToast(err?.message || "Could not save policy.", "error");
     } finally {
       password.value = "";
+      mfa.value = "";
       submit.disabled = false;
     }
   });
@@ -293,10 +297,11 @@ async function boot() {
   const cModal = document.getElementById("cp-tt-create-modal");
   const cForm = document.getElementById("cp-tt-create-form");
   const cErr = document.getElementById("cp-ttc-err");
-  document.getElementById("tt-date").value = isoDate(new Date());
+  document.getElementById("tt-date").value = isoDate(institutionalToday());
   document.getElementById("tt-kind").addEventListener("change", (e) => {
     const rec = e.target.value === "recurring";
     document.getElementById("tt-date-wrap").style.display = rec ? "none" : "grid";
+    document.getElementById("tt-effective-wrap").style.display = rec ? "grid" : "none";
     document.getElementById("tt-day-wrap").style.display = rec ? "grid" : "none";
   });
   document.getElementById("cp-tt-add-btn").addEventListener("click", () => {
@@ -333,7 +338,7 @@ async function boot() {
       assigned_faculty,
       start_time: start,
       end_time: end,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata",
+      timezone: document.getElementById("tt-timezone").value.trim(),
     };
     submitBtn.disabled = true;
     const origLabel = submitBtn.textContent;
@@ -344,6 +349,7 @@ async function boot() {
           ...base,
           schedule_kind: "recurring",
           day_of_week: Number(document.getElementById("tt-day").value),
+          effective_from: document.getElementById("tt-effective").value || null,
         });
       } else {
         await api.createSchedule({

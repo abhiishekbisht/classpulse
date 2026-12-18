@@ -303,6 +303,10 @@ class LiveFeedManager:
             }
             if previous:
                 snapshot = dict(previous, connection_state=self._state.connection_state)
+            if lecture_context and self._punctuality:
+                scheduled_seconds = (datetime.fromisoformat(lecture_context["scheduled_end_at"])
+                                     - datetime.fromisoformat(lecture_context["scheduled_start_at"])).total_seconds()
+                channel.set_evidence_window(scheduled_seconds, self._schedule_offset, self._punctuality.report_policy)
             self._snapshot = snapshot
             try:
                 self._engine.start(device="mps", camera_label=sanitized,
