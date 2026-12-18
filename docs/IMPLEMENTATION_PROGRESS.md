@@ -2,34 +2,33 @@
 
 ## Completed phases
 
-- Documentation setup: recorded the supplied execution instructions and current scope gap in `docs/FINAL_IMPLEMENTATION_PLAN.md`.
-- Checkpoint inspection: verified `09bb8d8` (`docs: record implementation plan and progress`); this checkpoint contains only the two planning documents, and the working tree was clean before this update.
+- Phase 1. Created recovery branch `recovery/pre-canonical-benchmark-bda2872` at `bda2872eba90551918ce68852651906b9023a76d`. Read the official ClassPulse requirements PDF, reviewed the baseline report, and inspected the report export, configuration, live feed, and exact 720 second regression coverage.
+- Verified all 35 historical Hybrid G3 CSVs exist and contain only their header. The baseline report records the earlier runs. Those reports and the evaluation artifacts remain available for comparison.
+- Captured the local baseline. Uvicorn listens on `127.0.0.1:8000` with one worker. On-disk configuration resolves development mode and PostgreSQL `classpulse` on loopback. The running process did not expose `/api/system-info` to the unauthenticated probe (HTTP 404), so its loaded revision and settings were not independently confirmed. The checked-out Studio configuration selects E02 `2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515` and YOLO11n person `0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1`. Hybrid G3 uses 640 px, candidate confidence 0.10, role threshold 0.449, NMS 0.50, MPS and track recovery. Studio supports explicit 5 FPS and its default adaptive preset requests 10 FPS.
 
 ## Pending phases
 
-- Phases 1–4: not defined. The implementation objective, phase descriptions, and acceptance criteria are needed before execution.
-- Phases after 4: not started and outside the initial authorized scope.
+- Phases 2–4. Persist benchmark observations through Studio, establish equivalent configuration, and validate resumable benchmark results.
+- Phases 5–24 remain outside this batch.
 
 ## Modified files
 
-- `docs/FINAL_IMPLEMENTATION_PLAN.md` — created from the execution instructions supplied in this conversation; explicitly records that the implementation objective is missing.
-- `docs/IMPLEMENTATION_PROGRESS.md` — created to track resumable execution.
+- `docs/FINAL_IMPLEMENTATION_PLAN.md` contains the complete attached prompt.
+- `docs/IMPLEMENTATION_PROGRESS.md` records the checkpoint and resume step.
 
 ## Regression results
 
-- No application files changed; no application acceptance tests were run because no objective or acceptance-test list is defined.
-- `git show --stat HEAD` verified that the last checkpoint contains only the two plan documents. No test result is claimed.
+- Confirmed 35 of 35 historical G3 exports have zero observation rows. Phase 1 changed documentation only.
 
 ## Git checkpoints
 
-- Baseline before documentation work: working tree was clean.
-- `09bb8d8` — committed implementation plan and progress tracker; inspected and verified as current `HEAD`.
-- Progress update after checkpoint inspection: pending local commit.
+- Recovery and preimplementation HEAD `bda2872` on `recovery/pre-canonical-benchmark-bda2872`.
+- The commit introducing this Phase 1 entry is the documentation checkpoint.
 
-## Unresolved defects / blockers
+## Unresolved defects
 
-- Implementation scope is unspecified. Existing `docs/TEACHER_INTELLIGENCE_PROGRESS.md` records a completed V2 effort, but does not define the intended new task.
+- The prior benchmark bypasses production persistence, uses different G3 candidate handling and sampling, and reuses results by video checksum alone.
 
 ## Exact next execution step
 
-Obtain the implementation objective, the definitions of Phases 1–4, and their acceptance tests. Then update `docs/FINAL_IMPLEMENTATION_PLAN.md` and resume at Phase 1. Do not rerun completed work.
+Phase 2. Extract the recorded session factory from Monitor.start and route the benchmark through it with validated catalog recordings and PostgreSQL persistence.
