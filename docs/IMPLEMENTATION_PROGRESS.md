@@ -108,3 +108,14 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - **Phase 20 verification:** 7 focused acquisition and upload tests passed. Mar31 and Day25 replay could not re-run through the catalog because the historical recording IDs are absent from the current recording catalog. Cached authorized predictions and existing replay summaries remain preserved for comparison.
 - **Full verification:** 246 passed, 10 subtests passed, 0 failed in 23.92 seconds with the active MediaMTX/FFmpeg RTSP fixture, isolated `_test` PostgreSQL database, and upload reserve set to 1 GiB only for test execution.
 - **Compile/diff verification:** `compileall` and `git diff --check` passed.
+
+## Phase 22–24 completion checkpoint — 2026-12-18
+
+- **Actual 36-file benchmark:** 35 unique recordings completed under Hybrid G3 at 5 requested FPS. The collection's 36th entry, `ouc_low_v2.mp4`, had duplicate bytes to another collection entry and was deduplicated; no extra partial run was fabricated.
+- **Benchmark totals:** 35 completed sessions, 93,816 persisted observations, 35/35 valid JSON/CSV/PDF artifact sets, 0 benchmark failures.
+- **Ground-truth limitation:** No sufficient human-verified teacher-role labels were available. The archive explicitly reports zero verified teacher-role templates and 420 pending annotation tasks. No precision, recall, F1 or accuracy metric is claimed.
+- **D1 30-minute benchmark:** MPS processed 3,600 frames in 89.329 seconds at 41.559 wall-clock FPS with 522.06 MiB peak RSS. CPU processed 240 frames in 9.723 seconds at 25.225 FPS. The paced replay emitted six frames without dropped backpressure frames.
+- **Sustained live acceptance:** An authorized OUC recording was streamed through MediaMTX/FFmpeg for 1,800.306 seconds. Session `57599cdc959e49b78badb4bee302b4c4` completed with report-ready status, 8,768 observations, JSON/CSV/PDF artifacts, MPS inference, 4.87 inferred FPS and 566.19 MiB peak RSS.
+- **Final regression:** 247 passed, 10 subtests passed, 0 failed, 2 warnings.
+- **D1 entry-point repair:** Removed the obsolete `web/` copy, removed the obsolete `server.ledger` patch, and added scoped benchmark-only authentication.
+- **Phase 24 archive:** `artifacts/evaluation/ClassPulse_corrected_evaluation_candidate3_v1.zip`, SHA-256 `6d16aae8090dbb4d297a5a26728036b19dba1b4385c6fef8622d2180c5c9d773`.

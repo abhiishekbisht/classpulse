@@ -92,9 +92,11 @@ def _authorize_generated_lecture(root: Path, recording: dict, mp4_path: Path) ->
 
 def run_benchmark(*, workload_seconds: int = 1800, cpu_seconds: int = 120) -> dict:
     from classpulse import infer, registry, server
+    from classpulse.auth import AuthContext, require_admin
     from classpulse.detection_store import DetectionStore
     from classpulse.detectors import Frame
     from classpulse.ledger import Ledger
+    from classpulse.models import AdminSession, AdminUser
     from classpulse.monitor import Monitor
     from classpulse.occurrences import save_rows
     from classpulse.recordings import RecordingCatalog
@@ -106,7 +108,6 @@ def run_benchmark(*, workload_seconds: int = 1800, cpu_seconds: int = 120) -> di
     with TemporaryDirectory() as tmpdir:
         root = Path(tmpdir).resolve()
         shutil.copytree(REPO_ROOT / "configs", root / "configs")
-        shutil.copytree(REPO_ROOT / "web", root / "web")
         pt_src = REPO_ROOT / "artifacts" / "models" / "trained" / "teacher_yolo11n_E02.pt"
         pt_dst = root / "artifacts" / "models" / "trained" / "teacher_yolo11n_E02.pt"
         pt_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -212,13 +213,34 @@ def run_benchmark(*, workload_seconds: int = 1800, cpu_seconds: int = 120) -> di
             patch.object(server, "ROOT", root),
             patch.object(registry, "ROOT", root),
             patch.object(infer, "ROOT", root),
-            patch.object(server, "ledger", ledger),
             patch.object(server, "monitor", monitor),
             patch.object(server, "MIN_FREE_BYTES", 0),
         ):
             with TestClient(server.app) as client:
-                mps_res = run_http_leg(rec_mps["id"], "D1-BENCH-MPS", "mps")
-                cpu_res = run_http_leg(rec_cpu["id"], "D1-BENCH-CPU", "cpu")
+                user = AdminUser(
+                    id=99999,
+                    admin_id="benchmark-admin",
+                    display_name="Benchmark Admin",
+                    role="super_admin",
+                    password_hash="not-used-in-benchmark",
+                    is_active=True,
+                    must_change_password=False,
+                    mfa_enabled=True,
+                )
+                session = AdminSession(
+                    id="benchmark-session",
+                    admin_user_id=99999,
+                    token_hash="benchmark-hash",
+                    csrf_token="benchmark-csrf",
+                    mfa_verified=True,
+                )
+                ctx = AuthContext(user=user, session=session)
+                server.app.dependency_overrides[require_admin] = lambda: ctx
+                try:
+                    mps_res = run_http_leg(rec_mps["id"], "D1-BENCH-MPS", "mps")
+                    cpu_res = run_http_leg(rec_cpu["id"], "D1-BENCH-CPU", "cpu")
+                finally:
+                    server.app.dependency_overrides.pop(require_admin, None)
 
         # Paced 1.0x backpressure verification over 6 frames (2.5s @ 2 FPS).
         paced_img = np.zeros((96, 160, 3), dtype=np.uint8)
