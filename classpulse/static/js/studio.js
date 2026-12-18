@@ -3,11 +3,7 @@ import { initShell } from "./auth_shell.js";
 import { drawDetectionsOnCanvas, interpolateDetections, isTeacherCandidateDet, partitionDetections } from "./overlay.js";
 import { escapeHtml, formatDuration, showToast, statusBadgeHtml } from "./ui.js";
 
-let sourceMode = window.location.pathname.includes("/live-feed")
-  ? "live_feed"
-  : window.location.pathname.includes("/webcam")
-  ? "webcam"
-  : "upload";
+let sourceMode = window.location.pathname.includes("/live-feed") ? "live_feed" : "upload";
 
 let recordings = [];
 let occurrences = [];
@@ -18,8 +14,6 @@ let currentDetections = [];
 let playbackMode = "original";
 let annotatedReady = false;
 let liveConn = null; // WebSocket or EventSource
-let wcStream = null;
-let wcTimer = null;
 let stickyTrackId = null;
 let rafId = null;
 let annViewMode = "teacher_only";
@@ -299,7 +293,6 @@ function switchSource(mode) {
   });
   document.getElementById("cp-controls-upload").style.display = mode === "upload" ? "grid" : "none";
   document.getElementById("cp-controls-live").style.display = mode === "live_feed" ? "flex" : "none";
-  document.getElementById("cp-controls-webcam").style.display = mode === "webcam" ? "flex" : "none";
   if (mode === "upload") {
     imgEl.style.display = "none";
     if (!selectedRec) {
@@ -364,8 +357,11 @@ async function boot() {
     if (!file) return;
     try {
       const res = await api.uploadRecording(file);
+      let rec = res.recording;
+      if (rec?.id && rec.processing_status !== "validated") {
+        rec = await api.validateRecording(rec.id);
+      }
       await loadMetadata();
-      const rec = res.recording;
       selectRecording(rec);
       showToast(`Uploaded and validated ${rec.original_filename}.`, "success");
     } catch (err) {
@@ -492,70 +488,6 @@ async function boot() {
     } catch (err) {
       showToast(err?.message || "Disconnect failed.", "error");
     }
-  });
-
-  // Webcam controls
-  document.getElementById("cp-wc-connect").addEventListener("click", async () => {
-    try {
-      wcStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      videoEl.srcObject = wcStream;
-      videoEl.style.display = "block";
-      videoEl.play().catch(() => {});
-      document.getElementById("cp-wc-start").disabled = false;
-      document.getElementById("cp-wc-disconnect").disabled = false;
-      const devs = await navigator.mediaDevices.enumerateDevices();
-      const cams = devs.filter((d) => d.kind === "videoinput");
-      document.getElementById("cp-wc-device").innerHTML = cams
-        .map((c, i) => `<option value="${escapeHtml(c.deviceId)}">${escapeHtml(c.label || `Camera ${i + 1}`)}</option>`)
-        .join("");
-      showToast("Webcam connected.", "success");
-    } catch (err) {
-      showToast(err?.message || "Camera permission denied or unavailable.", "error");
-    }
-  });
-  document.getElementById("cp-wc-start").addEventListener("click", async () => {
-    try {
-      const res = await api.startWebcam({ camera_label: "Local Webcam" });
-      sessionId = res.session_id || res.id;
-      document.getElementById("cp-wc-stop").disabled = false;
-      connectStream(sessionId);
-      const cap = document.createElement("canvas");
-      let wcSeq = 0;
-      wcTimer = window.setInterval(() => {
-        if (!wcStream || !sessionId || videoEl.videoWidth <= 0) return;
-        cap.width = videoEl.videoWidth;
-        cap.height = videoEl.videoHeight;
-        cap.getContext("2d").drawImage(videoEl, 0, 0);
-        cap.toBlob((blob) => {
-          if (blob) api.sendWebcamFrame(sessionId, ++wcSeq, Date.now() / 1000, blob).catch(() => {});
-        }, "image/jpeg", 0.75);
-      }, 200);
-    } catch (err) {
-      showToast(err?.message || "Failed to start webcam detection.", "error");
-    }
-  });
-  document.getElementById("cp-wc-stop").addEventListener("click", async () => {
-    window.clearInterval(wcTimer);
-    try {
-      await api.stopWebcam(sessionId);
-      closeLiveConn();
-      enableExports(sessionId);
-      document.getElementById("cp-wc-stop").disabled = true;
-    } catch (err) {
-      showToast(err?.message || "Stop failed.", "error");
-    }
-  });
-  document.getElementById("cp-wc-disconnect").addEventListener("click", () => {
-    window.clearInterval(wcTimer);
-    closeLiveConn();
-    wcStream?.getTracks().forEach((t) => t.stop());
-    wcStream = null;
-    videoEl.srcObject = null;
-    videoEl.style.display = "none";
-    clearOverlay();
-    document.getElementById("cp-wc-start").disabled = true;
-    document.getElementById("cp-wc-stop").disabled = true;
-    document.getElementById("cp-wc-disconnect").disabled = true;
   });
 
   document.getElementById("cp-ann-view")?.addEventListener("change", (e) => {

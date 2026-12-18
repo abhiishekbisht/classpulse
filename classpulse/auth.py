@@ -328,14 +328,20 @@ class AuthContext:
 
     @property
     def needs_mfa_setup(self) -> bool:
+        if is_evaluation_mode_enabled():
+            return False
         return self.user.role == "super_admin" and not self.user.mfa_enabled
 
     @property
     def needs_mfa_verify(self) -> bool:
+        if is_evaluation_mode_enabled():
+            return False
         return (self.user.mfa_enabled or self.user.role == "super_admin") and not self.session.mfa_verified
 
     @property
     def needs_password_change(self) -> bool:
+        if is_evaluation_mode_enabled():
+            return False
         return bool(self.user.must_change_password)
 
     @property
@@ -343,7 +349,16 @@ class AuthContext:
         return not self.needs_mfa_setup and not self.needs_mfa_verify and not self.needs_password_change
 
 
+def is_evaluation_mode_enabled() -> bool:
+    return (
+        os.environ.get("CLASSPULSE_EVALUATION_MODE", "0").strip() == "1"
+        and os.environ.get("CLASSPULSE_ENV", "development").lower() != "production"
+    )
+
+
 def is_demo_mode_enabled() -> bool:
+    if is_evaluation_mode_enabled():
+        return False
     return (
         os.environ.get("CLASSPULSE_DEMO_MODE", "0").strip() == "1"
         and os.environ.get("CLASSPULSE_ENV", "development").lower() != "production"
@@ -402,6 +417,8 @@ def resolve_auth_context(
     if is_demo_mode_enabled():
         validate_demo_loopback_request(request)
         return make_demo_auth_context()
+    if is_evaluation_mode_enabled():
+        validate_demo_loopback_request(request)
     if not session_cookie:
         raise HTTPException(401, "Authentication required.")
     token_hash = _hash_token(session_cookie)
@@ -493,3 +510,29 @@ def serialize_user(user: AdminUser) -> dict:
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
         "created_at": user.created_at.isoformat() if user.created_at else None,
     }
+
+
+def seed_evaluation_accounts() -> None:
+    """Idempotently seed preconfigured evaluation accounts ONLY in evaluation mode."""
+    if not is_evaluation_mode_enabled():
+        return
+    eval_accounts = (
+        ("admin", "admin123", "Administrator", "admin"),
+        ("superadmin", "superadmin123", "Super Administrator", "super_admin"),
+    )
+    with session_scope() as db:
+        for admin_id, raw_pw, display_name, role in eval_accounts:
+            existing = db.scalar(select(AdminUser).where(AdminUser.admin_id == admin_id))
+            if existing is None:
+                db.add(
+                    AdminUser(
+                        admin_id=admin_id,
+                        display_name=display_name,
+                        role=role,
+                        password_hash=hash_password(raw_pw),
+                        is_active=True,
+                        must_change_password=False,
+                        mfa_enabled=False,
+                    )
+                )
+        db.commit()

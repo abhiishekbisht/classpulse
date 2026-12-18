@@ -21,6 +21,7 @@ from ..auth import (
     encrypt_mfa_secret,
     generate_recovery_codes,
     hash_password,
+    is_evaluation_mode_enabled,
     record_audit,
     record_login_failure,
     require_admin,
@@ -34,6 +35,7 @@ from ..auth import (
     set_session_cookies,
     utcnow,
     validate_admin_id,
+    validate_demo_loopback_request,
     validate_password_strength,
     verify_password,
     verify_totp_or_recovery,
@@ -68,7 +70,7 @@ class AdminCreateRequest(BaseModel):
     admin_id: str = Field(min_length=3, max_length=64)
     display_name: str = Field(min_length=1, max_length=120)
     role: str = Field(default="admin", pattern="^(admin|super_admin)$")
-    temporary_password: str = Field(min_length=15, max_length=128)
+    temporary_password: str = Field(min_length=8, max_length=128)
 
 
 class AdminUpdateRequest(BaseModel):
@@ -78,7 +80,7 @@ class AdminUpdateRequest(BaseModel):
 
 
 class AdminResetPasswordRequest(BaseModel):
-    temporary_password: str = Field(min_length=15, max_length=128)
+    temporary_password: str = Field(min_length=8, max_length=128)
 
 
 @router.get("/api/auth/csrf")
@@ -96,7 +98,7 @@ def get_csrf_token(
         path="/",
         max_age=8 * 3600,
     )
-    return {"csrf_token": token}
+    return {"csrf_token": token, "evaluation_mode": is_evaluation_mode_enabled()}
 
 
 @router.post("/api/auth/login")
@@ -107,6 +109,8 @@ def login(
     csrf_cookie: str | None = Cookie(default=None, alias=CSRF_COOKIE_NAME),
     csrf_header: str | None = Header(default=None, alias="X-CSRF-Token"),
 ):
+    if is_evaluation_mode_enabled():
+        validate_demo_loopback_request(request)
     if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
         raise HTTPException(403, "Invalid or missing CSRF token.")
 
@@ -143,7 +147,7 @@ def login(
 
         clear_login_failures(db, rate_key)
         user.last_login_at = utcnow()
-        needs_mfa = bool(user.mfa_enabled or user.role == "super_admin")
+        needs_mfa = False if is_evaluation_mode_enabled() else bool(user.mfa_enabled or user.role == "super_admin")
         sess, raw_token = create_admin_session(
             db,
             user,
@@ -198,6 +202,7 @@ def logout(
 def get_me(auth: AuthContext = Depends(resolve_auth_context)):
     return {
         "demo_mode": auth.user.role == "demo",
+        "evaluation_mode": is_evaluation_mode_enabled(),
         "user": serialize_user(auth.user),
         "csrf_token": auth.session.csrf_token,
         "needs_mfa_setup": auth.needs_mfa_setup,
@@ -382,7 +387,8 @@ def create_admin_user(
     require_recent_auth(auth)
     try:
         admin_id = validate_admin_id(payload.admin_id)
-        validate_password_strength(payload.temporary_password, admin_id)
+        if not is_evaluation_mode_enabled():
+            validate_password_strength(payload.temporary_password, admin_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -394,7 +400,7 @@ def create_admin_user(
             display_name=payload.display_name.strip(),
             role=payload.role,
             password_hash=hash_password(payload.temporary_password),
-            must_change_password=True,
+            must_change_password=not is_evaluation_mode_enabled(),
             is_active=True,
             mfa_enabled=False,
         )
@@ -482,11 +488,12 @@ def reset_admin_password(
         if not user:
             raise HTTPException(404, "Administrator not found.")
         try:
-            validate_password_strength(payload.temporary_password, user.admin_id)
+            if not is_evaluation_mode_enabled():
+                validate_password_strength(payload.temporary_password, user.admin_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         user.password_hash = hash_password(payload.temporary_password)
-        user.must_change_password = True
+        user.must_change_password = not is_evaluation_mode_enabled()
         user.updated_at = utcnow()
         revoked = revoke_user_sessions(db, user.id)
         record_audit(

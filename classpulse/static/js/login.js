@@ -7,6 +7,7 @@ const returnUrl = sanitizeReturnUrl(params.get("next"));
 
 let state = {
   user: null,
+  evaluationMode: root?.dataset?.evalMode === "1",
   needsMfaSetup: false,
   needsMfaVerify: false,
   needsPasswordChange: false,
@@ -33,9 +34,10 @@ async function init() {
 
 function applyPayload(data) {
   state.user = data?.user || null;
-  state.needsMfaSetup = Boolean(data?.needs_mfa_setup);
-  state.needsMfaVerify = Boolean(data?.needs_mfa_verify);
-  state.needsPasswordChange = Boolean(data?.needs_password_change);
+  if (data?.evaluation_mode !== undefined) state.evaluationMode = Boolean(data.evaluation_mode);
+  state.needsMfaSetup = state.evaluationMode ? false : Boolean(data?.needs_mfa_setup);
+  state.needsMfaVerify = state.evaluationMode ? false : Boolean(data?.needs_mfa_verify);
+  state.needsPasswordChange = state.evaluationMode ? false : Boolean(data?.needs_password_change);
 }
 
 async function render() {
@@ -191,24 +193,46 @@ async function render() {
   root.innerHTML = `
     <form id="cp-login-form" style="display:grid;gap:14px;">
       <div>
+        ${state.evaluationMode ? `<span class="badge badge-accent" style="margin-bottom:8px;">Local Evaluation Environment</span>` : ""}
         <h1 style="margin:0 0 4px;font-size:1.15rem;">Sign in</h1>
-        <p style="margin:0;font-size:0.85rem;color:var(--muted);">Administrator credentials are required to access ClassPulse.</p>
+        <p style="margin:0;font-size:0.85rem;color:var(--muted);">Classroom intelligence &amp; punctuality monitoring.</p>
       </div>
       ${state.error ? `<div class="notice-banner notice-banner--error" role="alert"><span>${escapeHtml(state.error)}</span></div>` : ""}
       <div class="form-field">
         <label for="login-admin-id">Administrator ID</label>
-        <input id="login-admin-id" name="admin_id" type="text" autocomplete="username" placeholder="e.g. superadmin" required />
+        <input id="login-admin-id" name="admin_id" type="text" autocomplete="username" placeholder="${state.evaluationMode ? "admin or superadmin" : "e.g. superadmin"}" required />
       </div>
       <div class="form-field">
         <label for="login-password">Password</label>
         <div style="position:relative;display:flex;align-items:center;">
-          <input id="login-password" name="password" type="password" autocomplete="current-password" style="padding-right:48px;width:100%;" required />
+          <input id="login-password" name="password" type="password" autocomplete="current-password" style="padding-right:54px;width:100%;" required />
           <button type="button" id="cp-toggle-pw" class="btn-icon" aria-label="Show password" style="position:absolute;right:8px;font-size:0.75rem;">Show</button>
         </div>
       </div>
       <button type="submit" class="btn btn-primary" id="cp-login-submit" style="width:100%;">Sign in</button>
     </form>
+    ${state.evaluationMode ? `
+      <div id="cp-eval-creds" style="margin-top:16px;padding:12px;background:var(--bg-inset);border:1px solid var(--border);border-radius:var(--radius-md);display:grid;gap:10px;font-size:0.82rem;">
+        <div style="font-weight:600;color:var(--text);">Evaluation Access Credentials</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div><strong>Administrator:</strong> <span class="mono">admin</span> / <span class="mono">admin123</span></div>
+          <button type="button" class="btn btn-xs btn-ghost" data-fill-user="admin" data-fill-pw="admin123">Fill</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div><strong>Super Admin:</strong> <span class="mono">superadmin</span> / <span class="mono">superadmin123</span></div>
+          <button type="button" class="btn btn-xs btn-ghost" data-fill-user="superadmin" data-fill-pw="superadmin123">Fill</button>
+        </div>
+      </div>
+    ` : ""}
   `;
+
+  root.querySelectorAll("[data-fill-user]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById("login-admin-id").value = btn.dataset.fillUser || "";
+      document.getElementById("login-password").value = btn.dataset.fillPw || "";
+      document.getElementById("login-admin-id").focus();
+    });
+  });
 
   const pwInput = document.getElementById("login-password");
   const toggleBtn = document.getElementById("cp-toggle-pw");

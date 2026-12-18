@@ -81,9 +81,13 @@ def _model_health():
 
 
 def _verify_demo_loopback_bind() -> None:
-    if not is_demo_mode_enabled():
+    import os, sys
+    from .auth import is_evaluation_mode_enabled
+    eval_raw = os.environ.get("CLASSPULSE_EVALUATION_MODE", "0").strip() == "1"
+    if eval_raw and os.environ.get("CLASSPULSE_ENV", "development").lower() == "production":
+        raise RuntimeError("CLASSPULSE_EVALUATION_MODE cannot be enabled in production.")
+    if not is_demo_mode_enabled() and not is_evaluation_mode_enabled():
         return
-    import sys
     for i, arg in enumerate(sys.argv):
         host = None
         if arg == "--host" and i + 1 < len(sys.argv):
@@ -91,7 +95,8 @@ def _verify_demo_loopback_bind() -> None:
         elif arg.startswith("--host="):
             host = arg.split("=", 1)[1]
         if host and host.strip().lower() not in {"127.0.0.1", "localhost", "::1", "[::1]"}:
-            raise RuntimeError(f"CLASSPULSE_DEMO_MODE refuses non-loopback host binding: {host}")
+            mode_name = "CLASSPULSE_EVALUATION_MODE" if is_evaluation_mode_enabled() else "CLASSPULSE_DEMO_MODE"
+            raise RuntimeError(f"{mode_name} refuses non-loopback host binding: {host}")
 
 
 @asynccontextmanager
@@ -110,6 +115,8 @@ async def lifespan(app):
                     conn.exec_driver_sql("SELECT 1")
             except Exception as exc:
                 raise RuntimeError(db_error(exc)) from exc
+            from .auth import seed_evaluation_accounts
+            seed_evaluation_accounts()
             scheduled_monitor.start()
             yield
         finally:

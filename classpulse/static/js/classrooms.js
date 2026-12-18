@@ -85,9 +85,13 @@ function renderTable() {
             <td>${escapeHtml(r.department || "—")}</td>
             <td>
               <div>${escapeHtml(r.camera_label || "—")}</div>
-              <div class="mono" style="font-size:0.75rem;color:var(--muted);">${escapeHtml(r.masked_stream_url || r.camera_stream_url || "No RTSP URL")}</div>
+              <div class="mono" style="font-size:0.75rem;color:var(--muted);">${escapeHtml(r.camera_stream_url || "Recorded footage only (no RTSP URL)")}</div>
             </td>
-            <td>${statusBadgeHtml(r.calibration?.calibrated ? "calibrated" : "pending", r.calibration?.calibrated ? "Calibrated" : "Uncalibrated")}</td>
+            <td>${(() => {
+              const st = r.calibration_status || (r.calibrated || r.calibration?.calibrated ? "calibrated" : "uncalibrated");
+              const lbl = st === "calibrated" ? "Calibrated" : st === "partially_calibrated" ? "Partially Calibrated" : "Uncalibrated";
+              return statusBadgeHtml(st === "calibrated" ? "calibrated" : st === "partially_calibrated" ? "temporarily_uncertain" : "pending", lbl);
+            })()}</td>
             <td>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-xs btn-primary" data-cal="${escapeHtml(r.id)}">Calibrate</button>

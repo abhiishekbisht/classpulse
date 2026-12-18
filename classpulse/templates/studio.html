@@ -19,10 +19,6 @@
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
         <div><strong>Live feed</strong><span>RTSP stream</span></div>
       </button>
-      <button type="button" class="source-tab" data-source="webcam" role="tab" aria-selected="false">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-        <div><strong>Webcam</strong><span>Local camera</span></div>
-      </button>
     </div>
   </div>
 
@@ -111,18 +107,6 @@
           <button type="button" class="btn btn-sm btn-primary" id="cp-lf-start" disabled>Start detection</button>
           <button type="button" class="btn btn-sm btn-danger" id="cp-lf-stop" disabled>Stop</button>
           <button type="button" class="btn btn-sm btn-ghost" id="cp-lf-disconnect" disabled>Disconnect</button>
-        </div>
-      </div>
-
-      <div id="cp-controls-webcam" style="display:none;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;min-width:0;">
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;">
-          <select id="cp-wc-device" style="min-width:0;max-width:100%;"><option value="">Default camera</option></select>
-          <button type="button" class="btn btn-sm" id="cp-wc-connect">Connect camera</button>
-        </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm btn-primary" id="cp-wc-start" disabled>Start detection</button>
-          <button type="button" class="btn btn-sm btn-danger" id="cp-wc-stop" disabled>Stop</button>
-          <button type="button" class="btn btn-sm btn-ghost" id="cp-wc-disconnect" disabled>Disconnect</button>
         </div>
       </div>
       <div id="cp-studio-timeline" class="timeline-bar" style="display:none;padding:10px 0 0;border-top:1px solid var(--border-subtle);">

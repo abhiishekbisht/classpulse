@@ -47,15 +47,31 @@ def _occurrence_bounds(occ_date: date, start_hhmm: str, end_hhmm: str, tz_name: 
     return local_start.astimezone(timezone.utc), local_end.astimezone(timezone.utc)
 
 
+def _calibration_status(cal_json: dict[str, Any] | None) -> tuple[bool, str]:
+    if not isinstance(cal_json, dict) or not cal_json:
+        return False, "uncalibrated"
+    try:
+        cal = CameraCalibration.from_dict(cal_json)
+    except (ValueError, TypeError, KeyError):
+        return False, "uncalibrated"
+    if cal.teaching_zone:
+        return True, "calibrated"
+    return False, "partially_calibrated"
+
+
 def _classroom_dict(row: Classroom) -> dict[str, Any]:
+    calibrated, cal_status = _calibration_status(row.calibration_json)
     return {
         "id": str(row.id),
         "room_code": row.room_code,
         "department": row.department,
         "camera_label": row.camera_label,
         "camera_stream_url": sanitize_stream_url(row.camera_stream_url or "") if row.camera_stream_url else None,
+        "has_live_camera": bool(row.camera_stream_url),
         "camera_credential_ref": row.camera_credential_ref,
         "calibration": row.calibration_json,
+        "calibrated": calibrated,
+        "calibration_status": cal_status,
         "calibration_updated_at": row.calibration_updated_at.isoformat() if row.calibration_updated_at else None,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }

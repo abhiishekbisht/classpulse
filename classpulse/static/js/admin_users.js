@@ -6,6 +6,7 @@ let users = [];
 let auditLogs = [];
 let activeTab = "accounts";
 let currentUser = null;
+let evaluationMode = false;
 
 async function ensureRecentAuth(fn) {
   try {
@@ -60,7 +61,7 @@ function render() {
     content.innerHTML = `
       <table class="data-table">
         <thead>
-          <tr><th>Admin ID</th><th>Display Name</th><th>Role</th><th>Status</th><th>MFA</th><th>Last Login</th><th>Actions</th></tr>
+          <tr><th>Admin ID</th><th>Display Name</th><th>Role</th><th>Status</th>${evaluationMode ? "" : "<th>MFA</th>"}<th>Last Login</th><th>Actions</th></tr>
         </thead>
         <tbody>
           ${users
@@ -72,16 +73,16 @@ function render() {
               <td><span class="badge ${u.role === "super_admin" ? "badge-accent" : ""}">${escapeHtml(u.role)}</span></td>
               <td>
                 <span class="badge ${u.is_active ? "badge-success" : "badge-danger"}">${u.is_active ? "Active" : "Disabled"}</span>
-                ${u.must_change_password ? `<span class="badge badge-warning" style="margin-left:6px;">Temp PW</span>` : ""}
+                ${!evaluationMode && u.must_change_password ? `<span class="badge badge-warning" style="margin-left:6px;">Temp PW</span>` : ""}
               </td>
-              <td><span class="badge ${u.mfa_enabled ? "badge-success" : ""}">${u.mfa_enabled ? "Enabled" : "Not enrolled"}</span></td>
+              ${evaluationMode ? "" : `<td><span class="badge ${u.mfa_enabled ? "badge-success" : ""}">${u.mfa_enabled ? "Enabled" : "Not enrolled"}</span></td>`}
               <td class="mono" style="font-size:0.8rem;">${u.last_login_at ? escapeHtml(formatDateTime(u.last_login_at)) : "Never"}</td>
               <td>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-xs btn-ghost" data-act="edit" data-id="${u.id}">Edit</button>
-                  <button type="button" class="btn btn-xs btn-ghost" data-act="reset" data-id="${u.id}">Reset PW</button>
-                  <button type="button" class="btn btn-xs btn-ghost" data-act="revoke" data-id="${u.id}">Revoke</button>
-                  <button type="button" class="btn btn-xs ${u.is_active ? "btn-danger" : "btn-primary"}" data-act="toggle" data-id="${u.id}">${u.is_active ? "Disable" : "Enable"}</button>
+                  <button type="button" class="btn btn-xs btn-ghost" data-act="edit" data-id="${escapeHtml(u.id)}">Edit</button>
+                  <button type="button" class="btn btn-xs btn-ghost" data-act="reset" data-id="${escapeHtml(u.id)}">Reset PW</button>
+                  <button type="button" class="btn btn-xs btn-ghost" data-act="revoke" data-id="${escapeHtml(u.id)}">Revoke</button>
+                  <button type="button" class="btn btn-xs ${u.is_active ? "btn-danger" : "btn-primary"}" data-act="toggle" data-id="${escapeHtml(u.id)}">${u.is_active ? "Disable" : "Enable"}</button>
                 </div>
               </td>
             </tr>`
@@ -91,7 +92,7 @@ function render() {
       </table>
     `;
     content.querySelectorAll("[data-act]").forEach((btn) => {
-      btn.addEventListener("click", () => handleRowAction(btn.dataset.act, Number(btn.dataset.id)));
+      btn.addEventListener("click", () => handleRowAction(btn.dataset.act, btn.dataset.id));
     });
   } else {
     content.innerHTML = `
@@ -120,7 +121,7 @@ function render() {
 }
 
 async function handleRowAction(act, id) {
-  const target = users.find((u) => u.id === id);
+  const target = users.find((u) => String(u.id) === String(id));
   if (!target) return;
   if (act === "edit") {
     await promptDialog({
@@ -135,14 +136,15 @@ async function handleRowAction(act, id) {
       },
     });
   } else if (act === "reset") {
+    const minLen = evaluationMode ? 8 : 15;
     await promptDialog({
       title: `Reset password for ${target.admin_id}`,
-      description: "Set a new temporary password (15–128 characters). Active sessions will be revoked.",
-      label: "New temporary password",
+      description: `Set a new password (${minLen}–128 characters). Active sessions will be revoked.`,
+      label: "New password",
       type: "password",
       confirmLabel: "Reset Password",
       onSubmit: async (pw) => {
-        if (pw.length < 15) throw new Error("Temporary password must be at least 15 characters.");
+        if (pw.length < minLen) throw new Error(`Password must be at least ${minLen} characters.`);
         await ensureRecentAuth(() => api.resetAdminPassword(target.id, pw));
         showToast(`Password reset for ${target.admin_id}.`, "success");
         await loadData();
@@ -181,6 +183,16 @@ async function handleRowAction(act, id) {
 async function boot() {
   currentUser = await initShell();
   if (!currentUser) return;
+  try {
+    const me = await api.me();
+    evaluationMode = Boolean(me?.evaluation_mode);
+  } catch {
+    evaluationMode = false;
+  }
+  const pwLbl = document.getElementById("cp-ca-pw-label");
+  if (pwLbl) {
+    pwLbl.textContent = evaluationMode ? "Password (min 8 characters)" : "Temporary Password (min 15 characters)";
+  }
 
   document.getElementById("cp-tab-accounts").addEventListener("click", () => {
     activeTab = "accounts";
@@ -207,8 +219,9 @@ async function boot() {
     const display_name = document.getElementById("new-display-name").value.trim();
     const role = document.getElementById("new-role").value;
     const temporary_password = document.getElementById("new-temp-pw").value;
-    if (temporary_password.length < 15) {
-      errEl.textContent = "Temporary password must be at least 15 characters.";
+    const minLen = evaluationMode ? 8 : 15;
+    if (temporary_password.length < minLen) {
+      errEl.textContent = `Password must be at least ${minLen} characters.`;
       errEl.style.display = "flex";
       return;
     }

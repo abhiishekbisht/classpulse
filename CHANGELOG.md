@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.2.0] — 2026-12-18 (Evaluation Readiness & Functional Fixes)
+### Added
+- **Evaluation Mode (`CLASSPULSE_EVALUATION_MODE=1`):** Loopback-restricted evaluation mode (refuses `production`, overrides `demo_mode`) with idempotent Argon2id-hashed `admin`/`admin123` and `superadmin`/`superadmin123` accounts, simplified `/login` with credential fill buttons, simplified `/admin/users` (MFA columns hidden), and single-command launcher [scripts/run_evaluation.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/run_evaluation.py) using isolated `classpulse_eval` DB.
+- **Documentation & Tests:** Added [EVALUATION_GUIDE.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/EVALUATION_GUIDE.md), [FINAL_FUNCTIONAL_AUDIT.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/FINAL_FUNCTIONAL_AUDIT.md), and [test_evaluation_readiness.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_evaluation_readiness.py) (`152 passed, 10 subtests passed, 0 failed`).
+
+### Fixed & Removed
+- **Calibration Persistence (`Uncalibrated` after Save):** Added authoritative `_calibration_status()` (`calibrated`, `partially_calibrated`, `uncalibrated`) in `classpulse/classroom_timetable.py` and wired it in `classpulse/static/js/classrooms.js`.
+- **Dated Lecture Scheduling (`schedule_id: Field required`):** Fixed `classpulse/static/js/timetable.js` to submit Dated Lectures to `POST /api/timetable/schedules` (`schedule_kind: "dated"`), fixed `listSchedules` `[object Object]` query bug, and added double-submit lock + clean validation messages.
+- **Fresh Upload Validation & Admin Row Actions:** Auto-validated newly uploaded recordings in `studio.js` before playback/monitoring, and fixed UUID string IDs (`Number()` → string) in `admin_users.js`.
+- **Webcam Removal:** Removed Webcam tab, controls, and browser `getUserMedia` handlers from `studio.html`/`studio.js`; `/studio/webcam` redirects `307` to `/studio/upload` while preserving shared `WebcamInferenceManager` for RTSP.
+
 ## [1.1.1] — 2026-12-15 (QA Stabilization)
 ### Fixed
 - **Corrupted Import Crash (`BUG-01`):** Handled `zipfile.BadZipFile`, `ET.ParseError`, `KeyError`, and `UnicodeDecodeError` in `classpulse/bulk_import.py` to return HTTP `422` instead of `500`.

@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from ..auth import is_demo_mode_enabled
+from ..auth import is_demo_mode_enabled, is_evaluation_mode_enabled
 
 router = APIRouter()
 
@@ -28,7 +28,7 @@ def index():
 def login_page(request: Request):
     if is_demo_mode_enabled():
         return RedirectResponse("/studio", status_code=307)
-    return _TEMPLATES.TemplateResponse(request, "login.html", {"active_nav": "", "demo_mode": False})
+    return _TEMPLATES.TemplateResponse(request, "login.html", {"active_nav": "", "demo_mode": False, "evaluation_mode": is_evaluation_mode_enabled()})
 
 
 @router.get("/admin/users")
@@ -41,9 +41,13 @@ def admin_users_page(request: Request):
 @router.get("/studio")
 @router.get("/studio/upload")
 @router.get("/studio/live-feed")
-@router.get("/studio/webcam")
 def studio_page(request: Request):
     return _TEMPLATES.TemplateResponse(request, "studio.html", {"active_nav": "studio", "demo_mode": is_demo_mode_enabled()})
+
+
+@router.get("/studio/webcam")
+def studio_webcam_redirect():
+    return RedirectResponse("/studio/upload", status_code=307)
 
 
 @router.get("/classrooms")

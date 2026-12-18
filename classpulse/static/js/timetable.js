@@ -43,7 +43,7 @@ async function loadData() {
     const [clsRes, occRes, schRes] = await Promise.all([
       api.listClassrooms(),
       api.listOccurrences(roomId ? { classroom_id: roomId } : {}),
-      api.listSchedules(roomId ? { classroom_id: roomId } : {}),
+      api.listSchedules(roomId || ""),
     ]);
     classrooms = clsRes.classrooms || [];
     occurrences = occRes.occurrences || [];
@@ -249,22 +249,36 @@ async function boot() {
   cForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     cErr.style.display = "none";
+    const submitBtn = document.getElementById("cp-ttc-submit");
+    if (submitBtn.disabled) return;
+    const classroom_id = document.getElementById("tt-room").value;
+    const subject = document.getElementById("tt-subj").value.trim();
+    const assigned_faculty = document.getElementById("tt-fac").value.trim();
     const kind = document.getElementById("tt-kind").value;
     const start = document.getElementById("tt-start").value;
     const end = document.getElementById("tt-end").value;
-    if (end <= start) {
-      cErr.textContent = "End time must be after start time.";
+    const schedDate = document.getElementById("tt-date").value;
+
+    const showErr = (msg) => {
+      cErr.textContent = msg;
       cErr.style.display = "flex";
-      return;
-    }
+    };
+    if (!classroom_id) return showErr("Please select a classroom.");
+    if (!subject || !assigned_faculty) return showErr("Please enter subject and assigned faculty.");
+    if (kind !== "recurring" && !schedDate) return showErr("Please select a lecture date.");
+    if (!start || !end || end <= start) return showErr("Lecture end time must be after the start time.");
+
     const base = {
-      classroom_id: document.getElementById("tt-room").value,
-      subject: document.getElementById("tt-subj").value.trim(),
-      assigned_faculty: document.getElementById("tt-fac").value.trim(),
+      classroom_id,
+      subject,
+      assigned_faculty,
       start_time: start,
       end_time: end,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata",
     };
+    submitBtn.disabled = true;
+    const origLabel = submitBtn.textContent;
+    submitBtn.textContent = "Saving…";
     try {
       if (kind === "recurring") {
         await api.createSchedule({
@@ -273,17 +287,20 @@ async function boot() {
           day_of_week: Number(document.getElementById("tt-day").value),
         });
       } else {
-        await api.createOccurrence({
+        await api.createSchedule({
           ...base,
-          date: document.getElementById("tt-date").value,
+          schedule_kind: "dated",
+          schedule_date: schedDate,
         });
       }
       cModal.style.display = "none";
       showToast("Lecture scheduled.", "success");
       await loadData();
     } catch (err) {
-      cErr.textContent = err?.message || "Failed to schedule lecture.";
-      cErr.style.display = "flex";
+      showErr(err?.message || "Failed to schedule lecture.");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origLabel;
     }
   });
 
