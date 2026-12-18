@@ -639,8 +639,19 @@ def stop_monitor(identifier: str, _auth: AuthContext = Depends(require_admin)):
 
 
 @app.get("/api/sessions")
-def list_sessions(_auth: AuthContext = Depends(require_admin)):
-    return {"sessions": StudioRepository().list_analyses()}
+def list_sessions(
+    limit: int = 200,
+    offset: int = 0,
+    search: str | None = None,
+    _auth: AuthContext = Depends(require_admin),
+):
+    sessions, total = StudioRepository().list_analyses_paged(limit=limit, offset=offset, search=search)
+    return {"sessions": sessions, "total": total, "limit": limit, "offset": offset}
+
+
+@app.post("/api/reports/recover")
+def recover_reports(_auth: AuthContext = Depends(require_admin)):
+    return StudioRepository().recover_historical_reports()
 
 
 @app.get("/api/monitor/{identifier}/detections")

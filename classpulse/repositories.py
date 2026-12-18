@@ -147,9 +147,21 @@ class StudioRepository:
             row = db.scalar(select(AnalysisSession).where(AnalysisSession.id == _sid(session_id)))
             return dict(row.snapshot) if row and row.snapshot else None
 
-    def list_analyses(self, limit: int = 100) -> list[dict]:
+    def list_analyses(self, limit: int = 200, offset: int = 0, search: str | None = None) -> list[dict]:
+        rows, _ = self.list_analyses_paged(limit=limit, offset=offset, search=search)
+        return rows
+
+    def list_analyses_paged(self, limit: int = 200, offset: int = 0, search: str | None = None) -> tuple[list[dict], int]:
+        from sqlalchemy import func
+        limit = max(1, min(int(limit), 1000))
+        offset = max(0, int(offset))
+        term = (search or "").strip()
         with Session(self.engine) as db:
-            rows = list(db.scalars(select(AnalysisSession).order_by(AnalysisSession.created_at.desc()).limit(limit)))
+            stmt = select(AnalysisSession).outerjoin(Recording, AnalysisSession.recording_id == Recording.id)
+            if term:
+                stmt = stmt.where(Recording.original_filename.ilike(f"%{term}%"))
+            total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+            rows = list(db.scalars(stmt.order_by(AnalysisSession.created_at.desc()).offset(offset).limit(limit)))
             rec_ids = {r.recording_id for r in rows if r.recording_id is not None}
             rec_map = {}
             if rec_ids:
@@ -162,11 +174,14 @@ class StudioRepository:
                 out_dir = Path("private-data/outputs") / str(row.id)
                 rep_ready = bool(snap.get("report_ready")) or (out_dir / "report.json").is_file()
                 mp4_ready = bool(snap.get("annotated_mp4_ready")) or (out_dir / "annotated.mp4").is_file()
+                totals = snap.get("totals") or {}
                 out.append(dict(
                     id=str(row.id),
                     recording_id=str(row.recording_id) if row.recording_id else None,
                     recording_filename=(rec.original_filename if rec else snap.get("sanitized_url") or "Live stream"),
                     duration_seconds=(rec.duration_seconds if rec else snap.get("duration")),
+                    present_seconds=totals.get("present"),
+                    presence_ratio=snap.get("presence_ratio"),
                     source_mode=snap.get("source_mode") or "recorded_neural",
                     standalone=bool(snap.get("standalone", row.lecture_occurrence_id is None)),
                     lecture_occurrence_id=str(row.lecture_occurrence_id) if row.lecture_occurrence_id else None,
@@ -180,7 +195,69 @@ class StudioRepository:
                     error_message=row.error_message,
                     created_at=row.created_at.isoformat(),
                 ))
-            return out
+            return out, total
+
+    def recover_historical_reports(self, outputs_root: Path = Path("private-data/outputs")) -> dict[str, int]:
+        """Idempotently index valid completed report.json directories missing from PostgreSQL."""
+        import json
+        recovered = 0
+        already_present = 0
+        skipped = 0
+        if not outputs_root.is_dir():
+            return {"recovered": 0, "already_present": 0, "skipped": 0}
+        with Session(self.engine) as db, db.begin():
+            for child in sorted(outputs_root.iterdir()):
+                if not child.is_dir():
+                    continue
+                rep_path = child / "report.json"
+                if not rep_path.is_file():
+                    continue
+                try:
+                    sid = _sid(child.name)
+                except Exception:
+                    skipped += 1
+                    continue
+                existing = db.scalar(select(AnalysisSession).where(AnalysisSession.id == sid))
+                if existing is not None:
+                    already_present += 1
+                    continue
+                try:
+                    rep = json.loads(rep_path.read_text())
+                except Exception:
+                    skipped += 1
+                    continue
+                rec_info = rep.get("recording") or {}
+                ds = rep.get("detection_summary") or {}
+                dur = rec_info.get("duration")
+                pres = ds.get("observed_role_seconds")
+                ratio = (float(pres) / float(dur)) if (isinstance(dur, (int, float)) and dur > 0 and isinstance(pres, (int, float))) else None
+                snap = {
+                    "session_id": str(sid),
+                    "duration": dur,
+                    "totals": {
+                        "present": pres or 0.0,
+                        "absent": ds.get("absent_seconds") or 0.0,
+                        "unknown": ds.get("unknown_seconds") or 0.0,
+                        "no_data": ds.get("no_data_seconds") or 0.0,
+                    },
+                    "presence_ratio": ratio,
+                    "source_mode": rep.get("source_mode") or "recorded_neural",
+                    "standalone": True,
+                    "report_ready": True,
+                    "recovered_from_disk": True,
+                    "sanitized_url": rec_info.get("filename") or f"Recovered ({str(sid)[:8]})",
+                }
+                row = AnalysisSession(
+                    id=sid,
+                    source_type="upload",
+                    lifecycle_status="COMPLETED",
+                    model_profile=rep.get("model_profile") or "hybrid_g",
+                    analysis_progress=1.0,
+                    snapshot=snap,
+                )
+                db.add(row)
+                recovered += 1
+        return {"recovered": recovered, "already_present": already_present, "skipped": skipped}
 
     def observations(self, session_id: str, *, start: float = 0, end: float | None = None, limit: int = 200, offset: int = 0, target: float | None = None, tolerance: float = .75) -> list[dict]:
         from sqlalchemy import and_, func

@@ -8,6 +8,8 @@ let earlyEndReports = [];
 let reports = [];
 let historyRows = [];
 let videoSessions = [];
+let videoSessionsTotal = 0;
+let videoSearch = "";
 
 function currentFilters() {
   const f = {};
@@ -27,7 +29,7 @@ async function loadData() {
       api.listClassrooms().catch(() => ({ classrooms: [] })),
       api.listExceptionReports(f),
       api.listLectureHistory(f),
-      api.listSessions().catch(() => ({ sessions: [] })),
+      api.listSessions({ limit: 200, offset: 0, ...(videoSearch ? { search: videoSearch } : {}) }).catch(() => ({ sessions: [], total: 0 })),
     ]);
     const roomSel = document.getElementById("cp-rep-room");
     const prev = roomSel.value;
@@ -62,6 +64,7 @@ async function loadData() {
     reports = repRes.reports || [];
     historyRows = histRes.lectures || [];
     videoSessions = sessRes.sessions || [];
+    videoSessionsTotal = Number(sessRes.total ?? videoSessions.length);
     render();
   } catch (err) {
     showToast(err?.message || "Failed to load reports.", "error");
@@ -215,28 +218,39 @@ function render() {
     const f = currentFilters();
     const filtered = videoSessions.filter((s) => {
       if (f.date && !String(s.created_at || "").startsWith(f.date)) return false;
+      if (videoSearch && !String(s.recording_filename || s.id || "").toLowerCase().includes(videoSearch.toLowerCase())) return false;
       return true;
     });
+    const toolbar = `
+      <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="cp-vid-search" type="search" value="${escapeHtml(videoSearch)}" placeholder="Search recording filename..." style="min-width:240px;" />
+          <span class="mono" style="font-size:0.78rem;color:var(--muted);">Showing ${filtered.length} of ${videoSessionsTotal}</span>
+        </div>
+      </div>`;
     if (!filtered.length) {
-      wrap.innerHTML = `<div class="empty-state"><p>No video-analysis summaries recorded yet.</p></div>`;
+      wrap.innerHTML = toolbar + `<div class="empty-state"><p>No video-analysis summaries match the current filter.</p></div>`;
+      document.getElementById("cp-vid-search")?.addEventListener("input", (e) => { videoSearch = e.target.value; render(); });
       return;
     }
-    wrap.innerHTML = `
+    wrap.innerHTML = toolbar + `
       <table class="data-table">
-        <thead><tr><th>Recording / Source</th><th>Mode</th><th>Duration</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Recording / Source</th><th>Mode</th><th>Duration</th><th>Presence</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
         <tbody>
           ${filtered
             .map(
               (s) => `
             <tr>
-              <td style="font-weight:600;">${escapeHtml(s.recording_filename || s.id)}</td>
+              <td style="font-weight:600;">${escapeHtml(s.recording_filename || s.id)}<div class="mono" style="font-size:0.72rem;color:var(--muted);">${escapeHtml(s.model_profile || "")} · ${escapeHtml(String(s.id).slice(0, 8))}</div></td>
               <td><span class="badge">${escapeHtml(s.standalone ? "Standalone" : "Scheduled")}</span></td>
               <td class="mono">${s.duration_seconds ? escapeHtml(formatDuration(s.duration_seconds)) : "—"}</td>
+              <td class="mono">${s.present_seconds != null ? `${escapeHtml(formatDuration(s.present_seconds))}${s.presence_ratio != null ? ` (${Math.round(Number(s.presence_ratio) * 100)}%)` : ""}` : "—"}</td>
               <td>${statusBadgeHtml(s.report_ready ? "completed" : s.lifecycle_status || "running", s.report_ready ? "Ready" : s.lifecycle_status || "Running")}</td>
               <td class="mono" style="font-size:0.78rem;">${escapeHtml(formatDateTime(s.created_at))}</td>
               <td>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   ${s.report_ready ? `<button type="button" class="btn btn-xs btn-primary" data-vid-rep="${escapeHtml(s.id)}">Inspect</button>` : ""}
+                  ${s.recording_id ? `<a href="/studio?recording_id=${encodeURIComponent(s.recording_id)}" class="btn btn-xs btn-ghost">Studio</a>` : ""}
                   ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.pdf" class="btn btn-xs">PDF</a>` : ""}
                   ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.csv" class="btn btn-xs">CSV</a>` : ""}
                   ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.json" class="btn btn-xs">JSON</a>` : ""}
@@ -248,7 +262,16 @@ function render() {
             .join("")}
         </tbody>
       </table>
+      ${videoSessions.length < videoSessionsTotal ? `<div style="margin-top:12px;text-align:center;"><button type="button" class="btn btn-sm btn-ghost" id="cp-vid-load-more">Load older reports (${videoSessionsTotal - videoSessions.length} more)</button></div>` : ""}
     `;
+    document.getElementById("cp-vid-search")?.addEventListener("input", (e) => { videoSearch = e.target.value; render(); });
+    document.getElementById("cp-vid-load-more")?.addEventListener("click", async () => {
+      const more = await api.listSessions({ limit: 200, offset: videoSessions.length, ...(videoSearch ? { search: videoSearch } : {}) }).catch(() => ({ sessions: [] }));
+      if (more.sessions?.length) {
+        videoSessions = videoSessions.concat(more.sessions);
+        render();
+      }
+    });
     wrap.querySelectorAll("[data-vid-rep]").forEach((b) => b.addEventListener("click", () => openVideoReport(b.dataset.vidRep)));
   }
 }

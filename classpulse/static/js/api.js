@@ -222,7 +222,10 @@ export const api = {
   evidenceUrl: (id, filename) =>
     `/api/monitor/${encodeURIComponent(id)}/evidence/${encodeURIComponent(filename)}`,
   streamUrl: (id) => `/api/monitor/${encodeURIComponent(id)}/stream`,
-  listSessions: () => request("/api/sessions"),
+  listSessions: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return request(`/api/sessions${qs ? `?${qs}` : ""}`);
+  },
 
   // Live Feed (RTSP)
   getLiveFeedStatus: () => request("/api/live-feed/status"),

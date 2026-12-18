@@ -162,7 +162,7 @@ class ClassroomVideoAnnotator:
             from .progressive import confidence_bgr, partition_detections
             box_font = max(0.36, min(0.52, w / 1000.0))
             primary_det, secondary_dets = partition_detections(state.detections)
-            ordered = [(d, False) for d in secondary_dets] + ([(primary_det, True)] if primary_det else [])
+            ordered = [(primary_det, True)] if primary_det else []
             for det, is_primary in ordered:
                 box = det.get("box_xyxy") or det.get("bbox")
                 if not box or len(box) != 4:
