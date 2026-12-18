@@ -70,9 +70,11 @@ class RoleIntelligenceConfig:
     role_continuity_hold_seconds: float = 5.0
     continuity_decay_per_second: float = .06
     retention_confidence_floor: float = .22
+    confirmation_span_seconds: float = .5
+    person_association_bonus: float = .04
 
     def __post_init__(self):
-        if (self.mode not in {"baseline", "temporal", "temporal_spatial", "adaptive_v2"}
+        if (self.mode not in {"baseline", "temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}
                 or not math.isfinite(self.window_seconds) or self.window_seconds <= 0
                 or not math.isfinite(self.freshness_seconds) or self.freshness_seconds <= 0
                 or not math.isfinite(self.evidence_bin_seconds) or self.evidence_bin_seconds <= 0
@@ -81,6 +83,8 @@ class RoleIntelligenceConfig:
                 or not 0 <= self.ambiguity_margin <= 1
                 or not 0 <= self.continuity_bonus <= 1
                 or not 0 <= self.retention_confidence_floor <= 1
+                or not math.isfinite(self.confirmation_span_seconds) or self.confirmation_span_seconds < 0
+                or not 0 <= self.person_association_bonus <= 0.25
                 or not math.isfinite(self.role_continuity_hold_seconds) or self.role_continuity_hold_seconds < 0
                 or not math.isfinite(self.continuity_decay_per_second) or self.continuity_decay_per_second < 0
                 or self.confirmation_observations < 1 or self.release_contradiction_bins < 1
@@ -208,7 +212,7 @@ class TeacherIntelligence:
         }
 
     def _temporal_score(self, e: CandidateEvidence) -> float:
-        if self.config.mode == "adaptive_v2":
+        if self.config.mode in {"adaptive_v2", "adaptive_v3"}:
             return self._score_v2(e)
         score = self._score(e)
         if self.config.mode == "temporal_spatial":
@@ -217,7 +221,7 @@ class TeacherIntelligence:
         return score
 
     def update(self, timestamp: float, evidence: list[CandidateEvidence]) -> TeacherDecision:
-        if self.config.mode == "adaptive_v2":
+        if self.config.mode in {"adaptive_v2", "adaptive_v3"}:
             return self._update_adaptive_v2(timestamp, evidence)
         if self.config.mode in {"temporal", "temporal_spatial"}:
             return self._update_temporal(timestamp, evidence)
@@ -449,13 +453,22 @@ class TeacherIntelligence:
             else:
                 self._contradictions[track_id] = 0
                 score = self._score_v2(item) * item.spatial_reliability
+                if cfg.mode == "adaptive_v3" and not item.competing:
+                    score = min(1.0, score + cfg.person_association_bonus * float(item.role_hint > 0))
                 if is_confirmed_current:
                     score = min(1.0, score + cfg.continuity_bonus)
             history.append(_TemporalObservation(item.timestamp, bucket, score,
                                                 item.detector_confidence, is_contradiction,
                                                 item.competing, item.continuity_reliable,
                                                 item.spatial_reliability))
-            if self._current == track_id and self._contradictions[track_id] >= cfg.release_contradiction_bins:
+            if cfg.mode == "adaptive_v3":
+                # In adaptive_v3, release confirmed role only after hold timeout or repeated strong contradictions.
+                if (self._current == track_id and self._contradictions[track_id] >= cfg.release_contradiction_bins
+                        and (self._last_confirmed_ts is None or (timestamp - self._last_confirmed_ts) > cfg.role_continuity_hold_seconds)):
+                    self._current = None
+                    self._last_confirmed_ts = None
+                    history.clear()
+            elif self._current == track_id and self._contradictions[track_id] >= cfg.release_contradiction_bins:
                 self._current = None
                 self._last_confirmed_ts = None
                 history.clear()
@@ -528,10 +541,15 @@ class TeacherIntelligence:
             history = self._temporal[track_id]
             positives = [row for row in history if not row.contradictory and row.continuity_reliable]
             span = positives[-1].timestamp - positives[0].timestamp if len(positives) > 1 else 0.0
-            required_span = max(0, cfg.confirmation_observations - 1) * cfg.evidence_bin_seconds
-            is_cur = track_id == self._current
+            required_span = (
+                cfg.confirmation_span_seconds
+                if cfg.mode == "adaptive_v3"
+                else max(0, cfg.confirmation_observations - 1) * cfg.evidence_bin_seconds
+            )
+            is_cur = (track_id == self._current) or (cfg.mode == "adaptive_v3" and track_id in current and current[track_id].previously_confirmed)
             threshold = cfg.release_score if is_cur else cfg.minimum_confidence
-            if track_id in current and (is_cur or (len(positives) >= cfg.confirmation_observations and span + 1e-9 >= required_span)) and score >= threshold:
+            acq_ok = (len(positives) >= cfg.confirmation_observations and span + 1e-9 >= required_span)
+            if track_id in current and (is_cur or acq_ok) and score >= threshold:
                 eligible.append((track_id, score))
         eligible.sort(key=lambda row: row[1], reverse=True)
         if not eligible:
@@ -575,7 +593,7 @@ class TeacherIntelligence:
 
     def support_start(self, track_id: str) -> float:
         """Earliest retained direct evidence for the current role decision."""
-        if self.config.mode in {"temporal", "temporal_spatial", "adaptive_v2"}:
+        if self.config.mode in {"temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}:
             return next(row.timestamp for row in self._temporal[track_id]
                         if not row.contradictory and not row.competing and row.continuity_reliable)
         return self._history[track_id][0][0]

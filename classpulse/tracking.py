@@ -27,6 +27,7 @@ class TrackingConfig:
     interruption_gap_seconds: float = 2.5
     max_track_history: int = 256
     max_active_tracks: int = 256
+    allow_track_recovery: bool = False
 
     def __post_init__(self) -> None:
         thresholds = (self.high_confidence_threshold, self.low_confidence_threshold,
@@ -136,17 +137,25 @@ class UltralyticsByteTrackAdapter:
         track_low_thresh: float = 0.10,
         new_track_thresh: float = 0.25,
         track_buffer: int = 30,
+        track_buffer_seconds: float | None = None,
+        frame_rate: float = 30.0,
         match_thresh: float = 0.85,
         fuse_score: bool = True,
     ) -> None:
         from types import SimpleNamespace
         from ultralytics.trackers.byte_tracker import BYTETracker
 
+        effective_fps = max(1.0, float(frame_rate))
+        effective_buffer = (
+            max(2, int(round(float(track_buffer_seconds) * effective_fps)))
+            if track_buffer_seconds is not None
+            else int(track_buffer)
+        )
         args = SimpleNamespace(
             track_high_thresh=float(track_high_thresh),
             track_low_thresh=float(track_low_thresh),
             new_track_thresh=float(new_track_thresh),
-            track_buffer=int(track_buffer),
+            track_buffer=effective_buffer,
             match_thresh=float(match_thresh),
             fuse_score=bool(fuse_score),
         )
@@ -307,6 +316,8 @@ class TrackManager:
             if d.ambiguous or near_tied or (options and i in changed_backend):
                 contested.add(i)
             for j in range(i):
+                if self.config.allow_track_recovery and (rows[j].role != "teacher_candidate" or d.role != "teacher_candidate"):
+                    continue
                 if intersection_over_union(rows[j].box, d.box) >= .5:
                     contested.update((i, j))
         for indices in (*owners.values(), *backend_owners.values()):
@@ -333,16 +344,24 @@ class TrackManager:
                                        and d.backend_track_id not in prior.backend_ids)
                     renumbered = len(prior.observations) >= 2 and backend_changed
                     if missed or renumbered or prior.ambiguous:
-                        retired.add(key)
-                        reason = "fragment"
-                        if (moving and not prior.ambiguous and prior.last_seen == self._last_occupied
-                                and self._last_count == 1 and len(rows) == 1
-                                and d.confidence >= MIN_ROLE_CONFIDENCE and prior.observations[-1].confidence >= MIN_ROLE_CONFIDENCE):
-                            parent = key
-                            old = prior.observations[-1].box
-                            dt = now-prior.last_seen
-                            handoff_velocity = tuple((d.box[j]+d.box[j+2]-old[j]-old[j+2])/(2*dt)
-                                                     for j in (0, 1))
+                        if (
+                            self.config.allow_track_recovery
+                            and not prior.ambiguous
+                            and (now - prior.last_seen) <= self.config.occlusion_tolerance_seconds
+                        ):
+                            track = prior
+                            track.transition = "recovered"
+                        else:
+                            retired.add(key)
+                            reason = "fragment"
+                            if (moving and not prior.ambiguous and prior.last_seen == self._last_occupied
+                                    and self._last_count == 1 and len(rows) == 1
+                                    and d.confidence >= MIN_ROLE_CONFIDENCE and prior.observations[-1].confidence >= MIN_ROLE_CONFIDENCE):
+                                parent = key
+                                old = prior.observations[-1].box
+                                dt = now-prior.last_seen
+                                handoff_velocity = tuple((d.box[j]+d.box[j+2]-old[j]-old[j+2])/(2*dt)
+                                                         for j in (0, 1))
                     else:
                         track = prior
                         if backend_changed:

@@ -805,7 +805,7 @@ class Session:
             if exit_track is not None and t - exit_verified_at > teacher_intelligence.window_seconds:
                 exit_track = None
             # Fragment links require an unopposed trajectory throughout the handoff.
-            if len(tracked) > 1:
+            if len(tracked[:direct_count]) > 1:
                 for track in tracker.tracks.values():
                     track.parent_id = None
                 if exit_track not in {track.track_id for track in tracked}:
@@ -883,16 +883,18 @@ class Session:
                     doorway_status[track.track_id] = doors[track.track_id].state
                     if event:
                         crossings.setdefault(track.track_id, deque(maxlen=8)).append(event)
-                if self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial", "adaptive_v2"}:
-                    is_v2 = self.role_intelligence_config.mode == "adaptive_v2"
+                if self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}:
+                    is_v2 = self.role_intelligence_config.mode in {"adaptive_v2", "adaptive_v3"}
+                    is_v3 = self.role_intelligence_config.mode == "adaptive_v3"
                     prev_conf = bool(latest_track is not None and track.track_id == latest_track)
                     conf_floor = self.role_intelligence_config.retention_confidence_floor if (is_v2 and prev_conf) else min(self.tracking_config.high_confidence_threshold, self.role_confirmation_threshold)
                     reliable_continuity = not (
                         track.first_seen == t and track.transition in {"fragment", "provisional_reset", "discontinuity"}
                     )
+                    effective_ambiguous = False if (is_v3 and prev_conf and len(tracked[:direct_count]) == 1) else track.ambiguous
                     valid_role_candidate = (
                         (candidate.role_eligible or (is_v2 and prev_conf))
-                        and not track.ambiguous
+                        and not effective_ambiguous
                         and observation.confidence >= (conf_floor if (is_v2 and prev_conf) else self.tracking_config.high_confidence_threshold)
                         and observation.confidence >= (conf_floor if (is_v2 and prev_conf) else self.role_confirmation_threshold)
                     )
@@ -912,11 +914,11 @@ class Session:
                             observation.confidence,
                             teaching_zone=in_zone or in_desk or in_board,
                             role_hint=1,
-                            continuity_reliable=reliable_continuity and not track.ambiguous,
+                            continuity_reliable=reliable_continuity and not effective_ambiguous,
                             spatial_reliability=spatial.reliability if spatial and spatial.available else 1.0,
                             spatial_hint=0.0 if presenter_ambiguity else spatial_hint,
                             contradictory=not valid_role_candidate,
-                            competing=track.ambiguous,
+                            competing=effective_ambiguous,
                             teacher_desk=in_desk,
                             board_area=in_board,
                             lecture_context_hint=lec_hint,
@@ -933,9 +935,14 @@ class Session:
                     or observation.confidence < self.role_confirmation_threshold
                 ):
                     continue
-                if not (self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial", "adaptive_v2"}):
+                if not (self.role_intelligence_config and self.role_intelligence_config.mode in {"temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}):
                     evidence.append(CandidateEvidence(track.track_id, t, observation.confidence, teaching_zone=in_zone, role_hint=1))
-                if observation.confidence < MIN_ROLE_CONFIDENCE:
+                active_floor = (
+                    self.role_intelligence_config.retention_confidence_floor
+                    if (self.role_intelligence_config and self.role_intelligence_config.mode in {"adaptive_v2", "adaptive_v3"} and latest_track == track.track_id)
+                    else MIN_ROLE_CONFIDENCE
+                )
+                if observation.confidence < active_floor:
                     doors.pop(track.track_id, None)
                     crossings.pop(track.track_id, None)
                     track.parent_id = None
@@ -988,7 +995,7 @@ class Session:
                 del last_disputed[expired]
             selected = next((track for track in tracked if track.track_id == decision.track_id), None)
             if (selected is None and decision.status == "teacher_selected" and decision.track_id
-                    and self.role_intelligence_config and self.role_intelligence_config.mode == "adaptive_v2"):
+                    and self.role_intelligence_config and self.role_intelligence_config.mode in {"adaptive_v2", "adaptive_v3"}):
                 selected = tracker.tracks.get(decision.track_id)
             if not self.contextual_role:
                 selected = (

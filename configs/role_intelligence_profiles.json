@@ -82,6 +82,24 @@
       "role_continuity_hold_seconds": 3.0,
       "continuity_decay_per_second": 0.06,
       "retention_confidence_floor": 0.22
+    },
+    "hybrid_g3": {
+      "mode": "adaptive_v3",
+      "window_seconds": 6.0,
+      "minimum_confidence": 0.45,
+      "ambiguity_margin": 0.10,
+      "continuity_bonus": 0.06,
+      "confirmation_observations": 2,
+      "evidence_bin_seconds": 0.2,
+      "confirmation_span_seconds": 0.4,
+      "person_association_bonus": 0.0,
+      "release_contradiction_bins": 2,
+      "freshness_seconds": 3.0,
+      "release_score": 0.22,
+      "history_capacity": 256,
+      "role_continuity_hold_seconds": 3.0,
+      "continuity_decay_per_second": 0.06,
+      "retention_confidence_floor": 0.22
     }
   },
   "note": "baseline preserves legacy scoring. temporal_conservative and temporal_spatial are experimental and opt-in; neither is a validated improvement. Spatial context is bounded supporting evidence only. Scores are heuristic, not calibrated probabilities."

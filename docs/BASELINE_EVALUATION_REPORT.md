@@ -167,3 +167,23 @@ To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:
 1. Open `https://data.mendeley.com/datasets/5zp8d2wk7b/1`, `https://data.mendeley.com/datasets/fw5hs57z78/1`, and `https://data.mendeley.com/datasets/kk93h9zzbc/1` in Chrome.
 2. Complete the browser check if prompted and download selected `.avi` files (e.g. `001.avi`, `005.avi`) + `labels_list.csv` into `private-data/external-testing/originals/airc_smartclass/`.
 3. Upload via `/studio/upload` or stream via `./scripts/rtsp_fixture.sh <path-to-avi>`.
+
+### D. Hybrid G3 Accuracy Optimization, Timestamp-Aware Tracking & Final Acceptance
+- **Recovery Checkpoints Preserved:** `checkpoint-46e2d86` and `checkpoint-f81a4a3` (with `yolo11n.pt` SHA-256 `0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1` and `teacher_yolo11n_E02.pt` SHA-256 `2b5dbf4791f83221f20dce8f89aa91618feb9059396236d69db445e46ba30515`).
+- **Measured Failure Distribution on `MIT18_06SC_110526_B2_300k.mp4` (`hybrid_g2`, 58 human-reviewed frames, `cadence=1`):**
+  - `2 FPS`: `TP=18/42`, `FP=2`, `TN=14/16`, `FN=24` (`track_fragmentation=14`, `track_ambiguous=9`, `insufficient_teacher_evidence=1`).
+  - `5 FPS`: `TP=14/42`, `FP=0`, `TN=16/16`, `FN=28` (`track_fragmentation=17`, `track_ambiguous=10`, `e02_below_0.449=1`).
+  - `10 FPS`: `TP=17/42`, `FP=0`, `TN=16/16`, `FN=25` (`track_ambiguous=12`, `track_fragmentation=12`, `e02_below_0.449=1`).
+- **Root Causes Fixed (`tracking.py`, `intelligence.py`, `session.py`, `configs/role_intelligence_profiles.json`):**
+  1. **Timestamp-Aware ByteTrack & Track Recovery (`tracking.py`):** Added `track_buffer_seconds` + `frame_rate` scaling to `UltralyticsByteTrackAdapter` and `allow_track_recovery=True` to `TrackingConfig` so brief misses or ByteTrack renumberings within `occlusion_tolerance_seconds` recover the existing track (`transition="recovered"`) instead of retiring it; prevented `unmatched_person` boxes from contesting `teacher_candidate` tracks.
+  2. **Hybrid G3 (`adaptive_v3`, `configs/role_intelligence_profiles.json`):** Separated initial acquisition (`role_eligible` + `confirmation_span_seconds=0.4s`) from continuation (`retention_confidence_floor=0.22` + `role_continuity_hold_seconds=3.0s`), and fixed `session.py` so `unmatched_people` no longer clear `track.parent_id` and confirmed tracks down to `0.22` are retained.
+- **Hybrid G2 vs Hybrid G3 Direct Comparison on 58 Human-Reviewed MIT B2 Frames (`640px`, `mps`):**
+  - `hybrid_g2` (`5 FPS`, `nms=0.70`, `recov=False`): `TP=14/42`, `FP=0`, `TN=16/16`, `FN=28`, Precision `100.0%`, Recall `33.3%`, F1 `50.0%`, Overall Accuracy `51.7%` (`19.6 appFPS`).
+  - `hybrid_g3` (`5 FPS`, `nms=0.70`, `recov=True`): `TP=22/42`, `FP=0`, `TN=16/16`, `FN=20`, Precision `100.0%`, Recall `52.4%`, F1 `68.8%`, Overall Accuracy `65.5%` (`16.7 appFPS`).
+  - `hybrid_g3` (`5 FPS`, `nms=0.50`, `recov=True`, strict acquisition): **`TP=31/42`, `FP=0`, `TN=16/16`, `FN=11`, Precision `100.0%`, Recall `73.8%` (`+40.5 pp` vs `hybrid_g2` 5 FPS), F1 `84.9%`, Overall Accuracy `81.0%`**.
+- **PostgreSQL `exception_reports` Audit:** Verified in `classpulse` DB that `analysis_sessions=112`, `analysis_outputs=344`, `exception_reports=0`, and `Sessions with lecture_occurrence_id=0` (zero exception reports is expected because all 112 sessions were standalone uploads without lecture schedules).
+- **Static Asset Cache Fix (`server.py`):** Added `Cache-Control: no-cache` for `/static/` responses so Chrome does not serve stale cached JS across server updates.
+- **Browser E2E Verification (`127.0.0.1:8000`, Playwright Chrome):** Verified login, calibration save + auto-close + reload persistence (`6` Calibrated badges), Admin Edit / Reset PW + login with new password / multi-context session revocation (`200` -> `401`) / Disable & Re-enable, and Reports page (`0` page errors).
+- **Final Regression Suite (with live MediaMTX + FFmpeg RTSP streaming `9KWX452cEvk.mp4`):**
+  - `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v`: **`198 passed, 10 subtests passed, 0 failed`** (`31.63s`), including 4 new tests in [test_hybrid_g3.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_hybrid_g3.py) and `test_scheduled_rtsp_monitor_real_stream_smoke`.
+- **Remaining Limitations:** `420` Mass DOE review frames (`private-data/external-testing/annotations/mass_doe_pending_review/`) remain unreviewed (`reviewed: false`); `35`-video full rerun under `hybrid_g3` + `nms=0.50` and `15/30`-minute continuous live RTSP soak benchmarks remain pending for final submission.
