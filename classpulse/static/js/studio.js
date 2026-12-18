@@ -17,6 +17,48 @@ let liveConn = null; // WebSocket or EventSource
 let stickyTrackId = null;
 let rafId = null;
 let annViewMode = "teacher_only";
+let currentAdminId = null;
+let lastWsSaveMs = 0;
+
+function wsLocalKey() {
+  return currentAdminId ? `cp_studio_ws_${currentAdminId}` : null;
+}
+
+function saveWorkspaceLocal() {
+  const key = wsLocalKey();
+  if (!key) return;
+  try {
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        recording_id: selectedRec?.id || null,
+        session_id: sessionId || null,
+        source_mode: sourceMode,
+        lecture_occurrence_id: document.getElementById("cp-occ-select")?.value || null,
+        playback_time: Number(videoEl?.currentTime || 0),
+        playback_rate: Number(videoEl?.playbackRate || 1),
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function persistWorkspaceServer() {
+  saveWorkspaceLocal();
+  try {
+    await api.saveStudioWorkspace({
+      recording_id: selectedRec?.id || null,
+      session_id: sessionId || null,
+      source_mode: sourceMode,
+      lecture_occurrence_id: document.getElementById("cp-occ-select")?.value || null,
+      playback_time: Number(videoEl?.currentTime || 0),
+      playback_rate: Number(videoEl?.playbackRate || 1),
+    });
+  } catch {
+    // ignore background save errors
+  }
+}
 
 const videoEl = document.getElementById("cp-video-el");
 const imgEl = document.getElementById("cp-img-el");
@@ -287,6 +329,7 @@ function selectRecording(rec) {
     document.getElementById("cp-stage-box")?.classList.add("stage-empty");
     document.getElementById("cp-start-btn").disabled = true;
     document.getElementById("cp-stage-badge").innerHTML = "";
+    persistWorkspaceServer();
     return;
   }
   document.getElementById("cp-upload-drop").style.display = "none";
@@ -299,6 +342,7 @@ function selectRecording(rec) {
   document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("ready", "ready");
   document.getElementById("cp-existing-rec").value = rec.id;
   document.getElementById("cp-upload-rec-bar").value = rec.id;
+  persistWorkspaceServer();
 }
 
 function switchSource(mode) {
@@ -350,12 +394,102 @@ async function loadMetadata() {
   }
 }
 
+async function restoreWorkspace() {
+  let ws = null;
+  try {
+    ws = await api.getStudioWorkspace();
+  } catch {
+    ws = null;
+  }
+  const key = wsLocalKey();
+  let localWs = null;
+  if (key) {
+    try {
+      localWs = JSON.parse(localStorage.getItem(key) || "null");
+    } catch {
+      localWs = null;
+    }
+  }
+  if (ws?.recording_missing) {
+    showToast("Previous recording is no longer available.", "warning");
+  }
+  const recId = ws?.recording_id || localWs?.recording_id || null;
+  const sessId = ws?.session_id || localWs?.session_id || null;
+  const occId = ws?.lecture_occurrence_id || localWs?.lecture_occurrence_id || "";
+  const savedTime = Number(localWs?.playback_time ?? ws?.playback_time ?? 0);
+  const savedRate = Number(localWs?.playback_rate ?? ws?.playback_rate ?? 1);
+
+  if (occId) {
+    const occSel = document.getElementById("cp-occ-select");
+    if (occSel) occSel.value = occId;
+  }
+  if (recId) {
+    const rec = recordings.find((r) => r.id === recId) || null;
+    if (rec) {
+      selectedRec = rec;
+      document.getElementById("cp-upload-drop").style.display = "none";
+      document.getElementById("cp-stage-box")?.classList.remove("stage-empty");
+      imgEl.style.display = "none";
+      videoEl.style.display = "block";
+      videoEl.src = api.recordingMediaUrl(rec.id);
+      videoEl.addEventListener(
+        "loadedmetadata",
+        () => {
+          if (savedTime > 0 && Number.isFinite(videoEl.duration) && savedTime < videoEl.duration) {
+            videoEl.currentTime = savedTime;
+          }
+          if (savedRate > 0) videoEl.playbackRate = savedRate;
+        },
+        { once: true }
+      );
+      videoEl.load();
+      document.getElementById("cp-start-btn").disabled = false;
+      document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("ready", "ready");
+      document.getElementById("cp-existing-rec").value = rec.id;
+      document.getElementById("cp-upload-rec-bar").value = rec.id;
+    }
+  }
+  if (sessId) {
+    try {
+      const st = await api.getMonitorStatus(sessId);
+      sessionId = sessId;
+      if (st?.lifecycle === "RUNNING" || st?.lifecycle === "FINALIZING") {
+        document.getElementById("cp-start-btn").style.display = "none";
+        document.getElementById("cp-stop-btn").style.display = "inline-flex";
+        updateOverview([], st);
+        connectStream(sessId);
+      } else if (st?.lifecycle === "COMPLETED") {
+        await onSessionComplete(sessId);
+      }
+    } catch {
+      // session no longer exists
+    }
+  }
+}
+
 async function boot() {
   const user = await initShell();
   if (!user) return;
-  loadMetadata();
+  currentAdminId = user.admin_id || null;
+  await loadMetadata();
   switchSource(sourceMode);
+  if (sourceMode === "upload") {
+    await restoreWorkspace();
+  }
   rafId = window.requestAnimationFrame(renderSyncLoop);
+
+  videoEl.addEventListener("timeupdate", () => {
+    const now = Date.now();
+    if (now - lastWsSaveMs >= 1000) {
+      lastWsSaveMs = now;
+      saveWorkspaceLocal();
+    }
+  });
+  videoEl.addEventListener("ratechange", saveWorkspaceLocal);
+  window.addEventListener("beforeunload", () => {
+    saveWorkspaceLocal();
+  });
+  document.getElementById("cp-occ-select")?.addEventListener("change", persistWorkspaceServer);
 
   document.querySelectorAll(".source-tab").forEach((t) => {
     t.addEventListener("click", () => switchSource(t.dataset.source));
@@ -453,6 +587,7 @@ async function boot() {
       sessionId = res.session_id || res.id;
       detectionsTimeline = [];
       currentDetections = [];
+      persistWorkspaceServer();
       startBtn.style.display = "none";
       startBtn.textContent = "Start analysis";
       startBtn.disabled = false;

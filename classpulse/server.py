@@ -215,6 +215,51 @@ async def application_error(request, exc):
     return JSONResponse({"detail": "ClassPulse could not complete the request. See the local server log."}, status_code=500)
 
 
+@app.get("/api/studio/workspace")
+def get_studio_workspace(auth: AuthContext = Depends(require_admin)):
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", auth.user.admin_id)
+    ws_path = ROOT / "private-data/runtime" / f"studio_workspace_{safe_id}.json"
+    data = {}
+    if ws_path.is_file():
+        try:
+            data = json.loads(ws_path.read_text())
+        except Exception:
+            data = {}
+    rec_id = data.get("recording_id")
+    sess_id = data.get("session_id")
+    recording_missing = False
+    if rec_id and not recording_catalog().get(rec_id):
+        recording_missing = True
+        data["recording_id"] = None
+    active_sess = monitor.active.snapshot if (monitor.active and monitor.active.id == sess_id) else None
+    if sess_id and active_sess is None:
+        try:
+            if StudioRepository().analysis_snapshot(sess_id) is None:
+                data["session_id"] = None
+        except ValueError:
+            data["session_id"] = None
+    return {**data, "recording_missing": recording_missing}
+
+
+@app.put("/api/studio/workspace")
+def save_studio_workspace(payload: dict, auth: AuthContext = Depends(require_admin)):
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", auth.user.admin_id)
+    ws_path = ROOT / "private-data/runtime" / f"studio_workspace_{safe_id}.json"
+    ws_path.parent.mkdir(parents=True, exist_ok=True)
+    clean = {
+        "recording_id": payload.get("recording_id") or None,
+        "session_id": payload.get("session_id") or None,
+        "source_mode": payload.get("source_mode") or "upload",
+        "lecture_occurrence_id": payload.get("lecture_occurrence_id") or None,
+        "playback_time": float(payload.get("playback_time") or 0.0),
+        "playback_rate": float(payload.get("playback_rate") or 1.0),
+    }
+    tmp = ws_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(clean))
+    os.replace(tmp, ws_path)
+    return clean
+
+
 @app.get("/api/recordings")
 def list_recordings(_auth: AuthContext = Depends(require_admin)):
     return {"recordings": recording_catalog().list()}

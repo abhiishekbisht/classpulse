@@ -49,7 +49,7 @@ async function loadData() {
   try {
     const [clsRes, recRes] = await Promise.all([api.listClassrooms(), api.listRecordings().catch(() => ({ recordings: [] }))]);
     classrooms = clsRes.classrooms || [];
-    recordings = (recRes.recordings || []).filter((r) => r.authorization_status === "approved");
+    recordings = (recRes.recordings || []).filter((r) => r.can_analyze !== false);
     renderTable();
   } catch (err) {
     showToast(err?.message || "Failed to load classrooms.", "error");
@@ -511,6 +511,8 @@ async function boot() {
   });
   document.getElementById("cp-cal-save").addEventListener("click", async () => {
     if (!calRoom) return;
+    const saveBtn = document.getElementById("cp-cal-save");
+    if (saveBtn.disabled) return;
     const payload = {
       schema_version: 2,
       camera_id: calRoom.camera_label || calRoom.room_code,
@@ -528,12 +530,22 @@ async function boot() {
         ["entry_exit_doorway", "teaching_zone"],
       ],
     };
+    saveBtn.disabled = true;
+    const origText = saveBtn.textContent;
+    saveBtn.textContent = "Saving…";
     try {
-      await api.saveCalibration(calRoom.id, payload);
-      showToast(`Saved calibration for ${calRoom.room_code}.`, "success");
+      const saved = await api.saveCalibration(calRoom.id, payload);
+      const roomCode = saved?.room_code || calRoom.room_code;
+      calRoom = null;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      document.getElementById("cp-cal-section").style.display = "none";
+      showToast(`Saved calibration for ${roomCode}.`, "success");
       await loadData();
     } catch (err) {
       showToast(err?.message || "Failed to save calibration.", "error");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = origText;
     }
   });
 

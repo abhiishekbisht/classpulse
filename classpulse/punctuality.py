@@ -300,6 +300,7 @@ class LecturePunctualityEngine:
             last_iso = summary.get("last_obs_at")
             last_ts = datetime.fromisoformat(last_iso) if last_iso else occ.scheduled_start_at
             dt = float(step_seconds) if step_seconds is not None else max(0.0, (obs_ts - last_ts).total_seconds())
+            prev_obs_state = summary.get("last_obs_state")
             summary["last_obs_at"] = obs_ts.isoformat()
 
             if occ.lecture_status == "scheduled":
@@ -317,6 +318,7 @@ class LecturePunctualityEngine:
 
             if camera_health == "no_data" or observation_state == "no_data":
                 summary["no_data_frames"] += 1
+                summary["last_obs_state"] = "no_data"
                 occ.no_data_seconds = float(occ.no_data_seconds or 0.0) + dt
                 self._append_interval(summary, start_sec, end_sec, "no_data")
                 self._emit_event_idempotent(
@@ -344,8 +346,13 @@ class LecturePunctualityEngine:
                     )
 
                     if is_confirmed:
-                        occ.present_seconds = float(occ.present_seconds or 0.0) + dt
-                        self._append_interval(summary, start_sec, end_sec, "present")
+                        if step_seconds is None and prev_obs_state == "absent":
+                            occ.absent_seconds = float(occ.absent_seconds or 0.0) + dt
+                            self._append_interval(summary, start_sec, end_sec, "absent")
+                        else:
+                            occ.present_seconds = float(occ.present_seconds or 0.0) + dt
+                            self._append_interval(summary, start_sec, end_sec, "present")
+                        summary["last_obs_state"] = "present"
 
                         if occ.role_confirmed_at is None:
                             occ.role_confirmed_at = obs_ts
@@ -420,6 +427,7 @@ class LecturePunctualityEngine:
                                 )
                     else:
                         summary["uncertain_frames"] += 1
+                        summary["last_obs_state"] = "uncertain"
                         occ.uncertain_seconds = float(occ.uncertain_seconds or 0.0) + dt
                         self._append_interval(summary, start_sec, end_sec, "uncertain")
                         self._emit_event_idempotent(
@@ -428,6 +436,7 @@ class LecturePunctualityEngine:
                         )
                 elif has_candidate and not zone_supported:
                     summary["uncertain_frames"] += 1
+                    summary["last_obs_state"] = "uncertain"
                     occ.uncertain_seconds = float(occ.uncertain_seconds or 0.0) + dt
                     self._append_interval(summary, start_sec, end_sec, "uncertain")
                 else:
@@ -441,11 +450,16 @@ class LecturePunctualityEngine:
                         door_iso = summary.get("doorway_seen_at")
                         door_recent = door_iso is not None and (away_ts - datetime.fromisoformat(door_iso)).total_seconds() <= 15.0
                         confirm_gap = 3.0 if door_recent else 10.0
-                        if away_elapsed >= confirm_gap:
+                        if step_seconds is None and prev_obs_state == "present":
+                            occ.present_seconds = float(occ.present_seconds or 0.0) + dt
+                            self._append_interval(summary, start_sec, end_sec, "present")
+                            summary["last_obs_state"] = "absent"
+                        elif away_elapsed >= confirm_gap:
                             summary["departure_count"] += 1
                             dc = summary["departure_count"]
                             summary["teacher_present_state"] = "away"
                             summary["away_since_at"] = None
+                            summary["last_obs_state"] = "absent"
                             occ.final_departure_at = away_ts
                             summary["departures"].append({"index": dc, "at": away_ts.isoformat(), "return_at": None})
                             self._emit_event_idempotent(
@@ -461,12 +475,15 @@ class LecturePunctualityEngine:
                             self._append_interval(summary, start_sec, end_sec, "absent")
                         else:
                             # Brief gap (< confirm_gap): uncertain occlusion tolerance, never departure
+                            summary["last_obs_state"] = "uncertain"
                             occ.uncertain_seconds = float(occ.uncertain_seconds or 0.0) + dt
                             self._append_interval(summary, start_sec, end_sec, "uncertain")
                     elif summary["teacher_present_state"] == "away":
+                        summary["last_obs_state"] = "absent"
                         occ.absent_seconds = float(occ.absent_seconds or 0.0) + dt
                         self._append_interval(summary, start_sec, end_sec, "absent")
                     else:
+                        summary["last_obs_state"] = "absent"
                         occ.absent_seconds = float(occ.absent_seconds or 0.0) + dt
                         self._append_interval(summary, start_sec, end_sec, "absent")
 

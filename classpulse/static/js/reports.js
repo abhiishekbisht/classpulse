@@ -7,6 +7,7 @@ let classStartReports = [];
 let earlyEndReports = [];
 let reports = [];
 let historyRows = [];
+let videoSessions = [];
 
 function currentFilters() {
   const f = {};
@@ -22,10 +23,11 @@ function currentFilters() {
 async function loadData() {
   try {
     const f = currentFilters();
-    const [clsRes, repRes, histRes] = await Promise.all([
+    const [clsRes, repRes, histRes, sessRes] = await Promise.all([
       api.listClassrooms().catch(() => ({ classrooms: [] })),
       api.listExceptionReports(f),
       api.listLectureHistory(f),
+      api.listSessions().catch(() => ({ sessions: [] })),
     ]);
     const roomSel = document.getElementById("cp-rep-room");
     const prev = roomSel.value;
@@ -59,6 +61,7 @@ async function loadData() {
 
     reports = repRes.reports || [];
     historyRows = histRes.lectures || [];
+    videoSessions = sessRes.sessions || [];
     render();
   } catch (err) {
     showToast(err?.message || "Failed to load reports.", "error");
@@ -70,6 +73,7 @@ function render() {
   document.getElementById("cp-rep-tab-end").className = `btn btn-sm ${mode === "early_end" ? "btn-primary" : "btn-ghost"}`;
   document.getElementById("cp-rep-tab-exc").className = `btn btn-sm ${mode === "exceptions" ? "btn-primary" : "btn-ghost"}`;
   document.getElementById("cp-rep-tab-hist").className = `btn btn-sm ${mode === "history" ? "btn-primary" : "btn-ghost"}`;
+  document.getElementById("cp-rep-tab-video").className = `btn btn-sm ${mode === "video" ? "btn-primary" : "btn-ghost"}`;
   const wrap = document.getElementById("cp-rep-table-wrap");
 
   if (mode === "class_start") {
@@ -109,7 +113,7 @@ function render() {
         `;
       })
       .join("")}</div>`;
-    wrap.querySelectorAll("[data-rep-id]").forEach((btn) => btn.addEventListener("click", () => openDrawer(btn.dataset.repId)));
+    wrap.querySelectorAll("[data-rep-id]").forEach((btn) => btn.addEventListener("click", () => openReport(btn.dataset.repId)));
     return;
   }
 
@@ -150,7 +154,7 @@ function render() {
         `;
       })
       .join("")}</div>`;
-    wrap.querySelectorAll("[data-rep-id]").forEach((btn) => btn.addEventListener("click", () => openDrawer(btn.dataset.repId)));
+    wrap.querySelectorAll("[data-rep-id]").forEach((btn) => btn.addEventListener("click", () => openReport(btn.dataset.repId)));
     return;
   }
 
@@ -181,7 +185,7 @@ function render() {
       </table>
     `;
     wrap.querySelectorAll("[data-rep]").forEach((b) => b.addEventListener("click", () => openReport(b.dataset.rep)));
-  } else {
+  } else if (mode === "history") {
     if (!historyRows.length) {
       wrap.innerHTML = `<div class="empty-state"><p>No lecture history records match the current filters.</p></div>`;
       return;
@@ -207,6 +211,76 @@ function render() {
         </tbody>
       </table>
     `;
+  } else {
+    const f = currentFilters();
+    const filtered = videoSessions.filter((s) => {
+      if (f.date && !String(s.created_at || "").startsWith(f.date)) return false;
+      return true;
+    });
+    if (!filtered.length) {
+      wrap.innerHTML = `<div class="empty-state"><p>No video-analysis summaries recorded yet.</p></div>`;
+      return;
+    }
+    wrap.innerHTML = `
+      <table class="data-table">
+        <thead><tr><th>Recording / Source</th><th>Mode</th><th>Duration</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${filtered
+            .map(
+              (s) => `
+            <tr>
+              <td style="font-weight:600;">${escapeHtml(s.recording_filename || s.id)}</td>
+              <td><span class="badge">${escapeHtml(s.standalone ? "Standalone" : "Scheduled")}</span></td>
+              <td class="mono">${s.duration_seconds ? escapeHtml(formatDuration(s.duration_seconds)) : "—"}</td>
+              <td>${statusBadgeHtml(s.report_ready ? "completed" : s.lifecycle_status || "running", s.report_ready ? "Ready" : s.lifecycle_status || "Running")}</td>
+              <td class="mono" style="font-size:0.78rem;">${escapeHtml(formatDateTime(s.created_at))}</td>
+              <td>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${s.report_ready ? `<button type="button" class="btn btn-xs btn-primary" data-vid-rep="${escapeHtml(s.id)}">Inspect</button>` : ""}
+                  ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.pdf" class="btn btn-xs">PDF</a>` : ""}
+                  ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.csv" class="btn btn-xs">CSV</a>` : ""}
+                  ${s.report_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/report.json" class="btn btn-xs">JSON</a>` : ""}
+                  ${s.annotated_mp4_ready ? `<a href="/api/monitor/${encodeURIComponent(s.id)}/annotated-mp4" class="btn btn-xs">MP4</a>` : ""}
+                </div>
+              </td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>
+    `;
+    wrap.querySelectorAll("[data-vid-rep]").forEach((b) => b.addEventListener("click", () => openVideoReport(b.dataset.vidRep)));
+  }
+}
+
+async function openVideoReport(sid) {
+  try {
+    const rep = await api.getAnalysisReport(sid);
+    const ds = rep.detection_summary || {};
+    const rec = rep.recording || {};
+    const dur = Number(rec.duration || 0);
+    const obsSec = Number(ds.observed_role_seconds || 0);
+    const pct = dur > 0 ? Math.round((obsSec / dur) * 100) : 0;
+    const ev = Array.isArray(rep.evidence) ? rep.evidence : [];
+    document.getElementById("cp-rd-title").textContent = rec.filename || "Video Analysis Summary";
+    document.getElementById("cp-rd-sub").textContent = `Session ${sid} · ${rep.model?.version || "Hybrid G2"}`;
+    document.getElementById("cp-rd-body").innerHTML = `
+      <div style="display:flex;justify-content:space-between;"><span>Recording Duration</span><span class="mono">${escapeHtml(formatDuration(dur))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Detected Presence</span><span class="mono">${escapeHtml(formatDuration(obsSec))} (${pct}%)</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Analyzed Frames</span><span class="mono">${ds.analyzed_frames ?? 0}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Valid Observations</span><span class="mono">${ds.valid_observations ?? 0}</span></div>
+      ${ev.length ? `<div style="display:grid;gap:8px;"><strong style="font-size:0.85rem;">Evidence Frames</strong>${ev.slice(0, 4).map((e) => `<img src="/api/monitor/${encodeURIComponent(sid)}/evidence/${encodeURIComponent(e.path)}" style="width:100%;border-radius:4px;" />`).join("")}</div>` : ""}
+    `;
+    document.getElementById("cp-rd-foot").innerHTML = `
+      <div style="display:flex;gap:6px;">
+        <a href="/api/monitor/${encodeURIComponent(sid)}/report.pdf" class="btn btn-xs btn-ghost">PDF</a>
+        <a href="/api/monitor/${encodeURIComponent(sid)}/report.csv" class="btn btn-xs btn-ghost">CSV</a>
+        <a href="/api/monitor/${encodeURIComponent(sid)}/report.json" class="btn btn-xs btn-ghost">JSON</a>
+      </div>
+    `;
+    document.getElementById("cp-rep-drawer").style.display = "flex";
+  } catch (err) {
+    showToast(err?.message || "Failed to load video report.", "error");
   }
 }
 
@@ -285,6 +359,10 @@ async function boot() {
   });
   document.getElementById("cp-rep-tab-hist").addEventListener("click", () => {
     mode = "history";
+    render();
+  });
+  document.getElementById("cp-rep-tab-video").addEventListener("click", () => {
+    mode = "video";
     render();
   });
   document.getElementById("cp-rep-apply").addEventListener("click", loadData);

@@ -129,7 +129,27 @@ The earlier `+9.3%`, `+16.0%`, `+19.3%`, and `+8.0%` increases on development cl
   - *Note:* 10–30 minute sustained live RTSP and Browser E2E remain unmeasured/blocked (`DevToolsActivePort` `EPERM` on macOS).
 
 ### F. Full Regression Suite (After All Changes)
-- `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -q` (with live MediaMTX + FFmpeg RTSP): **`190 passed, 10 subtests passed, 0 failed`** (`23.49s`).
+- `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -q` (with live MediaMTX + FFmpeg RTSP): **`194 passed, 10 subtests passed, 0 failed`** (`23.08s`).
+
+---
+
+## 7. 35-Video Real Classroom Benchmark & Functional Stabilization
+
+### A. Acquired Real Classroom Collection (`35` Distinct Videos, `320.6` Minutes / `5.34` Hours)
+Manifest: `private-data/external-testing/manifests/36_video_manifest.json` | Results & DB Report IDs: `private-data/external-testing/results/36_video_benchmark.json`
+- **Massachusetts DOE Public Calibration Library (`14` full lessons, `11.6–35.9` min each):** `9KWX452cEvk.mp4` (`34.7%` YES, `28.2` FPS), `HyDTdzEc6mA.mp4` (`29.1%`, `28.0` FPS), `ITU0OXmefyg.mp4` (`39.8%`, `28.5` FPS), `Jyh3M8SCB3M.mp4` (`32.0%`, `30.4` FPS), `Nw4R3HwwiUY.mp4` (`31.1%`, `26.0` FPS), `QuK-LS21c_k.mp4` (`33.2%`, `29.3` FPS), `RW7TfIi8Npw.mp4` (`34.1%`, `27.9` FPS), `Sl72MXNBEZ4.mp4` (`44.5%`, `28.9` FPS), `WJVd0RmibbM.mp4` (`43.0%`, `28.2` FPS), `d7YA0Dd6Hn0.mp4` (`24.5%`, `26.2` FPS), `gDT5xFGBXUw.mp4` (`42.8%`, `29.3` FPS), `hTAa4DLiml0.mp4` (`46.8%`, `28.7` FPS), `t8t3axJytqI.mp4` (`28.9%`, `28.4` FPS), `vvAOyVVy67A.mp4` (`19.4%`, `28.9` FPS).
+- **OUC-CGE Stationary CCTV (`14` distinct clips):** `ouc_high_v1/v2/v3/v4/v5/v7/v8/v9/v11.mp4` (`13.3%–94.0%` YES, `25.0–29.7` FPS), `ouc_low_v1/v3/v5/v6/v10.mp4` (`7.7%–30.8%` YES, `22.1–28.3` FPS).
+- **EVENT-CLASS Wide-Angle CCTV (`2` clips):** `ev_18M_gear_flat.mp4` (`64.0%`, `29.5` FPS), `ev_8M_theta_flat.mp4` (`6.0%`, `30.5` FPS).
+- **MIT OCW 18.06SC (`5` full lectures, `7.6–12.8` min):** `25.6%–74.2%` YES, `30.2–32.6` FPS.
+- **Memory & Stability:** Process RSS stayed bounded between `147.7 MB` and `409.5 MB` across all 35 consecutive runs (`23m 10s` total), with every `report.json`, `observations.csv`, and `report.pdf` persisted in `classpulse_eval` PostgreSQL + `private-data/outputs/<session_id>/`.
+- **Ground-Truth Note:** Per-frame GT on the 14 Mass DOE lessons is `UNMEASURED` (unlabelled public video); `58` reviewed frames on `MIT18_06SC_110526_B2_300k` remain the verified BB/presence GT.
+
+### B. Functional Defect Fixes & 720s Punctuality Correction
+- **Studio Workspace Restoration (`server.py`, `api.js`, `studio.js`):** Added `GET/PUT /api/studio/workspace` + user-scoped `localStorage` playback/rate persistence; restores `recording_id`, `session_id`, `lecture_occurrence_id`, playback position, WebSocket stream (if `RUNNING`/`FINALIZING`), and report/export readiness across navigation and refresh.
+- **Reports Page & Registry (`repositories.py`, `reports.html`, `reports.js`):** Fixed `openDrawer` → `openReport` `ReferenceError` on Class Start / Early End cards, enriched `GET /api/sessions`, and added the **Video Summaries** tab so standalone and scheduled analysis reports are visible and inspectable from PostgreSQL.
+- **Calibration Auto-Close & Status (`classrooms.js`):** Included analyzable local recordings in the reference selector, prevented duplicate saves, and auto-closed `#cp-cal-section` on save before refreshing the table to **Calibrated**.
+- **Exact 720s Controlled Presence (`punctuality.py`):** Tracked `last_obs_state` so transition intervals `[last_ts, obs_ts]` are attributed to the state active at `last_ts`, eliminating the `+10s` endpoint overcount (`730.0s` → exact `720.0s`, `60.0%` ratio on the `09:00–09:20` controlled scenario).
+- **Regression Coverage:** Added [test_functional_stabilization.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_functional_stabilization.py) (**4/4 passed**).
 
 ### G. Manual AIRC-SMARTCLASS Download Instructions
 To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:

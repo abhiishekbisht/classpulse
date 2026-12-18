@@ -162,6 +162,11 @@ export const api = {
   listAuditLogs: (limit = 100) =>
     request(`/api/admin/audit-logs?limit=${encodeURIComponent(limit)}`),
 
+  // Studio Workspace Persistence
+  getStudioWorkspace: () => request("/api/studio/workspace"),
+  saveStudioWorkspace: (payload) =>
+    request("/api/studio/workspace", { method: "PUT", body: payload }),
+
   // Recordings
   listRecordings: () => request("/api/recordings"),
   getRecording: (id) => request(`/api/recordings/${encodeURIComponent(id)}`),

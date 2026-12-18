@@ -149,12 +149,38 @@ class StudioRepository:
 
     def list_analyses(self, limit: int = 100) -> list[dict]:
         with Session(self.engine) as db:
-            rows = db.scalars(select(AnalysisSession).order_by(AnalysisSession.created_at.desc()).limit(limit))
-            return [dict(id=row.id.hex, recording_id=row.recording_id.hex if row.recording_id else None,
-                         lifecycle_status=row.lifecycle_status, model_profile=row.model_profile,
-                         analysis_progress=row.analysis_progress, started_at=row.started_at.isoformat() if row.started_at else None,
-                         completed_at=row.completed_at.isoformat() if row.completed_at else None,
-                         error_message=row.error_message, created_at=row.created_at.isoformat()) for row in rows]
+            rows = list(db.scalars(select(AnalysisSession).order_by(AnalysisSession.created_at.desc()).limit(limit)))
+            rec_ids = {r.recording_id for r in rows if r.recording_id is not None}
+            rec_map = {}
+            if rec_ids:
+                for rec in db.scalars(select(Recording).where(Recording.id.in_(rec_ids))):
+                    rec_map[rec.id] = rec
+            out = []
+            for row in rows:
+                snap = row.snapshot or {}
+                rec = rec_map.get(row.recording_id)
+                out_dir = Path("private-data/outputs") / str(row.id)
+                rep_ready = bool(snap.get("report_ready")) or (out_dir / "report.json").is_file()
+                mp4_ready = bool(snap.get("annotated_mp4_ready")) or (out_dir / "annotated.mp4").is_file()
+                out.append(dict(
+                    id=str(row.id),
+                    recording_id=str(row.recording_id) if row.recording_id else None,
+                    recording_filename=(rec.original_filename if rec else snap.get("sanitized_url") or "Live stream"),
+                    duration_seconds=(rec.duration_seconds if rec else snap.get("duration")),
+                    source_mode=snap.get("source_mode") or "recorded_neural",
+                    standalone=bool(snap.get("standalone", row.lecture_occurrence_id is None)),
+                    lecture_occurrence_id=str(row.lecture_occurrence_id) if row.lecture_occurrence_id else None,
+                    lifecycle_status=row.lifecycle_status,
+                    model_profile=row.model_profile,
+                    analysis_progress=row.analysis_progress,
+                    report_ready=rep_ready,
+                    annotated_mp4_ready=mp4_ready,
+                    started_at=row.started_at.isoformat() if row.started_at else None,
+                    completed_at=row.completed_at.isoformat() if row.completed_at else None,
+                    error_message=row.error_message,
+                    created_at=row.created_at.isoformat(),
+                ))
+            return out
 
     def observations(self, session_id: str, *, start: float = 0, end: float | None = None, limit: int = 200, offset: int = 0, target: float | None = None, tolerance: float = .75) -> list[dict]:
         from sqlalchemy import and_, func
