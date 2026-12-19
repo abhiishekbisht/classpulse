@@ -385,7 +385,8 @@ class TrackManager:
         score, moving = TrackManager._motion(track, detection)
         return score >= track.config.association_iou, moving
 
-    def update(self, detections: Iterable[Detection], *, timestamp: float | None = None) -> list[AnonymousTrack]:
+    def update(self, detections: Iterable[Detection], *, timestamp: float | None = None,
+               occluded_primary: str | None = None) -> list[AnonymousTrack]:
         rows = list(detections)
         if timestamp is not None and any(d.timestamp != timestamp for d in rows):
             raise ValueError("Detections must match the frame clock")
@@ -394,11 +395,11 @@ class TrackManager:
         for now, batch in groups:
             if not isfinite(now) or now < 0 or now <= self._last_timestamp:
                 raise ValueError("Frame timestamps must strictly increase")
-            emitted.extend(self._frame(now, list(batch)))
+            emitted.extend(self._frame(now, list(batch), occluded_primary=occluded_primary))
             self._last_timestamp = now
         return emitted
 
-    def _frame(self, now: float, rows: list[Detection]) -> list[AnonymousTrack]:
+    def _frame(self, now: float, rows: list[Detection], *, occluded_primary: str | None = None) -> list[AnonymousTrack]:
         cfg = self.config
         if now - self._last_timestamp > cfg.interruption_gap_seconds:
             self.tracks.clear()
@@ -420,8 +421,10 @@ class TrackManager:
                 continue
             for j, key in enumerate(keys):
                 prior = self.tracks[key]
-                if now - prior.last_seen > min(cfg.source_observation_freshness_seconds,
-                                               cfg.occlusion_tolerance_seconds):
+                tolerance = cfg.occlusion_tolerance_seconds
+                if key == occluded_primary and detection.person_confidence is not None and detection.role_eligible:
+                    tolerance = max(3., tolerance)
+                if now - prior.last_seen > min(cfg.source_observation_freshness_seconds, tolerance):
                     continue
                 score, moving = self._motion(prior, detection)
                 if score < self.iou_threshold:

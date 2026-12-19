@@ -1,6 +1,7 @@
 """Local video-analysis worker backed by the selected Hybrid G profile."""
 import json
 import math
+import os
 from dataclasses import asdict, replace
 from datetime import datetime
 import re
@@ -57,6 +58,8 @@ class Monitor:
         role_data = json.loads((root/'configs'/'role_intelligence_profiles.json').read_text())
         role_id = chosen_id if chosen_id in role_data['profiles'] else role_data['defaults']['baseline']
         role = RoleIntelligenceConfig(**role_data['profiles'][role_id])
+        if chosen_id == "hybrid_g3" and os.getenv("CLASSPULSE_CCTV_OCCLUSION_3S") == "1":
+            role = replace(role, track_presence_short_gap_seconds=3.0)
         return inference, tracking_id, tracking, role_id, role, preferred_device
 
     @staticmethod

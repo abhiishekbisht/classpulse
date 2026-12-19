@@ -152,3 +152,23 @@ def test_experimental_three_second_gap_requires_compatible_return(gap, compatibl
         assert state == State.PRESENT and primary.recovered_gap_at == .2
     else:
         assert state == State.UNKNOWN and primary.recovered_gap_at is None
+
+
+def test_extended_recovery_applies_only_to_the_established_track():
+    tracker = TrackManager(config=TrackingConfig(allow_track_recovery=True, occlusion_tolerance_seconds=2.))
+    first = tracker.update([detection(0., .9)], timestamp=0.)[0]
+    for stamp in (.5, 1., 1.5, 2., 2.5):
+        tracker.update([], timestamp=stamp)
+    recovered = tracker.update([detection(3., .9)], timestamp=3., occluded_primary=first.track_id)[0]
+    assert recovered.track_id == first.track_id
+    assert recovered.transition == "recovered"
+    after_outage = tracker.update([detection(6., .9)], timestamp=6., occluded_primary=first.track_id)[0]
+    assert after_outage.track_id != first.track_id
+
+
+def test_three_second_recorded_policy_is_opt_in(monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.delenv("CLASSPULSE_CCTV_OCCLUSION_3S", raising=False)
+    assert Monitor.recorded_baseline(root, "hybrid_g3")[4].track_presence_short_gap_seconds == .9
+    monkeypatch.setenv("CLASSPULSE_CCTV_OCCLUSION_3S", "1")
+    assert Monitor.recorded_baseline(root, "hybrid_g3")[4].track_presence_short_gap_seconds == 3.

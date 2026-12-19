@@ -838,7 +838,15 @@ class Session:
             backend = getattr(self, "backend_tracker", None)
             if backend is not None:
                 candidates = backend.update(candidates, image=frame)
-            tracked = tracker.update(candidates, timestamp=t)
+            extended_gap = bool(
+                self.role_intelligence_config
+                and self.role_intelligence_config.track_presence_short_gap_seconds == 3.
+                and primary.gap_started_at is not None
+                and primary.last_supported is not None
+                and t - primary.last_supported <= 3.
+            )
+            tracked = tracker.update(candidates, timestamp=t,
+                                     occluded_primary=primary.track_id if extended_gap else None)
             for tr in tracked:
                 if tr.observations:
                     context_adapter.observe(
@@ -1190,7 +1198,9 @@ class Session:
                         else:
                             primary.miss(
                                 t,
-                                self.tracking_config.occlusion_tolerance_seconds,
+                                max(self.tracking_config.occlusion_tolerance_seconds,
+                                    3. if role_config.track_presence_short_gap_seconds == 3.
+                                    else self.tracking_config.occlusion_tolerance_seconds),
                                 gap_eligible=track_aware and not competing_teacher_present,
                             )
                         if primary.gap_started_at is not None:
