@@ -308,3 +308,15 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - **E2E Reports & Regression Verification:**
   - Added [test_scheduled_reports_e2e.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_scheduled_reports_e2e.py) (PostgreSQL persistence, shared canonical timeline/policy snapshot, API, PDF/CSV/JSON exports for combined `09:00–09:55` fixture) and deadlock regression test in [test_temporal_engine_v2.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_temporal_engine_v2.py).
   - Pyright: `0` errors, `0` warnings across `138` files; `node --check`, `compileall`, `git diff --check` passed; full `pytest` with MediaMTX + FFmpeg RTSP: **`294 passed, 10 subtests passed, 0 failed`** (`43.92s`).
+
+## V3 Final Validation, Reconciled Attribution & Live RTSP Endurance from `506aa85` — 2026-12-19
+
+- **Reconciled Attribution & Acquisition Safety ([uncertainty_attribution.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/uncertainty_attribution.py), [test_fresh_acquisition_safety.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_fresh_acquisition_safety.py)):**
+  - Reconciled canonical `unknown` reason attribution (`Nw4R3HwwiUY`: `631.598 s` canonical vs `631.596 s` sum, `145` track/acquisition switches; `HyDTdzEc6mA`: `493.868 s` canonical vs `493.870 s` sum, `91` track/acquisition switches).
+  - Added 6 fresh-acquisition safety & reconciliation tests (`6 passed`).
+  - Matched V2 (`v3_reacquisition=False`) vs V3 holdout on `HyDTdzEc6mA.mp4` (`5 FPS`, MPS): `978.68 s` (`58.79%`) → **`1,170.76 s` (`70.33%`)** supported (`+192.08 s`), `685.94 s` → **`493.87 s`** unknown.
+- **Scheduled Reports & Live RTSP Endurance ([FINAL_MONITORING_ACCEPTANCE.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/FINAL_MONITORING_ACCEPTANCE.md)):**
+  - Verified live `POST /api/monitor` scheduled `ouc_high_v1.mp4` → `Class Start Report` (`CSR-20261219-BENCH-V3-c35c`) + PDF/CSV/JSON exports (`HTTP 200`), plus Chrome `1440x900` / `390x844` checks (`0` overflow, `0` page errors).
+  - 15-minute single-camera RTSP endurance (`900.02 s`): `4,364` observations (`4.843 FPS`), `60.39 ms` median inference, `338.7 MB` peak RSS, `report_ready: true`.
+  - 2-minute 2-camera RTSP endurance (`120.02 s`): `578` + `581` observations (`4.73` / `4.81 FPS`), `404.2 MB` peak RSS, `report_ready: true` on both cameras.
+  - Pyright: `0` errors, `0` warnings across `139` files; `node --check`, `compileall`, `git diff --check` passed; full `pytest`: **`300 passed, 2 warnings, 10 subtests passed in 50.22s`**.

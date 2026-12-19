@@ -40,15 +40,18 @@ Inspected installed `ultralytics.trackers.byte_tracker.BYTETracker.__init__(self
 | Recording (Role) | Duration | Direct s | Inferred s | Supported s (%) | Unknown s (%) | Episodes `> 30 s` | Max Unknown | Wall s / RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Nw4R3HwwiUY.mp4` (V2 baseline) | 2,154.12 | 850.05 | 207.01 | 1,057.06 (49.07%) | 1,097.06 (50.93%) | 3 | 58.46 s | 375.87 / 529.0 MB |
-| `Nw4R3HwwiUY.mp4` (**V3 fix**) | 2,154.12 | **1,245.64** | **276.88** | **1,522.52 (70.68%)** | **631.60 (29.32%)** | **0** | **21.02 s** | 361.35 / 507.4 MB |
-| `HyDTdzEc6mA.mp4` (**V3 untouched holdout**) | 1,664.62 | **858.36** | **312.40** | **1,170.76 (70.33%)** | **493.87 (29.67%)** | **0** | **26.48 s** | 302.50 / 580.8 MB |
+| `Nw4R3HwwiUY.mp4` (**V3 fix**) | 2,154.12 | **1,245.64** | **276.88** | **1,522.52 (70.68%)** | **631.60 (29.32%)** | **0** | **21.02 s** | 347.62 / 594.7 MB |
+| `HyDTdzEc6mA.mp4` (V2 baseline, matched) | 1,664.62 | 717.59 | 261.09 | 978.68 (58.79%) | 685.94 (41.21%) | 1 | 31.07 s | 260.18 / 598.6 MB |
+| `HyDTdzEc6mA.mp4` (**V3 untouched holdout**) | 1,664.62 | **858.36** | **312.40** | **1,170.76 (70.33%)** | **493.87 (29.67%)** | **0** | **26.48 s** | 255.47 / 592.6 MB |
 
 *Note: Reduced uncertainty reflects elimination of a verified tracking-association deadlock, not independently measured field accuracy (no human-reviewed ground-truth labels exist).*
 
-## 5. Verification
+## 5. Verification & Reconciled Attribution
 
+- Reconciled canonical `unknown` attribution in [uncertainty_attribution.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/uncertainty_attribution.py) (`Nw4R3HwwiUY`: `631.598 s` canonical vs `631.596 s` reason sum, `145` track/acquisition switches; `HyDTdzEc6mA`: `493.868 s` canonical vs `493.870 s` reason sum, `91` track/acquisition switches).
+- Added 6 negative safety & reconciliation tests in [test_fresh_acquisition_safety.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_fresh_acquisition_safety.py).
 - Added deterministic deadlock regression test (`test_dead_primary_track_releases_after_hold_and_reacquires_new_candidate`) in `tests/test_temporal_engine_v2.py`.
 - Added end-to-end PostgreSQL + API + PDF/CSV/JSON export test for the combined `09:00–09:55` Class Start & Early End scenario in `tests/test_scheduled_reports_e2e.py`.
-- **Pyright:** `0` errors, `0` warnings across `138` files.
+- **Pyright:** `0` errors, `0` warnings across `139` files.
 - **Static checks:** `node --check`, `compileall`, `git diff --check` passed.
-- **Full `pytest` with MediaMTX + FFmpeg RTSP & PostgreSQL:** **`294 passed, 10 subtests passed, 0 failed`** (`43.92s`).
+- **Full `pytest` with MediaMTX + FFmpeg RTSP & PostgreSQL:** **`300 passed, 10 subtests passed, 0 failed`** (`50.22s`).

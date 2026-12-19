@@ -1198,7 +1198,8 @@ class Session:
                             latest_track = None
                             latest_role_decision.update(status="temporarily_uncertain", reason="primary_left_camera_view")
                         elif (
-                            track_aware
+                            getattr(self, "v3_reacquisition", True)
+                            and track_aware
                             and acquired is not None
                             and not acquired.ambiguous
                             and primary.last_supported is not None
@@ -1215,7 +1216,8 @@ class Session:
                             selected, direct_support = acquired, True
                             latest_role_decision["reason"] = presence_reason = "fresh_acquisition_after_track_loss"
                         elif (
-                            track_aware
+                            getattr(self, "v3_reacquisition", True)
+                            and track_aware
                             and acquired is None
                             and primary.last_supported is not None
                             and t - primary.last_supported > role_config.tracked_continuity_hold_seconds

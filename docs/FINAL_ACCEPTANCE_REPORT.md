@@ -69,3 +69,13 @@ See the [release gates](RELEASE_ACCEPTANCE_CHECKLIST.md), [same-clip benchmarks]
 ## Track-aware temporal presence follow-up
 
 The screenshot’s Day25 session used an older Hybrid G worker with persistent tracking support disabled. In a matched G3 replay, Day25 supported time changed from 346.947 to 364.364 seconds, and Mar31 remained at 270.871 seconds. The new logic preserves role support across compatible observations with fluctuating scores, bounds retrospective gap credit, and distinguishes direct evidence, tracking support, uncertainty and unavailable footage. The isolated Chrome replay and canonical exports passed, including the annotated MP4. The full neural 10 FPS run remained blocked by the host swap guard. See [Temporal Presence Stability](TEMPORAL_PRESENCE_STABILITY_REPORT.md) for provenance, transition examples and reproducible results.
+
+## Temporal Presence V3, Live Endurance & Final Verification — 2026-12-19
+
+- **Reconciled Uncertainty Attribution & V3 Holdout ([TEMPORAL_PRESENCE_V3_EVALUATION.md](TEMPORAL_PRESENCE_V3_EVALUATION.md), [FINAL_MONITORING_ACCEPTANCE.md](FINAL_MONITORING_ACCEPTANCE.md)):**
+  - Reconciled canonical `unknown` attribution in `scripts/uncertainty_attribution.py` (`Nw4R3HwwiUY`: `631.598 s` canonical vs `631.596 s` primary-reason sum; `HyDTdzEc6mA`: `493.868 s` canonical vs `493.870 s` primary-reason sum).
+  - Matched `HyDTdzEc6mA.mp4` 5 FPS holdout comparison: V2 baseline `978.68 s` (`58.79%`) supported / `685.94 s` unknown → V3 `1,170.76 s` (`70.33%`) supported / `493.87 s` unknown (`+192.08 s` / `+11.54 pp`).
+- **Live RTSP Endurance (`scripts/live_monitor_probe.py`):**
+  - 15-minute single-camera (`900.02 s`): `4,364` observations (`4.843 FPS`), `60.39 ms` median inference, `338.7 MB` peak RSS, `0` preview drops, `report_ready: true`.
+  - 2-minute 2-camera (`120.02 s`): `578` + `581` observations (`4.73` / `4.81 FPS`), `404.2 MB` peak RSS, `0` drops, `report_ready: true` on both cameras.
+- **Verification:** `300 passed, 10 subtests passed` (`pytest -q`, `50.22s`), `0` Pyright errors/warnings across `139` files, Chrome E2E across `1440x900` and `390x844` passed with `0` overflow and `0` page errors.

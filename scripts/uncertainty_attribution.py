@@ -20,6 +20,50 @@ from classpulse.session import Session
 from classpulse.tracking import TrackingConfig, UltralyticsByteTrackAdapter
 
 
+def reconcile_unknown_reasons(samples: list[dict], ledger_intervals: list[dict], period: float) -> tuple[dict[str, float], float]:
+    """Attribute mutually exclusive canonical unknown intervals to primary sample reasons."""
+    unknown_segs = [
+        (float(seg["start"]), float(seg["end"]))
+        for seg in ledger_intervals
+        if str(seg.get("state")) in {"unknown", "uncertain"}
+    ]
+    reason_durations: dict[str, float] = {}
+    for us, ue in unknown_segs:
+        # Find samples overlapping [us, ue)
+        matched = False
+        for i, s in enumerate(samples):
+            s0 = float(s["t"])
+            s1 = float(samples[i + 1]["t"]) if i + 1 < len(samples) else s0 + period
+            ov = max(0.0, min(ue, s1) - max(us, s0))
+            if ov <= 0.0:
+                continue
+            matched = True
+            cat = _categorize_reason(str(s.get("reason") or "unresolved"))
+            reason_durations[cat] = reason_durations.get(cat, 0.0) + ov
+        if not matched:
+            reason_durations["unresolved"] = reason_durations.get("unresolved", 0.0) + (ue - us)
+    total_canonical_unknown = sum(e - s for s, e in unknown_segs)
+    return {k: round(v, 3) for k, v in sorted(reason_durations.items(), key=lambda x: -x[1])}, round(total_canonical_unknown, 3)
+
+
+def _categorize_reason(reason: str) -> str:
+    if reason == "physical_track_unobserved":
+        return "no_current_person_or_track_lost"
+    if reason == "physical_correspondence_unverified":
+        return "track_association_rejected"
+    if reason == "insufficient_teacher_evidence":
+        return "no_viable_teacher_candidate"
+    if reason == "sustained_contradictory_role_evidence":
+        return "contradictory_role_evidence"
+    if reason == "accumulated_role_evidence_expired":
+        return "temporal_evidence_expired"
+    if reason == "temporarily_unobserved":
+        return "short_occlusion_unreconciled"
+    if reason == "competing_candidate_at_different_scale":
+        return "competing_teacher_candidate"
+    return reason
+
+
 def analyze_recording(video_path: Path, out_json: Path, *, target_fps: int = 5, device: str = "mps") -> dict:
     root = Path(__file__).resolve().parents[1]
     role_cfg = RoleIntelligenceConfig(**json.loads((root / "configs/role_intelligence_profiles.json").read_text())["profiles"]["hybrid_g3"])
@@ -84,6 +128,30 @@ def analyze_recording(video_path: Path, out_json: Path, *, target_fps: int = 5, 
     elapsed = time.perf_counter() - t0
     rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024)
 
+    ledger_intervals = (res.get("presence_ledger") or {}).get("intervals") or []
+    canonical_reasons, canonical_unknown_s = reconcile_unknown_reasons(samples, ledger_intervals, period)
+
+    # Track fresh acquisition & switch events
+    acq_events: list[dict] = []
+    prev_tid = None
+    prev_sup_t = None
+    for s in samples:
+        if s["state"] in {"present", "inferred"} and s["tid"] and s["tid"] != prev_tid:
+            if prev_tid is not None:
+                acq_events.append({
+                    "prev_track_id": prev_tid,
+                    "prev_last_supported_s": round(prev_sup_t, 3) if prev_sup_t is not None else None,
+                    "new_track_id": s["tid"],
+                    "acquisition_s": round(s["t"], 3),
+                    "reason": s["reason"],
+                    "tc": s["tc"],
+                    "assoc": s["assoc"],
+                    "acc": s["acc"],
+                })
+            prev_tid = s["tid"]
+        if s["state"] in {"present", "inferred"}:
+            prev_sup_t = s["t"]
+
     # Duration-weighted reason attribution for sample-level unknown observations
     reason_durations: dict[str, float] = {}
     reason_counts = Counter()
@@ -92,22 +160,7 @@ def analyze_recording(video_path: Path, out_json: Path, *, target_fps: int = 5, 
     for i, s in enumerate(samples):
         dt = (samples[i + 1]["t"] - s["t"]) if i + 1 < len(samples) else period
         if s["state"] == "unknown":
-            if s["reason"] == "physical_track_unobserved":
-                cat = "no_current_person_or_track_lost"
-            elif s["reason"] == "physical_correspondence_unverified":
-                cat = "track_association_rejected"
-            elif s["reason"] == "insufficient_teacher_evidence":
-                cat = "no_viable_teacher_candidate"
-            elif s["reason"] == "sustained_contradictory_role_evidence":
-                cat = "contradictory_role_evidence"
-            elif s["reason"] == "accumulated_role_evidence_expired":
-                cat = "temporal_evidence_expired"
-            elif s["reason"] == "temporarily_unobserved":
-                cat = "short_occlusion_unreconciled"
-            elif s["reason"] == "competing_candidate_at_different_scale":
-                cat = "competing_teacher_candidate"
-            else:
-                cat = s["reason"]
+            cat = _categorize_reason(s["reason"])
             reason_durations[cat] = reason_durations.get(cat, 0.0) + dt
             reason_counts[cat] += 1
             cur_ep.append(s)
@@ -163,8 +216,12 @@ def analyze_recording(video_path: Path, out_json: Path, *, target_fps: int = 5, 
         "unknown_mean_s": round(statistics.mean(ep_durs), 2) if ep_durs else 0.0,
         "unknown_median_s": round(statistics.median(ep_durs), 2) if ep_durs else 0.0,
         "unknown_max_s": round(max(ep_durs), 2) if ep_durs else 0.0,
+        "canonical_unknown_s": canonical_unknown_s,
+        "canonical_unknown_duration_by_reason_s": canonical_reasons,
         "sample_unknown_duration_by_reason_s": {k: round(v, 2) for k, v in sorted(reason_durations.items(), key=lambda x: -x[1])},
         "sample_unknown_counts_by_reason": dict(reason_counts.most_common()),
+        "fresh_acquisition_events_count": len(acq_events),
+        "fresh_acquisition_events_sample": acq_events[:15],
         "transitions": dict(transitions.most_common()),
         "top_longest_unknown_episodes": sorted(episodes, key=lambda x: -x["duration_s"])[:10],
     }
