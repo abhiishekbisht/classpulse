@@ -1197,6 +1197,34 @@ class Session:
                             teacher_intelligence.reset_role()
                             latest_track = None
                             latest_role_decision.update(status="temporarily_uncertain", reason="primary_left_camera_view")
+                        elif (
+                            track_aware
+                            and acquired is not None
+                            and not acquired.ambiguous
+                            and primary.last_supported is not None
+                            and t - primary.last_supported > role_config.role_continuity_hold_seconds
+                            and t - teacher_intelligence.support_start(acquired.track_id)
+                            >= role_config.confirmation_span_seconds
+                            and any(ev.track_id == acquired.track_id and not ev.contradictory for ev in evidence)
+                        ):
+                            # Primary track has been unobserved beyond role_continuity_hold_seconds;
+                            # perform a fresh, uninherited acquisition on the newly verified candidate.
+                            primary.acquire(acquired.track_id, t)
+                            _, presence_reason = primary.evaluate_current(
+                                acquired, t, role_config, direct_threshold=self.role_confirmation_threshold)
+                            selected, direct_support = acquired, True
+                            latest_role_decision["reason"] = presence_reason = "fresh_acquisition_after_track_loss"
+                        elif (
+                            track_aware
+                            and acquired is None
+                            and primary.last_supported is not None
+                            and t - primary.last_supported > role_config.tracked_continuity_hold_seconds
+                        ):
+                            # Release dead primary association after prolonged loss so new candidates are not blocked.
+                            primary.leave_view()
+                            teacher_intelligence.reset_role()
+                            latest_track = None
+                            latest_role_decision.update(status="temporarily_uncertain", reason="primary_association_expired")
                         elif (historical is None and acquired is not None and primary.last_supported is not None
                               and acquired.first_seen >= primary.last_supported - 1.0
                               and acquired.track_id not in primary.seen_while_supported

@@ -295,3 +295,16 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
   - Playwright Chrome (`/admin/storage` across `1440x900`, `1280x800`, `768x1024`, `390x844`): `ADMIN_STORAGE_PLAYWRIGHT_OK`, `Running=0`, `401` unauthorized, `0` errors, `0` HTTP 5xx.
   - Combined `09:00–09:55` report fixture ([test_storage_and_combined_reports.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_storage_and_combined_reports.py)): `LATE_START` (`480s`), `ENDED_EARLY_DID_NOT_RETURN` (`2,100s` presence, `1,200s` absence, `300s` temp absence, `420s` final early departure, `63.64%`).
   - Pyright: `0` errors, `0` warnings across `136` files; `node --check`, `compileall`, `git diff --check` passed; full `pytest` with MediaMTX + FFmpeg RTSP: **`292 passed, 10 subtests passed, 0 failed`** (`52.45s`).
+
+## Temporal Presence Engine V3 Deadlock Fix & Holdout Benchmark from `9dba9a7` — 2026-12-19
+
+- **Uncertainty Attribution (`scripts/uncertainty_attribution.py` on `Nw4R3HwwiUY.mp4`, `2,154.12 s`):**
+  - Identified **`963.36 s` out of `1,097.06 s` (`87.8%`)** of uncertainty as `track_association_rejected` (`physical_correspondence_unverified`), caused by `fresh_acquisition_after_track_loss` deadlocking on dead primary tracks (`historical is None` blocked for `8.0 s` + `seen_while_supported` permanently blocking pre-existing tracks).
+  - Audited `ultralytics.trackers.byte_tracker.BYTETracker`: confirmed `self.max_frames_lost = args.track_buffer`, so `UltralyticsByteTrackAdapter`'s seconds-to-frames conversion is exact.
+- **V3 Fix ([session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py)) & Results ([TEMPORAL_PRESENCE_V3_EVALUATION.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/TEMPORAL_PRESENCE_V3_EVALUATION.md)):**
+  - After `t - primary.last_supported > role_continuity_hold_seconds` (`3.0 s`), allows fresh uninherited acquisition on a verified candidate (`confirmation_span_seconds`, non-ambiguous, non-contradictory) and expires dead primary tracks after `tracked_continuity_hold_seconds`.
+  - **`Nw4R3HwwiUY.mp4` (`35.9 min`, diagnostic):** `1,057.06 s` (49.07%) → **`1,522.52 s` (70.68%)** supported; unknown `1,097.06 s` → **`631.60 s`** (`-465.46 s`); episodes `> 30 s` **`3` → `0`**; max episode `58.46 s` → **`21.02 s`** (`361.35 s` wall, `507.4 MB` peak RSS).
+  - **`HyDTdzEc6mA.mp4` (`27.7 min`, untouched holdout):** `858.36 s` direct + `312.40 s` inferred = **`1,170.76 s` (70.33%)** supported; `493.87 s` unknown; **`0` episodes `> 30 s`** (`302.50 s` wall, `580.8 MB` peak RSS).
+- **E2E Reports & Regression Verification:**
+  - Added [test_scheduled_reports_e2e.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_scheduled_reports_e2e.py) (PostgreSQL persistence, shared canonical timeline/policy snapshot, API, PDF/CSV/JSON exports for combined `09:00–09:55` fixture) and deadlock regression test in [test_temporal_engine_v2.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_temporal_engine_v2.py).
+  - Pyright: `0` errors, `0` warnings across `138` files; `node --check`, `compileall`, `git diff --check` passed; full `pytest` with MediaMTX + FFmpeg RTSP: **`294 passed, 10 subtests passed, 0 failed`** (`43.92s`).
