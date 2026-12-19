@@ -363,3 +363,18 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - Set `CLASSPULSE_CCTV_OCCLUSION_3S=1` before launching Studio to enable the recorded Hybrid G3 experiment. The default stays 0.9 seconds. Extended association is limited to the established track and requires a current role-eligible observation with generic-person support and the existing motion/ambiguity checks. Gap credit is retrospective and cannot cross missing footage. Arrival, punctuality and halo settings were preserved.
 - One matched replay on the available 10-second OUC recording produced 50 identical sample states with both policies, 6.8 s supported, 3.2 s uncertain, zero absence and zero No Data. Day25 and Mar31 source files were unavailable to the replay. The reviewed stills do not establish identity across occlusions, so there is no measured field precision difference and the option stays disabled.
 - Targeted suite passed 41 tests, including opt-in selection, association after compatible occlusion, incompatible motion and camera-clock reset. No full suite was run.
+
+### Live Monitoring Integration & Unified Hybrid G3 Pipeline from `365b62d` — 2026-12-19
+
+- **Root causes found & fixed:**
+  - `classpulse/live_feed.py:255`: downgraded standalone live feeds to legacy `hybrid_g` instead of `hybrid_g3` (visible in `/reports` as `hybrid_g · 0f46a0ff`, `0s (0%)` presence). Now always defaults to `hybrid_g3`.
+  - `classpulse/webcam.py:273`: gated `primary.acquire` / `evaluate_current` behind `if self._classroom_context:`, leaving `present = State.UNKNOWN` (`0s / 0%`) on every standalone live frame even at `89.4%–92.9%` confidence. Now runs unified Hybrid G3 primary-teacher confirmation in both standalone and scheduled live feeds.
+  - `classpulse/webcam.py:124–143`: unified ByteTrack (`track_buffer_seconds=2.5, frame_rate=5.0`) and `Fusion` (`nms=0.50, role_confirmation_confidence=0.449, preserve_teacher_candidates=True`) with recorded `Session`.
+  - `classpulse/live_feed.py:412–415` & `scripts/rtsp_fixture.sh`: removed blind `cap.grab()` skipping of H.264 reference frames (macroblock corruption) and set RTSP fixture to `-r 10 -bf 0 -g 10 -keyint_min 10`.
+  - `classpulse/templates/studio.html` & `classpulse/static/js/studio.js`: added `#cp-lf-occ-select` to attach scheduled lecture occurrences directly in Live feed, cleared canvas overlay in live mode (no duplicate label over server-baked JPEG), updated header badge to `live`, disabled `Connect`/`Start` while streaming (`0` `409` errors), and hid stale upload-mode `Presence Timeline` / `100%` / `2606s` state.
+- **Verification (live MediaMTX RTSP + `34.mp4`):**
+  - Before (`44f7e620`): `hybrid_g3`, `evidence: —`, `present: 0.0 s (0%)`.
+  - After (`4264e0cf-a013-49d5-92c6-2c0a5d5d0d72`, `11s` live run): `model_profile: hybrid_g3`, `stage_badge: live`, `time: 11s live`, `evidence: 0.91`, **`present: 1.48 s` (`13.39%` initial entry)**, `38` observations, `0` `409` errors, `0` page errors.
+  - **Pyright:** `0` errors, `0` warnings across `142` files (`8.029 s`).
+  - **Syntax & targeted tests:** `py_compile`, `node --check`, `git diff --check` passed; `pytest` (live RTSP, scheduled reports, canonical presence, safety, QA): **`33 passed, 2 warnings in 9.27s`**.
+- **Remaining limits:** Full-length real-time lecture validation, campus-scale (`80–175` rooms) capacity beyond this `8 GB` M2, and independent human-reviewed accuracy ground truth remain open.

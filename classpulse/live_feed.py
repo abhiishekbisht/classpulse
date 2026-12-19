@@ -252,9 +252,9 @@ class LiveFeedManager:
             from .punctuality import LecturePunctualityEngine
             self._punctuality = LecturePunctualityEngine() if lecture_context else None
             previous = repo.analysis_snapshot(identifier) if scheduled_at is not None else None
-            role_profile = "hybrid_g3" if lecture_context else "hybrid_g"
+            role_profile = "hybrid_g3"
             if previous:
-                role_profile = previous.get("performance", {}).get("configuration", {}).get("profile", "hybrid_g")
+                role_profile = previous.get("performance", {}).get("configuration", {}).get("profile", "hybrid_g3")
             persist(lambda: repo.create_analysis(
                 identifier, None, model_profile=role_profile, source_type="live_feed",
                 classroom_id=classroom_id, lecture_occurrence_id=lecture_occurrence_id,
@@ -409,9 +409,7 @@ class LiveFeedManager:
                         backoff = min(8.0, backoff * 2.0)
                         continue
                 else:
-                    # Flush up to 2 stale buffered frames before decoding latest frame
-                    for _ in range(2):
-                        skipped += int(bool(cap.grab()))
+                    # Read sequentially with CAP_PROP_BUFFERSIZE=1 to avoid skipping H.264 reference frames (macroblock corruption).
                     ok, frame = cap.read()
                     if not ok or frame is None or frame.size == 0:
                         cap.release()

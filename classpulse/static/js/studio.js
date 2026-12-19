@@ -150,11 +150,13 @@ function updateOverview(dets = [], snapshot = null, observation = snapshot?.fram
   }
   if (snapshot) {
     const progress = snapshot.progress ?? (snapshot.duration > 0 ? snapshot.elapsed / snapshot.duration : null);
-    const pct = Number.isFinite(progress) ? `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%` : "—";
+    const pct = sourceMode !== "upload" && snapshot.lifecycle === "RUNNING"
+      ? "Live"
+      : Number.isFinite(progress) ? `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%` : "—";
     document.getElementById("cp-ov-prog").textContent = snapshot.lifecycle === "FAILED" ? "Failed" : ["CANCELLED", "INTERRUPTED"].includes(snapshot.lifecycle) ? "Interrupted" : snapshot.lifecycle === "INCOMPLETE" ? "Incomplete coverage" : pct;
-    const dur = snapshot.duration ?? selectedRec?.duration_seconds ?? selectedRec?.duration;
+    const dur = sourceMode === "upload" ? (snapshot.duration ?? selectedRec?.duration_seconds ?? selectedRec?.duration) : null;
     const elapsed = snapshot.elapsed ?? videoEl.currentTime ?? 0;
-    document.getElementById("cp-ov-time").textContent = dur ? `${Math.round(elapsed)}s / ${Math.round(dur)}s` : `${Math.round(elapsed)}s`;
+    document.getElementById("cp-ov-time").textContent = dur ? `${Math.round(elapsed)}s / ${Math.round(dur)}s` : (sourceMode !== "upload" ? `${Math.round(elapsed)}s live` : `${Math.round(elapsed)}s`);
     const inf = snapshot.performance?.inference_fps;
     document.getElementById("cp-ov-fps").textContent = inf ? `${Number(inf).toFixed(2)} / native` : "— / native";
     if (sourceMode !== "upload") {
@@ -399,7 +401,8 @@ function renderSyncLoop() {
       }
     }
   } else if (sourceMode !== "upload" && imgEl.style.display !== "none") {
-    drawDetectionsOnCanvas(overlayCanvas, imgEl, currentDetections, { stickyTrackId, observation: currentObservation, viewMode: annViewMode });
+    // Live feed JPEG frames already include server-rendered annotations; keep canvas clear to avoid duplicate labels.
+    clearOverlay();
   }
   rafId = window.requestAnimationFrame(renderSyncLoop);
 }
@@ -427,7 +430,20 @@ function connectStream(sid) {
     if (sourceMode !== "upload") {
       currentDetections = dets;
       currentObservation = data.observation || null;
-      if (data.camera_health === "no_data") imgEl.style.display = "none";
+      if (data.camera_health === "no_data") {
+        imgEl.style.display = "none";
+        document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("no_data", "disconnected");
+      } else {
+        document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("running", "live");
+        const connBtn = document.getElementById("cp-lf-connect");
+        const startBtn = document.getElementById("cp-lf-start");
+        const stopBtn = document.getElementById("cp-lf-stop");
+        const discBtn = document.getElementById("cp-lf-disconnect");
+        if (connBtn) connBtn.disabled = true;
+        if (startBtn) startBtn.disabled = true;
+        if (stopBtn) stopBtn.disabled = false;
+        if (discBtn) discBtn.disabled = false;
+      }
       if (data.jpeg) {
         imgEl.src = data.jpeg.startsWith("data:") ? data.jpeg : `data:image/jpeg;base64,${data.jpeg}`;
         imgEl.style.display = "block";
@@ -633,6 +649,8 @@ function switchSource(mode) {
   });
   document.getElementById("cp-controls-upload").style.display = mode === "upload" ? "grid" : "none";
   document.getElementById("cp-controls-live").style.display = mode === "live_feed" ? "flex" : "none";
+  const followWrap = document.getElementById("cp-follow-wrap");
+  if (followWrap) followWrap.style.display = mode === "upload" ? "inline-flex" : "none";
   if (mode === "upload") {
     imgEl.style.display = "none";
     if (!selectedRec) {
@@ -648,6 +666,29 @@ function switchSource(mode) {
     videoEl.style.display = "none";
     document.getElementById("cp-upload-drop").style.display = "none";
     document.getElementById("cp-stage-box")?.classList.remove("stage-empty");
+    // Hide stale upload-session artifacts when entering Live feed.
+    const tl = document.getElementById("cp-studio-timeline");
+    if (tl) tl.style.display = "none";
+    const pm = document.getElementById("cp-playback-mode-wrap");
+    if (pm) pm.style.display = "none";
+    const ml = document.getElementById("cp-ov-mode-label");
+    if (ml) ml.style.display = "none";
+    const progEl = document.getElementById("cp-ov-prog");
+    if (progEl) progEl.textContent = "Live";
+    const aPosEl = document.getElementById("cp-ov-analysis-time");
+    if (aPosEl) aPosEl.textContent = "—";
+    const expRep = document.getElementById("cp-exp-report");
+    if (expRep) expRep.disabled = true;
+    const expMp4 = document.getElementById("cp-exp-mp4");
+    if (expMp4) expMp4.disabled = true;
+    ["pdf", "csv", "json"].forEach((ext) => {
+      const a = document.getElementById(`cp-dl-${ext}`);
+      if (a) {
+        a.removeAttribute("href");
+        a.style.pointerEvents = "none";
+        a.style.opacity = "0.45";
+      }
+    });
   }
 }
 
@@ -663,9 +704,12 @@ async function loadMetadata() {
     const opts = recordings.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.display_name || r.filename || r.original_filename || r.id)}</option>`).join("");
     document.getElementById("cp-existing-rec").innerHTML = `<option value="">Or select existing recording…</option>${opts}`;
     document.getElementById("cp-upload-rec-bar").innerHTML = `<option value="">Select recording…</option>${opts}`;
-    document.getElementById("cp-occ-select").innerHTML =
+    const occHtml =
       `<option value="">Standalone (no lecture)</option>` +
       occurrences.map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.subject)} (${escapeHtml(o.room_code || "")})</option>`).join("");
+    document.getElementById("cp-occ-select").innerHTML = occHtml;
+    const lfOcc = document.getElementById("cp-lf-occ-select");
+    if (lfOcc) lfOcc.innerHTML = occHtml;
   } catch {
     // ignore
   }
@@ -984,16 +1028,17 @@ async function boot() {
   });
   document.getElementById("cp-lf-start").addEventListener("click", async () => {
     const url = getRtspUrl();
-    const occId = document.getElementById("cp-occ-select")?.value || null;
+    const occId = document.getElementById("cp-lf-occ-select")?.value || document.getElementById("cp-occ-select")?.value || null;
     try {
       const res = await api.startLiveFeed({ stream_url: url || null, lecture_occurrence_id: occId });
       sessionId = res.session_id || res.id;
+      document.getElementById("cp-lf-connect").disabled = true;
       document.getElementById("cp-lf-stop").disabled = false;
       document.getElementById("cp-lf-disconnect").disabled = false;
       document.getElementById("cp-lf-start").disabled = true;
       document.getElementById("cp-stage-badge").innerHTML = statusBadgeHtml("running", "live");
       connectStream(sessionId);
-      showToast("Live detection started.", "success");
+      showToast("Live detection started (Hybrid G3).", "success");
     } catch (err) {
       showToast(err?.message || "Failed to start live detection.", "error");
     }

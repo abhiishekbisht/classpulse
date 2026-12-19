@@ -70,7 +70,7 @@ class WebcamInferenceManager:
         with self._lock:
             return self._active
 
-    def _load_role_config(self, profile: str = "hybrid_g") -> RoleIntelligenceConfig:
+    def _load_role_config(self, profile: str = "hybrid_g3") -> RoleIntelligenceConfig:
         role_path = self.root / "configs" / "role_intelligence_profiles.json"
         data = json.loads(role_path.read_text(encoding="utf-8"))
         cfg = data["profiles"].get(profile) or data["profiles"]["temporal_spatial"]
@@ -125,7 +125,8 @@ class WebcamInferenceManager:
                 track_high_thresh=0.35,
                 track_low_thresh=0.10,
                 new_track_thresh=0.25,
-                track_buffer=30,
+                track_buffer_seconds=2.5,
+                frame_rate=5.0,
                 match_thresh=0.85,
             )
             self._tracker = TrackManager(
@@ -136,10 +137,11 @@ class WebcamInferenceManager:
                     allow_track_recovery=True,
                 )
             )
-            profile = role_profile or ("hybrid_g3" if classroom_context else "hybrid_g")
+            profile = role_profile or "hybrid_g3"
             self._intel = TeacherIntelligence(config=self._load_role_config(profile))
             self._fusion = Fusion(self._teacher_detector, self._person_detector, cadence=1,
-                                  role_confirmation_confidence=.449 if profile == "hybrid_g3" else .35, nms=.7,
+                                  role_confirmation_confidence=.449 if profile == "hybrid_g3" else .35,
+                                  nms=.50 if profile == "hybrid_g3" else .7,
                                   preserve_teacher_candidates=profile == "hybrid_g3")
             self._primary = PrimaryTeacherAssociation()
             self._geometry = geometry
@@ -268,7 +270,8 @@ class WebcamInferenceManager:
             selected = None
             support_started = None
             presence_reason = dec.reason
-            if self._classroom_context:
+            # Run unified Hybrid G3 primary-teacher confirmation in both standalone and scheduled live feeds.
+            if True:
                 if primary.track_id is None and dec.track_id and any(e.track_id == dec.track_id for e in ev_list):
                     primary.acquire(dec.track_id, ts)
                     support_started = self._intel.support_start(dec.track_id)
