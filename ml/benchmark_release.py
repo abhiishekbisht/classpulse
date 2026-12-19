@@ -39,6 +39,7 @@ def _generate_h264_clip(path: Path, seconds: int, fps: int = 2, width: int = 640
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert proc.stdin is not None  # Popen creates the pipe requested above.
     base = np.full((height, width, 3), (26, 36, 42), dtype=np.uint8)
     for gx in range(0, width, 80):
         cv2.line(base, (gx, 0), (gx, height), (40, 54, 62), 1)
@@ -167,16 +168,21 @@ def run_benchmark(*, workload_seconds: int = 1800, cpu_seconds: int = 120) -> di
             ],
         )
 
-        def run_http_leg(recording_id: str, occ_id: str, device: str) -> dict:
+        def run_http_leg(recording_id: str | None, device: str) -> dict:
+            if recording_id is None:
+                raise RuntimeError("Benchmark recording was not registered.")
             t_start = perf_counter()
             res = client.post(
                 "/api/monitor",
-                json={"recording_id": recording_id, "occurrence_id": occ_id, "device": device},
+                json={"recording_id": recording_id, "device": device},
             )
             if res.status_code != 202:
                 raise RuntimeError(f"Benchmark start failed ({res.status_code}): {res.text}")
             sid = res.json()["session_id"]
-            monitor.worker.join(timeout=600)
+            worker = monitor.worker
+            if worker is None:
+                raise RuntimeError("Benchmark start returned without a worker.")
+            worker.join(timeout=600)
             wall_total = perf_counter() - t_start
             snap = client.get("/api/monitor").json()
             if snap.get("lifecycle") != "COMPLETED":
@@ -237,8 +243,8 @@ def run_benchmark(*, workload_seconds: int = 1800, cpu_seconds: int = 120) -> di
                 ctx = AuthContext(user=user, session=session)
                 server.app.dependency_overrides[require_admin] = lambda: ctx
                 try:
-                    mps_res = run_http_leg(rec_mps["id"], "D1-BENCH-MPS", "mps")
-                    cpu_res = run_http_leg(rec_cpu["id"], "D1-BENCH-CPU", "cpu")
+                    mps_res = run_http_leg(rec_mps["id"], "mps")
+                    cpu_res = run_http_leg(rec_cpu["id"], "cpu")
                 finally:
                     server.app.dependency_overrides.pop(require_admin, None)
 

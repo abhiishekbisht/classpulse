@@ -317,7 +317,7 @@ def test_mandatory_43_minute_presence_and_grace_separation():
     assert totals["absent"] == pytest.approx(720.0, abs=1e-6)
     assert totals["unknown"] == pytest.approx(0.0, abs=1e-6)
     assert totals["no_data"] == pytest.approx(0.0, abs=1e-6)
-    assert sum(totals.values()) == pytest.approx(3300.0, abs=1e-6)
+    assert pres + totals["absent"] + totals["unknown"] + totals["no_data"] == pytest.approx(3300.0, abs=1e-6)
     assert (pres / 3300.0) * 100.0 == pytest.approx(78.181818, abs=1e-4)
     assert snap["arrival_at"] == pytest.approx(240.0, abs=1e-6)
     assert len(snap["departures"]) == 2
@@ -328,7 +328,7 @@ def test_mandatory_43_minute_presence_and_grace_separation():
     # Policy grace (300s) classifies 240s arrival as on time and 180s early departure as on time,
     # without inflating presence duration (stays 2580.0s, not 3300.0s).
     policy = Policy(duration=3300.0, grace=300, attendance_deadline=900, end_grace=300, minimum_ratio=0.75)
-    assert snap["arrival_at"] <= policy.grace
+    assert snap["arrival_at"] is not None and snap["arrival_at"] <= policy.grace
     assert (3300.0 - snap["departures"][1]["at"]) <= policy.end_grace
     assert pres / policy.duration >= policy.minimum_ratio
 

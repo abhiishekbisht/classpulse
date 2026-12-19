@@ -49,9 +49,15 @@ class PunctualityTimelineSpecTests(unittest.TestCase):
         self.assertEqual(cfg["punctuality"]["early_end_cutoff_min"], 5.0)
         self.assertEqual(cfg["punctuality"]["presence_criterion"], 0.75)
 
-        self.assertEqual(teacher_tier(0.95)["hex"], "#1f9d55")
-        self.assertEqual(teacher_tier(0.80)["hex"], "#f2b01e")
-        self.assertEqual(teacher_tier(0.55)["hex"], "#d62839")
+        tier = teacher_tier(0.95)
+        assert tier is not None
+        self.assertEqual(tier["hex"], "#1f9d55")
+        tier = teacher_tier(0.80)
+        assert tier is not None
+        self.assertEqual(tier["hex"], "#f2b01e")
+        tier = teacher_tier(0.55)
+        assert tier is not None
+        self.assertEqual(tier["hex"], "#d62839")
         self.assertEqual(SECONDARY_HEX, "#8a94a6")
         self.assertEqual(len(TEACHER_TIERS), 3)
 

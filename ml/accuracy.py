@@ -7,8 +7,29 @@ import json
 import math
 from pathlib import Path
 from statistics import mean
+from typing import Any, TypedDict
 
 from classpulse.tracking import intersection_over_union as iou
+
+
+class DetectionMetrics(TypedDict):
+    tp: int
+    fp: int
+    fn: int
+    precision: float | None
+    recall: float | None
+    f1: float | None
+
+
+class AnalysisMetrics(TypedDict):
+    detection: DetectionMetrics
+    conditions: dict[str, DetectionMetrics]
+    frame_detector: dict[str, int]
+    role: dict[str, int]
+    role_coverage: float | None
+    role_metrics: dict[str, float | dict[str, int] | None]
+    calibration: dict[str, Any]
+    errors: dict[str, list[dict[str, Any]]]
 
 
 def digest(value):
@@ -71,13 +92,13 @@ def adjudicate(frame, threshold, nms):
     return rows
 
 
-def summary(rows):
+def summary(rows) -> DetectionMetrics:
     n = Counter(r['kind'] for r in rows)
     tp,fn = n['tp'],n['fn']
     fp = len(rows)-tp-fn
     ratio = lambda a,b: a/b if b else None
-    return dict(tp=tp,fp=fp,fn=fn,precision=ratio(tp,tp+fp),recall=ratio(tp,tp+fn),
-                f1=ratio(2*tp,2*tp+fp+fn))
+    return DetectionMetrics(tp=tp, fp=fp, fn=fn, precision=ratio(tp, tp+fp), recall=ratio(tp, tp+fn),
+                            f1=ratio(2*tp, 2*tp+fp+fn))
 
 
 def calibration(rows):
@@ -92,7 +113,7 @@ def calibration(rows):
                 ece=sum(b['count']*abs(b['observed']-b['score']) for b in bins)/len(pairs) if pairs else None)
 
 
-def analyze(data, threshold=.6, nms=.6):
+def analyze(data, threshold=.6, nms=.6) -> AnalysisMetrics:
     validate(data)
     if not 0<=threshold<=1 or not 0<=nms<=1:
         raise ValueError('Invalid operating point')
@@ -117,7 +138,7 @@ def analyze(data, threshold=.6, nms=.6):
     selective_role_acc = (available['correct'] / known_role) if known_role else None
     overall_role_acc = (available['correct'] / total_frames) if total_frames else None
     decision_cov = (known_role / total_frames) if total_frames else None
-    return dict(
+    return AnalysisMetrics(
         detection=summary([r for rows in details.values() for r in rows]),
         conditions={tag:summary(rows) for tag,rows in conditions.items()},
         frame_detector=dict(confusion),

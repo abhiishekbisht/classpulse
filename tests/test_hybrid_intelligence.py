@@ -72,7 +72,7 @@ class HybridIntelligenceTests(unittest.TestCase):
             root = Path(td)
             inp = root / "in.mp4"
             out = root / "out_annotated.mp4"
-            w = cv2.VideoWriter(str(inp), cv2.VideoWriter_fourcc(*"mp4v"), 5.0, (640, 480))
+            w = cv2.VideoWriter(str(inp), cv2.VideoWriter.fourcc(*"mp4v"), 5.0, (640, 480))
             for _ in range(10):
                 w.write(np.full((480, 640, 3), (30, 40, 48), dtype=np.uint8))
             w.release()
@@ -180,10 +180,13 @@ class HybridIntelligenceTests(unittest.TestCase):
             ]), encoding="utf-8")
             out_mp4 = root / "annotated.mp4"
             summary_json = root / "annotated.json"
+            assert isinstance(ident, str)
+            occurrence_id = occ["lecture_id"]
+            assert isinstance(occurrence_id, str)
             rc = annotator_main([
                 "--root", str(root),
                 "--recording-id", ident,
-                "--occurrence-id", occ["lecture_id"],
+                "--occurrence-id", occurrence_id,
                 "--states-json", str(states_path),
                 "--output", str(out_mp4),
                 "--summary-json", str(summary_json),

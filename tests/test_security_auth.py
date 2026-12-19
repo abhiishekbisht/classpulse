@@ -44,7 +44,7 @@ class SecurityAuthTests(unittest.TestCase):
         role: str = "admin",
         must_change_password: bool = False,
         is_active: bool = True,
-    ) -> int:
+    ) -> uuid.UUID:
         with session_scope() as db:
             user = AdminUser(
                 admin_id=admin_id,
@@ -115,7 +115,7 @@ class SecurityAuthTests(unittest.TestCase):
         enroll_res = self.client.post("/api/auth/mfa/enroll", headers={"X-CSRF-Token": csrf})
         self.assertEqual(enroll_res.status_code, 200)
         secret = enroll_res.json()["secret"]
-        totp = pyotp.TOTP(secret)
+        totp = pyotp.totp.TOTP(secret)
         code = totp.now()
 
         verify_res = self.client.post(

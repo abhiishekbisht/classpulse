@@ -60,3 +60,19 @@ Added `.vscode/settings.json`, `pyrightconfig.json`, `scripts/typecheck.sh` and 
 The matched Pyright 1.1.407 workspace-policy comparison used the same Python 3.11 environment and source scope at `6f01cd0` and the final candidate. It reported **108 existing errors** in each. The final check covered 131 files compared with 128 at the baseline. Diagnostic signatures matched by relative path, rule, and message. Python compilation, all Studio JavaScript module syntax checks, and `git diff --check` passed. The final RTSP suite passed **274 tests and 10 subtests** with two dependency deprecation warnings.
 
 The calendar, evidence, and maintenance follow-up retained the same **108** existing Pyright errors with zero new signatures. The full suite passed **277 tests and 10 subtests**. The final targeted group passed **16 tests** after the typing and browser form adjustments.
+
+## Stabilization from `9b38daa`
+
+The unchanged `pyrightconfig.json` includes `classpulse`, `tests`, `scripts`, `ml`, and `migrations`. It excludes caches, the virtual environment, private data, and artifacts. It uses workspace basic mode and the existing strict scope for `classpulse/presence.py`. With Pyright **1.1.407** and the project’s **Python 3.11.18**, the baseline was **108 errors**, zero warnings. The first stabilization checkpoint reached **0 errors and 0 warnings**. Raw diagnostics and an individual categorized inventory are in `private-data/audits/stabilization/`.
+
+| Diagnostic rule | Baseline |
+| --- | ---: |
+| Optional subscript and member access | 52 |
+| Argument contract | 16 |
+| Possibly unbound variable | 15 |
+| Attribute access | 13 |
+| Call contract | 6 |
+| Private import | 2 |
+| Assignment, operator, optional operand, and return contract | 4 |
+
+The baseline grouped by source directory was 75 test fixture diagnostics, 18 ML and research diagnostics, 9 application diagnostics, and 6 launcher diagnostics. Fixes narrowed nullable values before use, declared stable result shapes, used SQLAlchemy’s cursor result for deletion counts, and corrected PostgreSQL identifier composition and argument handling in the evaluation launcher. The existing model and inference settings were preserved. **149 targeted tests and 3 subtests passed** against the isolated test database.

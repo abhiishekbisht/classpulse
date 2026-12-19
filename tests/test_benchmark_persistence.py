@@ -64,9 +64,11 @@ def test_benchmark_persists_recording_observations_and_matches_studio(evaluation
 
     monitor = Monitor(root)
     studio_id = monitor.start(row["recording_id"], fps_preset="5", device="cpu")
+    assert monitor.worker is not None
     monitor.worker.join(timeout=15)
     assert repo.observation_count(studio_id) == 8
     snapshot = repo.analysis_snapshot(studio_id)
+    assert snapshot is not None
     assert snapshot["report_ready"]
     assert snapshot["performance"]["configuration"] == row["configuration"]
     assert row["configuration"]["preserve_teacher_candidates"] is True
@@ -114,6 +116,7 @@ def test_unreadable_input_and_empty_observations_cannot_finish(evaluation, monke
     broken, empty = _rows(results)
     assert broken["status"] == empty["status"] == "failed"
     snapshot = StudioRepository().analysis_snapshot(empty["session_id"])
+    assert snapshot is not None
     assert snapshot["lifecycle"] == "FAILED"
     assert not snapshot["report_ready"]
     assert "incompletely persisted" in empty["error"]

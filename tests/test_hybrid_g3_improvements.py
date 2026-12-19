@@ -26,9 +26,10 @@ def test_controlled_candidate_switching_from_initial_bystander() -> None:
     ti = TeacherIntelligence(config=cfg)
 
     # Bystander (t_bystander) appears first and acquires role at t=0.4s
+    dec = None
     for t in (0.0, 0.2, 0.4):
         dec = ti.update(t, [CandidateEvidence("t_bystander", t, 0.50, teaching_zone=True, role_hint=1.0)])
-    assert dec.status == "teacher_selected"
+    assert dec is not None and dec.status == "teacher_selected"
     assert dec.track_id == "t_bystander"
 
     # Real lecturer (t_lecturer) enters with much stronger multi-signal evidence
@@ -50,7 +51,7 @@ def test_controlled_candidate_switching_from_initial_bystander() -> None:
                 ),
             ],
         )
-    assert dec.status == "teacher_selected"
+    assert dec is not None and dec.status == "teacher_selected"
     assert dec.track_id == "t_lecturer"
     assert dec.reason == "primary_candidate_switched"
 

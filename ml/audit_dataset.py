@@ -355,10 +355,13 @@ def audit_integrity(root: Path, source_archive: Path | None = None, source_yaml:
         counts['images'] = len(images)
         counts['human_verified_teacher_negatives'] = 0
         counts['unknown_teacher_negative_candidates'] = counts['empty_teacher_labels'] + counts['missing_labels']
-        counts['size_categories_normalized_area'] = dict(Counter(
+        size_categories = dict(Counter(
             'small' if b['area'] < .01 else 'medium' if b['area'] <= .10 else 'large'
             for b in all_boxes if b['split'] == split))
-        report['splits'][split] = {'counts': dict(counts), 'classes': dict(class_counts)}
+        report['splits'][split] = {
+            'counts': dict(counts, size_categories_normalized_area=size_categories),
+            'classes': dict(class_counts),
+        }
 
     # Exact and decoded-pixel duplicates are confirmed; perceptual matches remain suspects.
     for split, groups in split_hashes.items():

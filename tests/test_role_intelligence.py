@@ -42,8 +42,10 @@ class RoleIntelligenceTests(unittest.TestCase):
 
     def test_spatial_reliability_is_separate_from_raw_confidence_and_role_score(self):
         engine = temporal()
+        result = None
         for t in (0, .5, 1):
             result = engine.update(t, [ev(t=t, spatial_reliability=.2)])
+        assert result is not None
         self.assertIsNone(result.track_id)
         detail = result.evidence["A"]
         self.assertEqual(detail["raw_detector_confidence"], .9)
@@ -81,6 +83,7 @@ class RoleIntelligenceTests(unittest.TestCase):
         result = None
         for t in (0, .3, .9, 1.4):
             result = engine.update(t, [ev(t=t)])
+        assert result is not None
         self.assertEqual(result.track_id, "A")
         self.assertAlmostEqual(result.evidence["A"]["positive_span_seconds"], 1.4)
 
@@ -112,8 +115,10 @@ class RoleIntelligenceTests(unittest.TestCase):
 
     def test_contradictory_evidence_releases_confirmed_role_without_absence_claim(self):
         engine = temporal()
+        decision = None
         for t in (0, .5, 1):
             decision = engine.update(t, [ev(t=t)])
+        assert decision is not None
         self.assertEqual(decision.track_id, "A")
         first = engine.update(1.5, [ev(t=1.5, confidence=.2, contradictory=True)])
         self.assertEqual(first.status, "temporarily_uncertain")
@@ -126,22 +131,27 @@ class RoleIntelligenceTests(unittest.TestCase):
         result = None
         for t in (0, .5, 1):
             result = engine.update(t, [ev("A", t), ev("B", t)])
+        assert result is not None
         self.assertIsNone(result.track_id)
         self.assertEqual(result.reason, "competing_candidates")
         self.assertEqual(set(result.evidence), {"A", "B"})
 
     def test_alternating_candidate_confidence_does_not_break_competition_tie(self):
         engine = temporal()
+        result = None
         for index, t in enumerate((0, .5, 1)):
             result = engine.update(t, [ev("A", t, (.9, .8, .7)[index]),
                                        ev("B", t, (.7, .8, .9)[index])])
+        assert result is not None
         self.assertEqual(result.reason, "competing_candidates")
         self.assertIsNone(result.track_id)
 
     def test_missing_observations_do_not_count_as_negative_but_freshness_expires(self):
         engine = temporal()
+        result = None
         for t in (0, .5, 1):
             result = engine.update(t, [ev(t=t)])
+        assert result is not None
         self.assertEqual(result.track_id, "A")
         missing = engine.update(1.5, [])
         self.assertEqual(missing.reason, "missing_candidate_observation")
@@ -167,14 +177,17 @@ class RoleIntelligenceTests(unittest.TestCase):
                 result = None
                 for t in (0, .5, 1):
                     result = engine.update(t, [ev(t=t, confidence=.95)])
+                assert result is not None
                 outputs.append((result.track_id, result.confidence, result.status))
         self.assertEqual(outputs[0], outputs[1])
         self.assertEqual(outputs[2], outputs[3])
 
     def test_new_track_does_not_inherit_confirmed_role_evidence(self):
         engine = temporal()
+        result = None
         for t in (0, .5, 1):
             result = engine.update(t, [ev("teacher-track", t)])
+        assert result is not None
         self.assertEqual(result.track_id, "teacher-track")
         resumed = engine.update(1.5, [ev("fragment-track", 1.5)])
         self.assertIsNone(resumed.track_id)

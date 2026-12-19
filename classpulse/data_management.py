@@ -287,17 +287,17 @@ def execute_selective_reset(scopes: list[str], *, actor_id: str | None = None, r
         deleted_rows: dict[str, int] = {}
         with Session(engine) as db, db.begin():
             if "observations" in selected or "completed_sessions" in selected:
-                deleted_rows["observations"] = db.execute(delete(Observation)).rowcount or 0
+                deleted_rows["observations"] = db.connection().execute(delete(Observation)).rowcount
             if "reports" in selected or "completed_sessions" in selected:
-                deleted_rows["analysis_outputs"] = db.execute(delete(AnalysisOutput)).rowcount or 0
-                deleted_rows["exception_reports"] = db.execute(delete(ExceptionReport)).rowcount or 0
+                deleted_rows["analysis_outputs"] = db.connection().execute(delete(AnalysisOutput)).rowcount
+                deleted_rows["exception_reports"] = db.connection().execute(delete(ExceptionReport)).rowcount
             if "completed_sessions" in selected:
-                deleted_rows["lecture_events"] = db.execute(delete(LectureEvent)).rowcount or 0
+                deleted_rows["lecture_events"] = db.connection().execute(delete(LectureEvent)).rowcount
                 deleted_rows["analysis_sessions"] = (
-                    db.execute(delete(AnalysisSession).where(AnalysisSession.lifecycle_status != "RUNNING")).rowcount or 0
+                    db.connection().execute(delete(AnalysisSession).where(AnalysisSession.lifecycle_status != "RUNNING")).rowcount
                 )
             if "recordings" in selected and "completed_sessions" in selected:
-                deleted_rows["recordings"] = db.execute(delete(Recording)).rowcount or 0
+                deleted_rows["recordings"] = db.connection().execute(delete(Recording)).rowcount
             db.add(
                 SecurityAuditLog(
                     actor_admin_id=actor_id,
@@ -335,7 +335,7 @@ def execute_factory_reset(confirmation: str, *, actor_id: str | None = None, roo
                 ("analysis_sessions", AnalysisSession),
                 ("recordings", Recording),
             ]:
-                deleted_rows[name] = db.execute(delete(model)).rowcount or 0
+                deleted_rows[name] = db.connection().execute(delete(model)).rowcount
             db.add(
                 SecurityAuditLog(
                     actor_admin_id=actor_id,
@@ -402,8 +402,8 @@ def retention_cleanup(
             removed_obs = removed_files = failed_files = 0
             if not dry_run:
                 if eligible_sids:
-                    removed_obs = db.execute(delete(Observation).where(
-                        Observation.analysis_session_id.in_(eligible_sids))).rowcount or 0
+                    removed_obs = db.connection().execute(delete(Observation).where(
+                        Observation.analysis_session_id.in_(eligible_sids))).rowcount
                 for identifier, path, _ in temp_outputs:
                     try:
                         path.unlink(missing_ok=True)

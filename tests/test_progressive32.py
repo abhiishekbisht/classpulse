@@ -15,6 +15,7 @@ def test_bounded_renderer_keeps_latest_packet_and_terminal():
                         dict(seq=index,detections=[],source_video_seconds=index/5),20)
     channel.finish('COMPLETED')
     assert channel.pending is None
+    assert channel.latest is not None
     assert channel.latest['frame_index']==99
     assert channel.latest['source_timestamp']==19.8
     assert channel.latest['frames_processed']==100

@@ -195,7 +195,8 @@ def main(argv=None):
     except RuntimeError as exc:
         parser.exit(2, f"managed training refused: {exc}\n")
     except subprocess.CalledProcessError as exc:
-        parser.exit(exc.returncode, f"managed training command failed ({exc.returncode}): {shlex.join(bound_command)}\n")
+        command = exc.cmd if isinstance(exc.cmd, str) else shlex.join(exc.cmd)
+        parser.exit(exc.returncode, f"managed training command failed ({exc.returncode}): {command}\n")
 
 
 if __name__ == "__main__":

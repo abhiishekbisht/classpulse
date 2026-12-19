@@ -101,8 +101,10 @@ class OfficialRequirementsAcceptanceTests(unittest.TestCase):
     def test_09_sitting_teacher_retains_role(self) -> None:
         intel = TeacherIntelligence(config=RoleIntelligenceConfig(mode="adaptive_v2", role_continuity_hold_seconds=5.0))
         # Confirm teacher standing
+        dec = None
         for t in (1.0, 2.0, 3.0):
             dec = intel.update(t, [CandidateEvidence("T1", t, 0.85, teaching_zone=True, posture_label="standing")])
+        assert dec is not None
         self.assertEqual(dec.status, "teacher_selected")
         # Teacher sits with lower score -> should retain T1
         dec2 = intel.update(4.0, [CandidateEvidence("T1", 4.0, 0.55, teaching_zone=False, posture_label="seated")])
@@ -163,10 +165,18 @@ class OfficialRequirementsAcceptanceTests(unittest.TestCase):
         self.assertEqual(out["end_status"], "Ended on time")
 
     def test_19_official_confidence_colour_boundaries(self) -> None:
-        self.assertEqual(teacher_tier(0.90)["hex"], "#1f9d55")
-        self.assertEqual(teacher_tier(0.899)["hex"], "#f2b01e")
-        self.assertEqual(teacher_tier(0.70)["hex"], "#f2b01e")
-        self.assertEqual(teacher_tier(0.699)["hex"], "#d62839")
+        tier = teacher_tier(0.90)
+        assert tier is not None
+        self.assertEqual(tier["hex"], "#1f9d55")
+        tier = teacher_tier(0.899)
+        assert tier is not None
+        self.assertEqual(tier["hex"], "#f2b01e")
+        tier = teacher_tier(0.70)
+        assert tier is not None
+        self.assertEqual(tier["hex"], "#f2b01e")
+        tier = teacher_tier(0.699)
+        assert tier is not None
+        self.assertEqual(tier["hex"], "#d62839")
 
     def test_20_na_confidence_when_no_teacher_detected(self) -> None:
         self.assertIsNone(teacher_tier(None))
@@ -227,6 +237,7 @@ class OfficialRequirementsAcceptanceTests(unittest.TestCase):
             cal = {"schema_version": 2, "camera_id": room["id"], "calibration_id": "cal-acc", "teaching_zone": [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]}
             repo.save_calibration(room["id"], cal)
             loaded = repo.get_classroom(room["id"])
+            assert loaded is not None
             self.assertEqual(loaded["calibration"]["teaching_zone"], cal["teaching_zone"])
         finally:
             repo.delete_classroom(room["id"])

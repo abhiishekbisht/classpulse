@@ -62,6 +62,7 @@ class PersonAssociationTests(unittest.TestCase):
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0].association_state,"teacher_person_associated")
         self.assertEqual(rows[0].teacher.confidence,.51)
+        assert rows[0].person is not None
         self.assertEqual(rows[0].person.confidence,.98)
         self.assertEqual(rows[0].person.model,"coco")
         self.assertEqual(rows[0].person.class_id,0)
@@ -78,7 +79,7 @@ class PersonAssociationTests(unittest.TestCase):
         fusion=dual({0:teachers},{0:people})
         result=fusion.predict(frame())
         self.assertEqual(len(result),2)
-        self.assertEqual({r.person.track_id for r in result},{"P1","P2"})
+        self.assertEqual({r.person.track_id for r in result if r.person is not None},{"P1","P2"})
         self.assertTrue(all(r.competing_teacher_count==2 for r in result))
         self.assertTrue(all(r.association_state=="teacher_person_associated" for r in result))
         self.assertTrue(all(e.state=="multiple_competing_teacher_candidates" for e in fusion.evidence))
@@ -162,6 +163,7 @@ class PersonAssociationTests(unittest.TestCase):
         result=fusion.predict(frame())
         self.assertEqual(len(result),1)
         self.assertEqual(result[0].association_state,"secondary_detector_failed")
+        assert fusion.secondary_error is not None
         self.assertIn("synthetic person failure",fusion.secondary_error)
         self.assertIsNone(fusion.person)
 
@@ -188,7 +190,7 @@ class PersonAssociationTests(unittest.TestCase):
         assignments=[]
         for _ in range(3):
             result=dual({0:teachers},{0:persons}).predict(frame())
-            assignments.append(tuple(row.person.track_id for row in result))
+            assignments.append(tuple(row.person.track_id for row in result if row.person is not None))
         self.assertEqual(assignments,[("A","B")]*3)
 
     def test_generic_model_class_id_and_task_are_checked_against_metadata(self):

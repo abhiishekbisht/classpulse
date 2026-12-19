@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Sequence
 import json
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,12 @@ from classpulse.evaluation import evaluate
 from classpulse.fusion import Fusion
 from classpulse.intelligence import CandidateEvidence, RoleIntelligenceConfig, TeacherIntelligence
 from classpulse.posture import PostureEstimator
-from classpulse.tracking import Detection, TrackManager, TrackingConfig, UltralyticsByteTrackAdapter, deduplicate_detections, intersection_over_union
+from classpulse.tracking import Box, Detection, TrackManager, TrackingConfig, UltralyticsByteTrackAdapter, deduplicate_detections, intersection_over_union
+
+
+def _prediction_box(values: Sequence[float]) -> Box:
+    left, top, right, bottom = values
+    return float(left), float(top), float(right), float(bottom)
 
 
 def _iou_track_id_switches(prev_map: list[tuple[tuple[float, float, float, float], str]],
@@ -118,11 +124,11 @@ def run_experiment(
         # Person corroboration check when Experiment B+
         dets: list[Detection] = []
         for p in eligible:
-            box = tuple(float(v) for v in p["box"])
+            box = _prediction_box(p["box"])
             conf = float(p["confidence"])
             corroborated = True
             if use_person and p_preds:
-                corroborated = any(intersection_over_union(box, tuple(float(v) for v in pb["box"])) >= 0.3 for pb in p_preds)
+                corroborated = any(intersection_over_union(box, _prediction_box(pb["box"])) >= 0.3 for pb in p_preds)
             role_eligible = conf >= threshold and (corroborated or not p_preds)
             dets.append(Detection(ts, box, conf, role="teacher_candidate", role_eligible=role_eligible))
 
@@ -139,12 +145,12 @@ def run_experiment(
                 and p_preds
             ):
                 best_p = max(
-                    ((intersection_over_union(last_confirmed_box, tuple(float(v) for v in pb["box"])), pb) for pb in p_preds),
+                    ((intersection_over_union(last_confirmed_box, _prediction_box(pb["box"])), pb) for pb in p_preds),
                     key=lambda x: x[0],
                     default=(0.0, None),
                 )
                 if best_p[0] >= 0.30 and best_p[1] is not None:
-                    pbox = tuple(float(v) for v in best_p[1]["box"])
+                    pbox = _prediction_box(best_p[1]["box"])
                     dets = [Detection(ts, pbox, 0.55, role="teacher_candidate", role_eligible=True)]
             dets = bt_adapter.update(dets)
 

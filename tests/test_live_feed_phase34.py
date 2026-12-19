@@ -107,7 +107,7 @@ class LiveFeedPhase34Tests(unittest.TestCase):
 
                 time.sleep(0.9)
                 snapshot = mgr.stop(sid)
-                self.assertIsNotNone(snapshot)
+                assert snapshot is not None
                 self.assertEqual(snapshot["lifecycle"], "COMPLETED")
                 self.assertNotIn("secret123", json.dumps(snapshot))
 

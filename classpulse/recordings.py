@@ -278,9 +278,9 @@ class RecordingCatalog:
                 raise RecordingError(503, "Install requirements-ml.txt in the dashboard environment to validate video.") from exc
             if fingerprint(stream) != before:
                 raise RecordingError(409, "Recording changed during validation. Retry with a stable file.")
-            result: dict[str, object] = {str(key): value for key, value in result.items()}
-            result.update(checksum=checksum, fingerprint=before)
-            self.repository.save_validation(ident, result)
+            validation: dict[str, object] = dict(result.items())
+            validation.update(checksum=checksum, fingerprint=before)
+            self.repository.save_validation(ident, validation)
         return self.get(ident)
 
     @contextmanager

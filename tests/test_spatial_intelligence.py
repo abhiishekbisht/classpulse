@@ -115,6 +115,7 @@ class SpatialIntelligenceTests(unittest.TestCase):
                 calibration=(None if name=="missing_calibration" else stale_cal if name=="wrong_or_stale_calibration" else
                              mirror_cal if name=="mirrored_layout" else base_cal)
                 context=SpatialContext(calibration,camera_id=("cam-b" if name=="wrong_or_stale_calibration" else "cam-a"))
+                decision = None
                 for t in times:
                     if name=="teacher_occluded_near_doorway" and t==3.6:
                         engine.update(2.6,[])
@@ -139,6 +140,7 @@ class SpatialIntelligenceTests(unittest.TestCase):
                     if name=="teacher_board" and decision.track_id and stable_at is None:
                         stable_at=t
                 if name=="teacher_board": stable_confirmation_times.append(stable_at)
+                assert decision is not None
                 final[name].append(decision.track_id)
         self.assertEqual(stable_confirmation_times,[1,1,1])
         self.assertEqual(final["teacher_board"],["A"]*3)
@@ -217,10 +219,12 @@ class SpatialIntelligenceTests(unittest.TestCase):
         first=ctx.observe("T1",0,(10,20,30,42),100,100)
         second=ctx.observe("T1",2,(10,20,30,42),100,100)
         self.assertIn("teaching_zone",second.zone_membership)
+        assert second.time_in_zones is not None
         self.assertEqual(second.time_in_zones["teaching_zone"],2.0)
         self.assertEqual(second.distance_to_teaching_area_image,0.0)
         moved=ctx.observe("T1",4,(55,35,65,65),100,100)
         self.assertTrue(moved.transitions)
+        assert moved.time_in_zones is not None
         self.assertGreater(moved.time_in_zones["teaching_zone"],0)
         self.assertGreater(moved.occlusion_fraction,0)
         self.assertIsNotNone(ctx.freshness("T1",4.5))
@@ -235,6 +239,7 @@ class SpatialIntelligenceTests(unittest.TestCase):
         result=None
         for t in (0,.5,1):
             result=weak.update(t,[CandidateEvidence("weak",t,.1,role_hint=0,spatial_hint=1)])
+        assert result is not None
         self.assertIsNone(result.track_id)
         self.assertLess(result.candidate_scores["weak"],spatial.minimum_confidence)
         unreliable=TeacherIntelligence(config=spatial)

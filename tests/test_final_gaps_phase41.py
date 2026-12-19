@@ -47,8 +47,10 @@ class FinalGapsPhase41Tests(unittest.TestCase):
         }
         ch.publish(Frame(0, 0.2, img), obs, 1.0)
         ch.finish("COMPLETED")
-        self.assertIsNotNone(ch.latest)
-        self.assertTrue(ch.latest["jpeg"].startswith("data:image/jpeg;base64,"))
+        assert ch.latest is not None
+        jpeg = ch.latest["jpeg"]
+        assert isinstance(jpeg, str)
+        self.assertTrue(jpeg.startswith("data:image/jpeg;base64,"))
 
         # 3. Extracted frame-folder import
         with tempfile.TemporaryDirectory() as td:

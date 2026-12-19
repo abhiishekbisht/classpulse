@@ -308,7 +308,7 @@ def _run(p, args, source, occurrence, offset):
     print(json.dumps(fusion.metrics_snapshot(),allow_nan=False))
 
 
-def recorded_frames(cap,cv2,fps,stride,session,offset=0,check_access=None):
+def recorded_frames(cap,cv2,fps,stride,session,offset: float = 0,check_access=None):
     normalizer = TimestampNormalizer()
     previous = -1.
     origin = None

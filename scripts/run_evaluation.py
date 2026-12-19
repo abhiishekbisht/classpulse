@@ -15,27 +15,26 @@ if str(ROOT) not in sys.path:
 def _ensure_eval_db(db_name: str) -> None:
     """Create isolated evaluation database if missing and apply Alembic migrations."""
     import psycopg
+    from psycopg import sql
     host = os.environ.get("CLASSPULSE_DB_HOST", "127.0.0.1")
     port = os.environ.get("CLASSPULSE_DB_PORT", "5432")
     user = os.environ.get("CLASSPULSE_DB_USER", os.environ.get("USER", "postgres"))
     password = os.environ.get("CLASSPULSE_DB_PASSWORD", "")
-    conninfo = f"host={host} port={port} user={user} dbname=postgres" + (f" password={password}" if password else "")
-    with psycopg.connect(conninfo, autocommit=True) as conn:
+    with psycopg.connect(host=host, port=port, user=user, password=password, dbname="postgres", autocommit=True) as conn:
         exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db_name,)).fetchone()
         if not exists:
-            conn.execute(f'CREATE DATABASE "{db_name}"')
+            conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
             print(f"[eval] Created isolated evaluation database: {db_name}")
         app_user = os.environ.get("CLASSPULSE_DB_USER", "classpulse_app")
         try:
-            conn.execute(f'ALTER DATABASE "{db_name}" OWNER TO "{app_user}"')
-        except Exception:
-            pass
-    db_conninfo = f"host={host} port={port} user={user} dbname={db_name}" + (f" password={password}" if password else "")
-    with psycopg.connect(db_conninfo, autocommit=True) as dconn:
+            conn.execute(sql.SQL("ALTER DATABASE {} OWNER TO {}").format(sql.Identifier(db_name), sql.Identifier(app_user)))
+        except psycopg.errors.InsufficientPrivilege:
+            print(f"[eval] Verify that {app_user} already has access to the evaluation database.", file=sys.stderr)
+    with psycopg.connect(host=host, port=port, user=user, password=password, dbname=db_name, autocommit=True) as dconn:
         try:
-            dconn.execute(f'GRANT ALL ON SCHEMA public TO "{os.environ.get("CLASSPULSE_DB_USER", "classpulse_app")}"')
-        except Exception:
-            pass
+            dconn.execute(sql.SQL("GRANT ALL ON SCHEMA public TO {}").format(sql.Identifier(app_user)))
+        except psycopg.errors.InsufficientPrivilege:
+            print(f"[eval] Verify that {app_user} already has schema privileges.", file=sys.stderr)
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=str(ROOT), check=True)
 
 

@@ -36,7 +36,11 @@ def run(size,fps,seconds,out):
    seq,item,done=channel.next(seq)
    if item and (not received or received[-1]!=seq):
     t=time.perf_counter(); encoded=json.dumps(item); json.loads(encoded)
-    received.append(seq); latencies.append((time.time()-item['produced_at'])*1000); deliveries.append((time.perf_counter()-t)*1000)
+    received.append(seq)
+    produced_at = item.get("produced_at")
+    if isinstance(produced_at, (int, float)):
+     latencies.append((time.time()-produced_at)*1000)
+    deliveries.append((time.perf_counter()-t)*1000)
    if done: break
  subscriber=threading.Thread(target=consume); subscriber.start()
  cap=cv2.VideoCapture(str(source)); source_fps=cap.get(cv2.CAP_PROP_FPS); stride=max(1,round(source_fps/fps))

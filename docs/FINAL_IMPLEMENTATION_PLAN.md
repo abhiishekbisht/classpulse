@@ -2410,3 +2410,1526 @@ Do not describe ClassPulse as production-ready unless the defined acceptance cri
 Explicitly state that real-world teacher-role accuracy remains unverified if independent reference data is unavailable.
 
 Begin actual repository inspection and implementation now, starting with Phase A and continuing through all technically justified phases.
+---
+
+# Stabilization and institutional pilot brief
+
+# CLASSPULSE — FINAL STABILIZATION, CODE QUALITY, PERFORMANCE ENGINEERING, SECURITY AND INSTITUTIONAL PILOT READINESS
+
+## 1. Objective
+
+Continue actual implementation and verification of the existing ClassPulse Teacher Presence and Monitoring System.
+
+Latest reported commits:
+
+- `35203b1`
+- `9b38daa`
+
+Branch: `main`
+
+Repository:
+
+`/Users/datalynx/Downloads/classpulse_starter`
+
+The working tree was reported clean.
+
+The previous readiness implementation has been completed. Do not repeat completed development unnecessarily.
+
+This phase must concentrate on:
+
+1. Resolving existing code-quality diagnostics.
+2. Improving justified teacher-role detection weaknesses.
+3. Establishing reproducible inference benchmarks.
+4. Measuring simultaneous-camera capacity.
+5. Conducting sustained monitoring tests.
+6. Verifying failure recovery.
+7. Hardening production security.
+8. Preparing institutional pilot deployment.
+9. Completing operational documentation.
+10. Establishing a defensible release candidate.
+
+Do not rebuild the project.
+
+Do not introduce unrelated features or redesign verified frontend pages.
+
+---
+
+## 2. Recover repository context
+
+Before modifying any files, inspect:
+
+- Git status and current HEAD.
+- Commits `35203b1` and `9b38daa`.
+- `docs/FINAL_IMPLEMENTATION_PLAN.md`.
+- `docs/FINAL_ACCEPTANCE_REPORT.md`.
+- `docs/IMPLEMENTATION_PROGRESS.md`.
+- Existing architecture documentation.
+- Existing code-quality reports.
+- Existing performance benchmarks.
+- Model and dataset manifests.
+- Deployment configuration.
+- Database schema and migrations.
+- Existing tests and fixtures.
+- Current environment configuration.
+- Running application processes.
+- Available storage and memory.
+
+Recover the exact resume point from the existing documentation.
+
+Identify which requirements in this prompt are already implemented and verified.
+
+Reuse existing functionality and avoid duplicate modules.
+
+Do not revert unrelated changes.
+
+---
+
+## 3. Mandatory user constraints
+
+The user will not perform manual annotation.
+
+Therefore:
+
+- Do not require bounding-box annotation.
+- Do not require temporal interval annotation.
+- Do not block implementation because human-reviewed labels are unavailable.
+- Preserve optional annotation and evaluation tooling.
+- Use legitimate pretrained models and independently labeled external datasets where applicable.
+- Use automated pseudo-labeling only where technically justified.
+- Never fabricate ground truth.
+- Never mark automated labels as human-verified.
+- Never claim independently verified college CCTV accuracy without independent reference data.
+
+Do not introduce facial recognition or biometric identity verification.
+
+The scheduled teacher's name must not be presented as the verified identity of a detected person.
+
+The system must preserve uncertainty rather than manufacture a definitive attendance result.
+
+---
+
+## 4. Preserve verified baseline
+
+Latest reported verification:
+
+- 277 pytest tests passed.
+- 10 subtests passed.
+- Zero failed tests.
+- MediaMTX and FFmpeg RTSP integration passed.
+- Chrome verification passed at four viewport sizes.
+- Python compilation passed.
+- JavaScript syntax checks passed.
+- Git diff checks passed.
+- Pyright reported 108 existing diagnostics.
+
+Latest reported behavior:
+
+- Mar31 initial foreground candidate was withheld.
+- Later candidate acquired at 4.404 seconds.
+- Previous baseline acquisition was 10.410 seconds.
+- Day25 presence intervals matched baseline exactly.
+- A 65.86-second MPS interruption test successfully reconnected.
+- Observations were preserved before and after interruption.
+- The resulting report contained 9.99 seconds of No Data.
+- Canonical reporting and retention integration were completed.
+
+Preserve these verified behaviors unless a demonstrated defect requires correction.
+
+---
+
+# PHASE 1 — CODE QUALITY AND STATIC ANALYSIS
+
+## 5. Investigate all 108 Pyright diagnostics
+
+Run the exact existing Pyright configuration used for the reported baseline.
+
+Record:
+
+- Pyright version.
+- Python interpreter.
+- Configuration file.
+- Included and excluded paths.
+- Diagnostic rules.
+- Total diagnostics.
+- Diagnostics grouped by file.
+- Diagnostics grouped by rule.
+- Diagnostics grouped by severity.
+
+Do not compare strict-mode results with workspace-mode results as if they are equivalent.
+
+Classify every diagnostic into:
+
+1. Genuine runtime defect.
+2. Incorrect type annotation.
+3. Optional or nullable value handling.
+4. Incorrect third-party typing.
+5. Missing dependency or stub.
+6. Test fixture typing issue.
+7. Framework-specific false positive.
+8. Configuration issue.
+9. Other documented category.
+
+Prioritize genuine runtime defects.
+
+---
+
+## 6. Correct genuine diagnostics
+
+Resolve issues involving:
+
+- Optional values.
+- Nullable database fields.
+- Incorrect dictionary and list assumptions.
+- Invalid return types.
+- Incompatible function signatures.
+- Incorrect model attributes.
+- Missing imports.
+- Unreachable code.
+- Invalid state transitions.
+- Incorrect async handling.
+- Database query typing.
+- API payload typing.
+- NumPy and OpenCV typing where practical.
+- PyTorch inference types.
+- SQLAlchemy or existing ORM typing.
+- FastAPI dependency typing.
+- Test fixture typing.
+
+Use precise type annotations.
+
+Do not indiscriminately introduce `Any`.
+
+Do not disable Pyright rules merely to reduce the diagnostic count.
+
+Do not introduce broad `type: ignore` comments.
+
+Where a third-party false positive genuinely requires a narrow suppression, document the reason.
+
+Target zero genuine actionable diagnostics.
+
+If zero total diagnostics is impractical because of verified third-party limitations, report the exact residual diagnostics and justification.
+
+Run focused tests after each coherent correction.
+
+---
+
+## 7. Audit JavaScript and frontend quality
+
+Run syntax checks individually for every relevant JavaScript file.
+
+Inspect for:
+
+- Undefined variables.
+- Unhandled promise rejections.
+- Incorrect API response assumptions.
+- Null DOM references.
+- Duplicate event listeners.
+- Unbounded polling.
+- Unreleased timers.
+- Memory leaks.
+- Unsafe HTML interpolation.
+- Invalid date handling.
+- Stale monitoring state.
+- Incorrect loading indicators.
+- Error-handling inconsistencies.
+
+Preserve the existing Urbanist design system.
+
+Do not redesign the frontend unless required to fix a demonstrated defect.
+
+---
+
+# PHASE 2 — DETECTION BASELINE AND INTELLIGENCE VALIDATION
+
+## 8. Freeze reproducible model baseline
+
+Create a reproducible baseline using the current model and configuration.
+
+Record:
+
+- Model architecture.
+- Weight file identifiers.
+- Weight checksums.
+- Model version.
+- Person-detection settings.
+- Teacher-role inference settings.
+- Tracking configuration.
+- Temporal configuration.
+- Inference resolution.
+- Frame-sampling configuration.
+- Inference device.
+- Relevant dependency versions.
+- Git commit.
+- Dataset provenance.
+
+Ensure future candidate implementations can be compared against this exact baseline.
+
+Do not duplicate large model weights unnecessarily.
+
+---
+
+## 9. Reproduce Day25 and Mar31
+
+Run the latest implementation against the existing authorized college CCTV recordings.
+
+Compare with historical artifacts.
+
+For Mar31, verify:
+
+- Initial foreground candidate handling.
+- Candidate probation.
+- Candidate rejection reasons.
+- First justified role evidence.
+- Teacher-role confirmation.
+- Acquisition latency.
+- Candidate switching.
+- Presence intervals.
+- Uncertainty intervals.
+
+For Day25, verify:
+
+- Physical track continuity.
+- Teacher-role persistence.
+- Presence interval consistency.
+- Stale-track handling.
+- Uncertainty coverage.
+- Duration reconciliation.
+
+Investigate differences from historical results.
+
+Do not assume that the later Mar31 candidate is the correct lecturer solely because acquisition is faster.
+
+Do not claim that unchanged Day25 intervals establish accuracy.
+
+---
+
+## 10. Evaluate additional detection improvements selectively
+
+Inspect existing Hybrid G3 and subsequent role-selection logic.
+
+Investigate demonstrated weaknesses involving:
+
+- Student presentations.
+- Seated lecturers.
+- Teachers moving among students.
+- Foreground bystanders.
+- Multiple standing individuals.
+- Occlusion.
+- Small or distant teachers.
+- Partial visibility.
+- Lighting changes.
+- Camera-angle variation.
+- Tracking fragmentation.
+- Role switching.
+- Consecutive lecturer transitions.
+
+Consider lightweight complementary models or contextual signals only when evidence supports their usefulness.
+
+Potential signals:
+
+- Existing teacher-role classifier.
+- Pose estimation.
+- Motion consistency.
+- Sustained instructional behavior.
+- Classroom spatial context.
+- Candidate competition.
+- Temporal role evidence.
+
+Do not add unnecessary models.
+
+Do not use a single spatial or behavioral feature as proof of teacher role.
+
+Do not train a model solely to satisfy this phase.
+
+Do not optimize toward an invented target presence duration.
+
+---
+
+## 11. Automated dataset and pseudo-label audit
+
+Inspect existing external datasets, annotations and pseudo-labels.
+
+Verify:
+
+- Label provenance.
+- Dataset license.
+- Actual class definitions.
+- Model compatibility.
+- Recording-level separation.
+- Classroom-level separation.
+- Duplicate recordings.
+- Data leakage.
+- Automated-label confidence.
+- Negative examples.
+- Ambiguous examples.
+
+If automated pseudo-labeling is useful, retain explicit provenance and uncertainty.
+
+Never train and evaluate against the same generated labels as if they were independent ground truth.
+
+Do not download large datasets without a demonstrated requirement and adequate storage.
+
+Preserve existing verified labels.
+
+---
+
+## 12. Run reproducible benchmark comparisons
+
+Use the existing 35-recording benchmark where authorized and available.
+
+Compare:
+
+- Latest frozen baseline.
+- Historical baseline where reproducible.
+- Any justified candidate implementation.
+
+Record per recording:
+
+- Source duration.
+- Processed duration.
+- Person detections.
+- Teacher-role observations.
+- Physical tracking fragmentation.
+- Candidate switches.
+- Confirmed presence.
+- Inferred presence.
+- Confirmed absence.
+- Unknown duration.
+- Missing-footage duration.
+- Processing throughput.
+- Peak memory.
+- Model and configuration identifiers.
+
+Use identical recordings and comparable conditions.
+
+Clearly distinguish consistency metrics from accuracy metrics.
+
+Retain candidate changes only when supported by reproducible evidence.
+
+---
+
+# PHASE 3 — APPLE M2 PERFORMANCE ENGINEERING
+
+## 13. Establish hardware baseline
+
+Development hardware:
+
+- Apple MacBook M2.
+- 8 GB unified memory.
+- 256 GB storage.
+- macOS.
+
+Inspect actual:
+
+- CPU architecture.
+- Available memory.
+- Memory pressure.
+- Swap usage.
+- Free storage.
+- PyTorch version.
+- MPS availability.
+- OpenCV configuration.
+- FFmpeg configuration.
+- Supported hardware decoding.
+
+Do not assume CUDA availability.
+
+Do not introduce CUDA-specific dependencies.
+
+Record actual environment capabilities.
+
+---
+
+## 14. Profile the complete inference pipeline
+
+Measure time spent in:
+
+1. Video decoding.
+2. Frame preprocessing.
+3. Person detection.
+4. Physical tracking.
+5. Teacher-role inference.
+6. Optional secondary inference.
+7. Temporal-state processing.
+8. Database persistence.
+9. Evidence capture.
+10. Overlay rendering.
+11. Report generation.
+12. API serialization.
+
+Record:
+
+- Mean latency.
+- Median latency.
+- P95 latency where sample size permits.
+- Processing FPS.
+- Effective observation rate.
+- Peak memory.
+- Queue depth.
+- Database write rate.
+- Disk growth.
+
+Distinguish model-only inference FPS from complete end-to-end processing FPS.
+
+Optimize demonstrated bottlenecks rather than relying on theoretical improvements.
+
+---
+
+## 15. Compare CPU and MPS
+
+Where supported, benchmark equivalent workloads using:
+
+- CPU.
+- Apple MPS.
+
+Use identical recordings, model weights and inference settings.
+
+Compare:
+
+- Processing throughput.
+- Latency.
+- Peak memory.
+- Stability.
+- Model-output differences.
+- Tracking differences.
+- Presence interval differences.
+- Unsupported operations.
+- Fallback behavior.
+
+Do not select MPS solely because it is available.
+
+Select the most reliable configuration supported by actual measurements.
+
+Preserve a documented CPU fallback.
+
+---
+
+## 16. Optimize bounded workloads
+
+Investigate improvements such as:
+
+- Bounded frame queues.
+- Efficient frame decoding.
+- Reduced redundant frame copies.
+- Selective secondary inference.
+- Efficient image encoding.
+- Batched database writes.
+- Reused model instances where safe.
+- Controlled worker concurrency.
+- Reduced redundant evidence capture.
+- Appropriate inference resolution.
+- Bounded caches.
+
+Do not silently introduce frame skipping that compromises temporal behavior.
+
+If sampling changes are necessary:
+
+- Document effective sampling rate.
+- Preserve source timestamps.
+- Record dropped-frame behavior.
+- Evaluate temporal consequences.
+- Preserve uncertainty and missing-footage semantics.
+
+---
+
+# PHASE 4 — SIMULTANEOUS CAMERA CAPACITY
+
+## 17. Establish controlled multi-camera fixtures
+
+Use existing MediaMTX and FFmpeg infrastructure.
+
+Create independent controlled RTSP streams using authorized recordings or synthetic fixtures.
+
+Use distinct camera identifiers and independent session associations.
+
+Ensure the fixture does not accidentally share tracking state across cameras.
+
+Do not connect to unauthorized institutional cameras.
+
+---
+
+## 18. Test concurrency incrementally
+
+Start with one camera.
+
+Then test two simultaneous cameras.
+
+Test additional cameras only if resource measurements indicate adequate headroom.
+
+For each concurrency level, record:
+
+- Number of active cameras.
+- Per-camera observation FPS.
+- Aggregate throughput.
+- Per-camera processing latency.
+- P95 latency where applicable.
+- Peak memory.
+- Memory pressure.
+- Swap growth.
+- Queue growth.
+- Frame drops.
+- Database write rate.
+- Storage growth.
+- Report generation success.
+- Camera reconnection behavior.
+
+Stop increasing concurrency when the system demonstrates sustained overload, unsafe memory pressure or unacceptable observation latency.
+
+Do not crash the development machine to establish its maximum capacity.
+
+---
+
+## 19. Implement safe capacity controls
+
+Where missing, implement:
+
+- Configurable maximum concurrent monitoring sessions.
+- Bounded worker pools.
+- Resource-aware admission control.
+- Clear queued or rejected session states.
+- Fair camera scheduling.
+- Backpressure.
+- Resource warnings.
+- Safe shutdown.
+- Graceful overload handling.
+
+Do not silently accept unlimited cameras.
+
+Do not allow one camera to starve every other camera.
+
+Do not present queued or degraded monitoring as normal full-coverage monitoring.
+
+Document measured sustainable camera capacity for the development machine.
+
+---
+
+# PHASE 5 — SUSTAINED MONITORING AND FAILURE RECOVERY
+
+## 20. Conduct practical endurance tests
+
+The latest reported MPS interruption test lasted 65.86 seconds.
+
+That is not sufficient to establish long-running reliability.
+
+Conduct staged endurance tests, subject to available execution time and storage:
+
+- 15-minute monitoring test.
+- 30-minute monitoring test.
+- Full 55-minute lecture test.
+- 110-minute consecutive lecture or practical test.
+- Longer multi-hour test where feasible.
+
+Record actual wall-clock duration separately from simulated lecture duration.
+
+Do not claim completion of tests that were interrupted or never executed.
+
+If execution limits prevent longer tests, document exact commands and resume instructions.
+
+---
+
+## 21. Monitor resource growth
+
+During endurance testing, periodically record:
+
+- Process memory.
+- System memory pressure.
+- Swap usage.
+- CPU usage.
+- MPS usage where measurable.
+- Active worker count.
+- Thread count.
+- Open file descriptors.
+- Database connections.
+- Queue depth.
+- Database growth.
+- Filesystem growth.
+- Evidence file count.
+- Temporary file count.
+
+Investigate persistent growth.
+
+Distinguish normal database accumulation from memory leaks.
+
+Correct demonstrated leaks.
+
+---
+
+## 22. Test camera failure scenarios
+
+Use controlled fixtures to simulate:
+
+- Brief stream interruption.
+- Extended stream interruption.
+- RTSP server restart.
+- FFmpeg process termination.
+- Camera authentication failure.
+- Decoder failure.
+- Invalid frames.
+- Timestamp discontinuity.
+- Repeated reconnection failure.
+
+Verify:
+
+- Bounded reconnection behavior.
+- No unbounded retry loops.
+- No duplicate sessions.
+- Preservation of valid observations.
+- Correct missing-footage intervals.
+- Correct camera status.
+- Correct report uncertainty.
+- Recovery after reconnection.
+
+Never convert disconnected-camera intervals into confirmed teacher absence.
+
+---
+
+## 23. Test application and database failures
+
+Use isolated test environments to simulate:
+
+- Application restart during monitoring.
+- Scheduler restart.
+- Database connection interruption.
+- Database transaction failure.
+- Report-generation failure.
+- Evidence-write failure.
+- Low-storage rejection.
+- Interrupted upload.
+- Worker cancellation.
+
+Verify restart recovery and idempotency.
+
+Do not perform destructive tests against the user's active database.
+
+Use the existing test database and controlled fixtures.
+
+---
+
+## 24. Verify consecutive lecture transitions
+
+Test consecutive lecture windows sharing the same camera.
+
+Include:
+
+- Same scheduled teacher continuing.
+- Different scheduled teachers.
+- Previous lecturer remaining in the room.
+- Incoming lecturer.
+- Ambiguous transition.
+- Cancelled lecture.
+- Institutional closure date.
+- Effective-dated schedule change.
+- Application restart near a lecture boundary.
+
+Ensure each lecture receives independent schedule association, canonical duration and report lifecycle.
+
+Preserve physical tracking continuity only where justified.
+
+Do not equate schedule association with verified teacher identity.
+
+---
+
+# PHASE 6 — REPORT AND EVIDENCE ACCEPTANCE
+
+## 25. Verify end-to-end report generation
+
+Do not restrict verification to isolated evaluator tests.
+
+Run actual monitoring sessions through:
+
+Camera or recording → inference → tracking → temporal state → persisted canonical timeline → exception report → evidence → frontend → export.
+
+Verify automatic Class Start and Early End reports.
+
+Ensure reports are generated from the persisted authoritative timeline.
+
+Do not introduce duplicate calculations.
+
+---
+
+## 26. Preserve mandatory canonical examples
+
+Example A:
+
+- Scheduled duration: 3,300 seconds.
+- Presence: 2,580 seconds.
+- Absence: 720 seconds.
+
+Example B:
+
+- Scheduled lecture: 09:00–09:55.
+- Departure: 09:41.
+- Return: 09:48.
+- Temporary absence: 420 seconds.
+- Presence: 2,880 seconds, assuming confirmed presence throughout all remaining intervals.
+- Final early departure: zero seconds.
+
+Example C:
+
+- Scheduled lecture: 09:00–09:55.
+- Arrival: 09:07.
+- Temporary departure: 09:41.
+- Return: 09:48.
+- Presence: 2,460 seconds.
+- Absence: 840 seconds.
+- Arrival delay: 420 seconds.
+- Delay beyond five-minute grace: 120 seconds.
+- Temporary absence: 420 seconds.
+- Final early departure: zero seconds.
+
+For all examples, verify exact reconciliation.
+
+Grace periods must never inflate physical presence.
+
+---
+
+## 27. Report lifecycle verification
+
+Verify:
+
+- Pending reports.
+- Provisional reports.
+- Finalized reports.
+- Superseded reports.
+- Corrected outcomes.
+- Duplicate prevention.
+- Policy snapshot immutability.
+- Event timestamps.
+- Generation timestamps.
+- Model provenance.
+
+Test repeated scheduler ticks, restarts and camera reconnections.
+
+Do not finalize a did-not-return outcome before the relevant monitoring period closes.
+
+Do not produce future events relative to generation time.
+
+---
+
+## 28. Evidence integrity
+
+Verify that each evidence frame belongs to:
+
+- Correct camera.
+- Correct session.
+- Correct recording.
+- Correct source timestamp.
+- Correct report.
+- Correct presence state.
+
+Verify actual bounding-box coordinates.
+
+Preserve separate person and teacher-role confidence.
+
+Do not display fabricated bounding boxes.
+
+Do not expose private filesystem paths.
+
+Test evidence availability after retention dry-runs and isolated cleanup.
+
+Ensure required published evidence is preserved.
+
+---
+
+## 29. Export consistency
+
+Verify PDF, CSV and JSON exports against the same report payload.
+
+Check:
+
+- Correct scheduled timestamps.
+- Correct arrival and departure estimates.
+- Correct temporary absence duration.
+- Correct final early departure.
+- Correct presence duration.
+- Correct uncertainty duration.
+- Correct missing-footage duration.
+- Correct policy snapshot.
+- Correct evidence metadata.
+- Correct identity-verification disclaimer.
+
+Inspect actual rendered PDF output.
+
+Test long teacher names, long room names, multiple evidence frames and missing evidence.
+
+Do not claim PDF visual verification without inspecting the generated PDF.
+
+---
+
+# PHASE 7 — SECURITY HARDENING
+
+## 30. Perform structured security review
+
+Audit the existing application against applicable web-application security principles.
+
+Review:
+
+- Authentication.
+- Authorization.
+- Session management.
+- Password storage.
+- Login rate limiting.
+- CSRF.
+- XSS.
+- SQL injection.
+- Path traversal.
+- File upload security.
+- SSRF.
+- Sensitive data exposure.
+- Secret management.
+- Dependency vulnerabilities.
+- Audit logging.
+- Backup protection.
+- Evidence protection.
+
+Only test the user's authorized local application and controlled fixtures.
+
+Do not perform intrusive testing against external institutional systems.
+
+---
+
+## 31. Authentication verification
+
+Preserve login-only administration.
+
+Do not add public signup.
+
+Verify:
+
+- Secure password hashing.
+- Session expiration.
+- Logout invalidation.
+- Session rotation where applicable.
+- Cookie flags.
+- CSRF protection.
+- Login throttling.
+- Account provisioning.
+- Disabled account handling.
+- Admin authorization.
+- Super-admin authorization.
+- Recent-authentication enforcement.
+- Secure bootstrap.
+- Audit logging.
+
+Ensure development-only HTTP cookie settings are not accepted as production security configuration.
+
+Do not commit credentials.
+
+---
+
+## 32. Object-level authorization
+
+Verify access controls for:
+
+- Reports.
+- Evidence.
+- Uploaded recordings.
+- Annotated videos.
+- Camera streams.
+- Monitoring sessions.
+- Exports.
+- Backups.
+- Timetable administration.
+- Policy editing.
+- Storage management.
+
+Test unauthenticated access.
+
+Test authenticated users without sufficient privileges.
+
+Test invalid and unrelated object identifiers.
+
+Do not rely solely on authentication checks where object-level authorization is required.
+
+---
+
+## 33. Private evidence protection
+
+Ensure private CCTV footage and evidence cannot be accessed through unrestricted static paths.
+
+Audit:
+
+- Direct static-file access.
+- Protected evidence routes.
+- Path normalization.
+- Encoded path traversal.
+- Symbolic links.
+- Cross-session references.
+- Invalid evidence identifiers.
+- Redirects.
+- Unauthorized exports.
+- Cache-control behavior.
+
+Use controlled test files.
+
+Do not expose real private evidence during testing.
+
+---
+
+## 34. Camera and media security
+
+Verify:
+
+- Camera URL validation.
+- Credential protection.
+- Approved network configuration.
+- RTSP authentication.
+- Secret redaction.
+- FFmpeg command construction.
+- Media URL restrictions.
+- Malformed video handling.
+- Upload-size enforcement.
+- Disk-reserve enforcement.
+- Temporary-file cleanup.
+
+Support legitimate private-network institutional cameras through explicitly configured authorization controls.
+
+Do not weaken network protections merely to make local tests pass.
+
+---
+
+## 35. Dependency and configuration audit
+
+Inspect Python and JavaScript dependencies.
+
+Where existing tooling supports it, run dependency vulnerability checks.
+
+Record:
+
+- Package.
+- Installed version.
+- Relevant vulnerability.
+- Applicability.
+- Proposed remediation.
+- Compatibility impact.
+
+Do not perform indiscriminate dependency upgrades.
+
+Do not replace stable computer-vision dependencies without compatibility testing.
+
+Verify production configuration does not expose:
+
+- Debug mode.
+- Default credentials.
+- Insecure cookies.
+- Unrestricted CORS.
+- Private filesystem directories.
+- Database credentials.
+- Camera credentials.
+- Development-only endpoints.
+
+---
+
+# PHASE 8 — STORAGE AND OPERATIONAL RELIABILITY
+
+## 36. Measure current storage utilization
+
+Inspect:
+
+- PostgreSQL database size.
+- Observation table size.
+- Index sizes.
+- Uploaded recordings.
+- Generated outputs.
+- Annotated videos.
+- Evidence frames.
+- Benchmark artifacts.
+- Model weights.
+- Temporary files.
+- Backups.
+
+Report database and filesystem usage separately.
+
+Identify actual storage-growth sources.
+
+Do not delete user data automatically.
+
+---
+
+## 37. Verify retention policies
+
+Preserve opt-in retention.
+
+Test using isolated fixtures.
+
+Verify retention:
+
+- Excludes active sessions.
+- Preserves published reports.
+- Preserves required evidence.
+- Preserves security audit logs.
+- Preserves protected configuration.
+- Preserves required benchmark artifacts.
+- Produces an accurate dry-run.
+- Records actual cleanup outcomes.
+- Is idempotent.
+- Handles partial failures safely.
+
+Do not run destructive cleanup against the user's actual recordings.
+
+---
+
+## 38. Backup and disaster recovery
+
+Verify existing backup and restore tooling.
+
+Use an isolated database for actual restoration.
+
+Confirm restoration of:
+
+- Administrative accounts.
+- Classrooms.
+- Cameras.
+- Timetable configuration.
+- Monitoring policies.
+- Relevant reports.
+- Security audit records.
+
+Verify backup checksums.
+
+Document which filesystem assets require separate backup.
+
+Do not imply that a PostgreSQL dump automatically backs up external video and evidence files.
+
+Create a practical disaster-recovery procedure.
+
+---
+
+# PHASE 9 — INSTITUTIONAL PILOT DEPLOYMENT
+
+## 39. Prepare deployment architecture
+
+Document the current recommended deployment architecture.
+
+Include:
+
+- ClassPulse application.
+- PostgreSQL.
+- Monitoring workers.
+- Camera connections.
+- Model storage.
+- Evidence storage.
+- Reverse proxy.
+- HTTPS.
+- Administrative access.
+- Backup storage.
+- Logging.
+- Health checks.
+
+Use existing architecture where sufficient.
+
+Do not introduce Kubernetes or unnecessary distributed infrastructure.
+
+Clearly distinguish the MacBook development environment from an institutional deployment environment.
+
+---
+
+## 40. Prepare camera onboarding workflow
+
+Document the requirements for adding an approved institutional camera.
+
+Include:
+
+- Classroom identifier.
+- Camera identifier.
+- Authorized RTSP endpoint.
+- Credentials.
+- Network reachability.
+- Stream codec.
+- Resolution.
+- Frame rate.
+- Camera field of view.
+- Doorway visibility.
+- Classroom coverage.
+- Timestamp behavior.
+- Schedule association.
+- Monitoring policy.
+
+Do not require manual annotation.
+
+Allow optional camera configuration where needed.
+
+Do not access institutional cameras without authorization.
+
+---
+
+## 41. Camera suitability diagnostics
+
+Where feasible, implement or improve automatic camera diagnostics for:
+
+- Stream availability.
+- Effective resolution.
+- Effective frame rate.
+- Decode stability.
+- Image brightness.
+- Excessive blur.
+- Frozen frames.
+- Timestamp discontinuities.
+- Observation coverage.
+- Reconnection behavior.
+
+Clearly distinguish technical camera health from teacher-role detection accuracy.
+
+Do not claim that an online camera necessarily provides adequate teacher visibility.
+
+---
+
+## 42. Prepare pilot acceptance checklist
+
+Create a practical institutional pilot checklist covering:
+
+- Authorized camera access.
+- Network connectivity.
+- Camera suitability.
+- Timetable import.
+- Classroom mapping.
+- Administrator provisioning.
+- Monitoring policies.
+- Storage configuration.
+- Retention configuration.
+- Backup configuration.
+- One-camera monitoring.
+- Simultaneous-camera monitoring.
+- Full lecture monitoring.
+- Consecutive lecture monitoring.
+- Report generation.
+- Evidence access.
+- Export verification.
+- Failure recovery.
+- Privacy and governance approval.
+- Institutional acceptance.
+
+Mark items requiring actual institutional access as pending external validation.
+
+Do not fabricate completion.
+
+---
+
+## 43. Reporting safeguards for institutional use
+
+Ensure reports clearly communicate:
+
+- Detected teacher role.
+- Scheduled teacher.
+- Unverified observed identity.
+- Confirmed presence.
+- Inferred presence.
+- Uncertain intervals.
+- Missing footage.
+- Applicable policy.
+- Evidence quality.
+- Provisional or finalized status.
+
+Do not allow insufficient evidence to produce unsupported definitive disciplinary conclusions.
+
+Treat ClassPulse as a monitoring and decision-support system until institutional validation establishes its suitability for the intended use.
+
+---
+
+# PHASE 10 — FINAL RELEASE CANDIDATE VERIFICATION
+
+## 44. Full regression suite
+
+Run all relevant tests, including:
+
+- Existing 277-test baseline.
+- Canonical presence.
+- Canonical reports.
+- Teacher-role inference.
+- Physical tracking.
+- Timetable.
+- Scheduler.
+- Consecutive lecture transitions.
+- Camera interruption.
+- Restart recovery.
+- PostgreSQL.
+- MediaMTX and FFmpeg RTSP.
+- Authentication.
+- Authorization.
+- Evidence security.
+- Upload security.
+- Exports.
+- Retention.
+- Backup and restore.
+- Newly implemented regression tests.
+
+Preserve all legitimate existing tests.
+
+Do not remove tests to achieve a passing result.
+
+Do not weaken production safeguards.
+
+---
+
+## 45. Final static analysis
+
+Run:
+
+- Pyright using the same baseline configuration.
+- Python compilation.
+- JavaScript syntax checks.
+- Existing linting tools.
+- Git diff checks.
+
+Report before and after diagnostic counts.
+
+Document all remaining diagnostics individually or by justified category.
+
+Do not claim zero errors unless the actual tools report zero.
+
+---
+
+## 46. Final browser verification
+
+Use Playwright or existing browser tooling.
+
+Verify actual running pages:
+
+- Login.
+- Dashboard.
+- Live monitoring.
+- Studio.
+- Cameras.
+- Classrooms.
+- Timetable.
+- Reports.
+- Policy administration.
+- Data and Storage Management.
+
+Use:
+
+- 1440 × 900.
+- 1280 × 800.
+- 768 × 1024.
+- 390 × 844.
+
+Check:
+
+- Urbanist font loading.
+- Responsive layout.
+- No unintended horizontal overflow.
+- Monitoring state updates.
+- Report lifecycle updates.
+- Camera status.
+- Evidence rendering.
+- Loading states.
+- Error states.
+- Export functionality.
+- Authentication redirects.
+- No unexpected page errors.
+- No unexpected HTTP 5xx responses.
+
+Inspect actual rendered screenshots.
+
+Do not claim browser verification based only on API requests.
+
+---
+
+## 47. Release acceptance gates
+
+Classify each gate as PASS, FAIL, PARTIAL or BLOCKED.
+
+Required engineering gates:
+
+- Full regression suite passes.
+- No unresolved critical runtime defects.
+- No unresolved known critical authorization defects.
+- Canonical duration reconciliation passes.
+- Report lifecycle tests pass.
+- Camera interruption recovery passes.
+- Restart recovery passes.
+- Backup and isolated restore passes.
+- Evidence protection passes.
+- Storage safeguards pass.
+- Browser verification passes.
+- Sustainable development-machine camera capacity measured.
+- Actual endurance-test duration documented.
+- Deployment documentation completed.
+
+Separate external acceptance gates:
+
+- Approved institutional camera network.
+- Actual institutional camera suitability.
+- Institutional simultaneous-camera capacity.
+- Sustained field operation.
+- Independent real-world teacher-role accuracy.
+- Institutional privacy and governance approval.
+- Institutional acceptance.
+
+Do not mark external gates as passed without evidence.
+
+Do not claim production readiness when required gates remain blocked.
+
+---
+
+## 48. Documentation requirements
+
+Update existing documents rather than creating unnecessary duplicates.
+
+Maintain:
+
+- `docs/FINAL_IMPLEMENTATION_PLAN.md`
+- `docs/FINAL_ACCEPTANCE_REPORT.md`
+- `docs/IMPLEMENTATION_PROGRESS.md`
+- Existing code-quality documentation.
+- Existing deployment documentation.
+
+Where equivalent documentation is missing, create:
+
+- `docs/PERFORMANCE_BENCHMARK.md`
+- `docs/MULTI_CAMERA_CAPACITY.md`
+- `docs/SECURITY_REVIEW.md`
+- `docs/INSTITUTIONAL_PILOT_GUIDE.md`
+- `docs/DISASTER_RECOVERY.md`
+- `docs/RELEASE_ACCEPTANCE_CHECKLIST.md`
+
+Include actual measurements, commands, test results, limitations and resume points.
+
+Do not generate lengthy documentation that duplicates existing content.
+
+---
+
+## 49. Git and interruption recovery
+
+Create coherent local commits after verified phases.
+
+Do not push to origin without explicit authorization.
+
+Do not commit:
+
+- Private footage.
+- Evidence images.
+- Database backups.
+- Credentials.
+- Secrets.
+- Unauthorized datasets.
+- Large generated artifacts.
+
+Maintain an exact progress log containing:
+
+- Starting commit.
+- Current phase.
+- Completed work.
+- Modified files.
+- Tests executed.
+- Test results.
+- Running tasks.
+- Remaining work.
+- Latest local commit.
+- Exact resume command.
+
+If interrupted by execution limits, context limits or environment failure, preserve completed work and record the exact next action.
+
+Do not repeatedly rerun completed expensive benchmarks without a reason.
+
+---
+
+## 50. Execution instructions
+
+Begin actual repository inspection and implementation immediately.
+
+Execute phases sequentially where dependencies require it.
+
+Parallelize independent tests only when the MacBook's resource limits permit.
+
+Do not stop after writing an audit.
+
+Do not stop after generating another implementation plan.
+
+Do not stop because manual annotation is unavailable.
+
+Do not introduce unnecessary features.
+
+Do not perform destructive operations against the user's real database or recordings.
+
+Request user input only for genuine external dependencies, missing credentials, institutional authorization or destructive operations.
+
+Continue all independent work while documenting blocked items.
+
+---
+
+## 51. Final completion report
+
+At completion, provide:
+
+### Repository
+
+- Starting commit.
+- Final commit.
+- Branch.
+- Working-tree status.
+
+### Code quality
+
+- Initial Pyright diagnostics.
+- Final Pyright diagnostics.
+- Genuine defects corrected.
+- Remaining diagnostics and justification.
+
+### Detection
+
+- Day25 comparison.
+- Mar31 comparison.
+- Benchmark results.
+- Model changes.
+- Teacher-role inference changes.
+- Remaining accuracy limitations.
+
+### Performance
+
+- CPU throughput.
+- MPS throughput.
+- End-to-end FPS.
+- Peak memory.
+- P95 processing latency.
+- Storage growth.
+- Measured sustainable camera capacity.
+
+### Reliability
+
+- Actual endurance-test durations.
+- Camera interruption results.
+- Restart recovery results.
+- Database failure results.
+- Consecutive lecture results.
+
+### Reporting
+
+- Canonical reconciliation results.
+- Automatic report generation results.
+- Evidence integrity results.
+- Export verification.
+
+### Security
+
+- Authentication findings.
+- Authorization findings.
+- Evidence protection findings.
+- Dependency findings.
+- Remaining security risks.
+
+### Verification
+
+- Total tests passed.
+- Subtests passed.
+- Failed tests.
+- Static-analysis results.
+- Browser verification results.
+
+### Deployment
+
+- Engineering readiness.
+- Pilot readiness.
+- External institutional blockers.
+- Required institutional configuration.
+- Exact next actions.
+
+Do not claim independently verified college CCTV accuracy.
+
+Do not claim unlimited camera capacity.
+
+Do not claim complete security.
+
+Do not claim production readiness without supporting acceptance evidence.
+
+Begin Phase 1 now and continue through all technically justified remaining phases.

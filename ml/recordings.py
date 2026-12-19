@@ -17,7 +17,7 @@ def reconstruct(name):
 def dhash(path):
     from PIL import Image
     with Image.open(path) as im:
-        pixels=list(im.convert('L').resize((9,8)).getdata())
+        pixels = im.convert('L').resize((9, 8)).tobytes()
     return f'{sum(int(pixels[y*9+x]>pixels[y*9+x+1]) << (8*y+x) for y in range(8) for x in range(8)):016x}'
 
 

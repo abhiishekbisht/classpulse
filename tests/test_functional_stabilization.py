@@ -42,7 +42,7 @@ def _super_client() -> tuple[TestClient, dict[str, str], str]:
         import pyotp
         csrf = res.json()["csrf_token"]
         sec = c.post("/api/auth/mfa/enroll", headers={"X-CSRF-Token": csrf}).json()["secret"]
-        v = c.post("/api/auth/mfa/verify", headers={"X-CSRF-Token": csrf}, json={"code": pyotp.TOTP(sec).now()})
+        v = c.post("/api/auth/mfa/verify", headers={"X-CSRF-Token": csrf}, json={"code": pyotp.totp.TOTP(sec).now()})
         csrf = v.json()["csrf_token"]
     else:
         csrf = res.json()["csrf_token"]
@@ -89,6 +89,7 @@ def test_exact_720_second_controlled_20_min_timeline_and_immediate_reports():
     occ_id = occ.get("occurrence_id") or (occ.get("occurrence") or {}).get("id") or tt.list_occurrences()[0]["id"]
     eng = LecturePunctualityEngine()
     st0 = eng.get_occurrence_status(occ_id)
+    assert st0 is not None
     sched_start = datetime.fromisoformat(st0["scheduled_start_at"])
     sched_end = datetime.fromisoformat(st0["scheduled_end_at"])
     det_teacher = [{"track_id": "t1", "confidence": 0.92, "role_confirmed": True, "box": [100, 50, 180, 260]}]
@@ -109,6 +110,7 @@ def test_exact_720_second_controlled_20_min_timeline_and_immediate_reports():
             t += timedelta(seconds=10)
 
         st_end = eng.get_occurrence_status(occ_id)
+        assert st_end is not None
         assert st_end["lecture_status"] == "late_start"
         assert st_end["delay_seconds"] == 360.0
         assert st_end["present_seconds"] == 720.0
