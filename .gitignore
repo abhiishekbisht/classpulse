@@ -1,40 +1,59 @@
+# Python environments, caches and build output
 /.venv/
+/venv/
 __pycache__/
 *.py[cod]
-/.pytest_cache/
-/.mypy_cache/
-/.ruff_cache/
-/private-data/
-/artifacts/
-/runs/
-/notebooks/
-/docs/SCB5_PERMISSION_REQUEST.md
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Local credentials and tool state
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+.mfa_key
 /.agents/
-/.codex
-*.pt
-*.onnx
-*.engine
+/.codex/
+.DS_Store
+*.log
+
+# ClassPulse recordings, evidence, private configuration and backups
+/private-data/
+/recording/
+/recordings/
+/configs/calibration.json
+/docs/SCB5_PERMISSION_REQUEST.md
+*.sqlite
+*.sqlite3
+*.db
+*.dump
 *.mp4
 *.mov
 *.mkv
 *.avi
-*.sqlite
-*.sqlite3
-*.db
-.env
-.env.*
-!.env.example
-*.log
-.DS_Store
 
-/recording/
-/recordings/
-*.crt
-*.key
-*.pem
+# Local model weights, evaluation outputs and research notebooks
+/artifacts/*
+!/artifacts/asset_manifest.json
+/runs/
+/notebooks/
+.ipynb_checkpoints/
+*.pt
+*.onnx
+*.engine
+*.safetensors
 
-# React Frontend
-frontend/node_modules/
-frontend/.vite/
+# JavaScript dependencies and build output
 node_modules/
-.agents/
+.vite/
