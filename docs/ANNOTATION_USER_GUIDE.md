@@ -4,7 +4,7 @@ This guide explains how to review and confirm genuine teacher-role ground truth 
 
 ## 1. Launch the Localhost Annotator
 
-Run from the repository root:
+Run from the repository root. The review queue opens on the first fully pending Mass DOE recording by default:
 
 ```bash
 .venv/bin/python -m ml.annotate_unseen --port 8765
@@ -24,14 +24,17 @@ http://127.0.0.1:8765
 
 Use the **Manifest** dropdown in the top bar to switch between recordings:
 
-1. **College CCTV — `Day25_CamD_1_annotation_template.json`** (`481.15s`):
-   - Primary development diagnostic for intermittent detection / reduced confirmed presence.
-2. **College CCTV — `Mar31_CamD_1_Credits_annotation_template.json`** (`337.60s`):
-   - Primary diagnostic for early bystander acquisition before the actual lecturer enters.
-3. **Massachusetts DOE (`mass_doe_pending_review/*_annotation_template.json`)**:
-   - `14` recordings, `30` distributed frames each (`420` frames total) for bounding-box and role verification.
-4. **MIT B2 (`unseen_pending_review/MIT18_06SC_110526_B2_300k_annotation_template.json`)**:
-   - `58/60` frames already reviewed; `2` frames remaining.
+1. **Massachusetts DOE** (`mass_doe_pending_review/*_annotation_template.json`):
+   - Prioritize its `14` recordings (`392` frames pending) for non-MIT classroom diversity. Sample and triage across recordings before spending the review budget deeply on one clip.
+   - Tag civil-dress teachers, occlusion, competing candidates, students-only/teacher-absent cases, and role uncertainty when visually supported.
+2. **Fixed-view CCTV and panoramic classrooms**:
+   - The authorized inventory includes `24` OUC-CGE fixed-view recordings and `2` panoramic Event Class recordings, but no frame manifests currently cover them. Prepare new templates before using this tool to review them; do not treat their absence from the queue as reviewed.
+3. **MIT B2** (`unseen_pending_review/MIT18_06SC_110526_B2_300k_annotation_template.json`):
+   - `59/60` frames already reviewed; `1` frame remains.
+4. **College CCTV temporal templates** (`Day25_CamD_1`, `Mar31_CamD_1_Credits`):
+   - Review interval ground truth only after their source videos are restored; both source files are currently unavailable in the workspace.
+
+The manifest selector groups recordings by collection and shows reviewed/pending counts. Use **Review queue** to work through unclassified frames or existing tags such as occlusion, students-only, civil-dress teacher, competing candidates, and role uncertainty. **Next Unreviewed** wraps within the selected recording and queue. **Save Triage Tags (keep pending)** records human-supplied review categories and notes without changing label fields or marking a frame reviewed. Current pending Mass DOE and MIT frames have no scenario tags, so treat them as requiring human triage; do not infer labels from model output.
 
 ---
 

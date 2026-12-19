@@ -30,6 +30,31 @@
   - `vvAOyVVy67A`: `1 / 30` reviewed (`pos=1, neg=0, unc=0`)
 - **Pending human review (blocker):** **`393`** frames (`392` Mass DOE + `1` MIT B2) plus `2` interval-only college CCTV templates (`Day25_CamD_1`, `Mar31_CamD_1_Credits`, source videos not present on disk).
 
+### Review queue grouping
+
+The current 393 pending frame slots have no scenario tags or uncertainty labels, so they are grouped as **unclassified — human triage required**, not as positive, negative, or uncertain predictions. The annotation UI now groups manifests by collection, exposes per-recording pending counts, filters the unreviewed queue by existing/reviewer-entered scenario tags, and wraps **Next Unreviewed** within the selected queue.
+
+| Collection / recording | Pending frames | Existing uncertainty/scenario tags |
+| --- | ---: | --- |
+| Mass DOE `9KWX452cEvk` | 30 | None; triage required |
+| Mass DOE `HyDTdzEc6mA` | 30 | None; triage required |
+| Mass DOE `ITU0OXmefyg` | 30 | None; triage required |
+| Mass DOE `Jyh3M8SCB3M` | 30 | None; triage required |
+| Mass DOE `Nw4R3HwwiUY` | 30 | None; triage required |
+| Mass DOE `QuK-LS21c_k` | 30 | None; triage required |
+| Mass DOE `RW7TfIi8Npw` | 30 | None; triage required |
+| Mass DOE `Sl72MXNBEZ4` | 30 | None; triage required |
+| Mass DOE `WJVd0RmibbM` | 22 | None; triage required |
+| Mass DOE `d7YA0Dd6Hn0` | 23 | None; triage required |
+| Mass DOE `gDT5xFGBXUw` | 23 | None; triage required |
+| Mass DOE `hTAa4DLiml0` | 27 | None; triage required |
+| Mass DOE `t8t3axJytqI` | 28 | None; triage required |
+| Mass DOE `vvAOyVVy67A` | 29 | None; triage required |
+| MIT B2 `MIT18_06SC_110526_B2_300k` | 1 | None; triage required |
+| **Total frame annotations pending** | **393** | **393 unclassified** |
+
+The 45-original inventory includes 24 fixed-view OUC-CGE recordings and 2 panoramic Event Class recordings, but the current frame-annotation templates do not cover those sets. They are the next diversity priorities after/alongside the current queue: include non-MIT institutional footage, fixed viewpoints, civil-dress teachers, occlusion, competing candidates, and teacher-absent/student-only cases. The new UI offers corresponding reviewer tags; it does not prelabel any frame. The two college CCTV temporal templates remain blocked until their source videos are available.
+
 ## 3. Split Discipline
 
 - **Development / diagnostic:** `Nw4R3HwwiUY.mp4` (`35.9 min`), `MIT B2` (`59` verified frames), `mass_doe` (`28` verified frames).

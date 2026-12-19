@@ -1,4 +1,4 @@
-"""Safety and suppression tests for V4 symmetric unmatched halo/torso duplicate filtering."""
+"""Safety tests for opt-in one-way and symmetric unmatched-halo suppression."""
 
 from __future__ import annotations
 
@@ -53,6 +53,42 @@ def test_suppresses_wide_unmatched_halo_around_single_person() -> None:
     assert len(out) == 1
     assert out[0].teacher.box == teacher_real.box
     assert out[0].person is not None
+    suppression = next(e for e in fusion.evidence if e.state == "unmatched_halo_suppressed")
+    assert suppression.teacher is not None
+    assert suppression.teacher.box == teacher_halo.box
+
+
+def test_one_way_suppression_only_removes_outer_halo_candidates() -> None:
+    teacher_real = _pred((299.0, 110.0, 388.0, 360.0), 0.45, "teacher")
+    teacher_halo = _pred((294.0, 106.0, 480.0, 360.0), 0.80, "teacher")
+    person_real = _pred((299.0, 110.0, 388.0, 360.0), 0.90, "person")
+    halo_fusion = Fusion(
+        _StubDetector([teacher_real, teacher_halo]),
+        _StubDetector([person_real]),
+        nms=0.50,
+        association=0.35,
+        role_confirmation_confidence=0.449,
+        preserve_teacher_candidates=True,
+        suppress_unmatched_halos=True,
+        halo_suppression_mode="one_way",
+    )
+    assert len(halo_fusion.predict(_frame())) == 1
+
+    teacher_real = _pred((290.0, 61.0, 490.0, 462.0), 0.71, "teacher")
+    teacher_torso = _pred((291.0, 62.0, 486.0, 229.0), 0.42, "teacher")
+    person_real = _pred((290.0, 61.0, 490.0, 462.0), 0.91, "person")
+    fusion = Fusion(
+        _StubDetector([teacher_real, teacher_torso]),
+        _StubDetector([person_real]),
+        nms=0.50,
+        association=0.35,
+        role_confirmation_confidence=0.449,
+        preserve_teacher_candidates=True,
+        suppress_unmatched_halos=True,
+        halo_suppression_mode="one_way",
+    )
+    out = fusion.predict(_frame())
+    assert len(out) == 2
 
 
 def test_suppresses_inner_unmatched_torso_duplicate_inside_single_person() -> None:
@@ -91,6 +127,63 @@ def test_does_not_suppress_when_second_person_is_present() -> None:
     assert len(out) == 2
 
 
+def test_evidence_guarded_suppression_requires_weaker_candidate_and_correspondence() -> None:
+    teacher_real = _pred((299.0, 110.0, 388.0, 360.0), 0.80, "teacher")
+    teacher_halo = _pred((294.0, 106.0, 480.0, 360.0), 0.40, "teacher")
+    person_real = _pred((299.0, 110.0, 388.0, 360.0), 0.90, "person")
+    fusion = Fusion(
+        _StubDetector([teacher_real, teacher_halo]),
+        _StubDetector([person_real]),
+        nms=0.50,
+        association=0.35,
+        role_confirmation_confidence=0.449,
+        preserve_teacher_candidates=True,
+        suppress_unmatched_halos=True,
+        halo_suppression_mode="evidence_guarded",
+    )
+    out = fusion.predict(_frame())
+    assert len(out) == 1
+    suppression = next(e for e in fusion.evidence if e.state == "unmatched_halo_suppressed")
+    assert suppression.teacher is not None
+    assert suppression.teacher.box == teacher_halo.box
+
+
+def test_evidence_guarded_preserves_stronger_unmatched_competing_candidate() -> None:
+    teacher_real = _pred((299.0, 110.0, 388.0, 360.0), 0.45, "teacher")
+    teacher_candidate = _pred((294.0, 106.0, 480.0, 360.0), 0.80, "teacher")
+    person_real = _pred((299.0, 110.0, 388.0, 360.0), 0.90, "person")
+    fusion = Fusion(
+        _StubDetector([teacher_real, teacher_candidate]),
+        _StubDetector([person_real]),
+        nms=0.50,
+        association=0.35,
+        role_confirmation_confidence=0.449,
+        preserve_teacher_candidates=True,
+        suppress_unmatched_halos=True,
+        halo_suppression_mode="evidence_guarded",
+    )
+    assert len(fusion.predict(_frame())) == 2
+    assert not any(e.state == "unmatched_halo_suppressed" for e in fusion.evidence)
+
+
+def test_evidence_guarded_preserves_candidate_without_physical_association() -> None:
+    teacher_real = _pred((200.0, 160.0, 220.0, 260.0), 0.80, "teacher")
+    teacher_unmatched = _pred((0.0, 0.0, 480.0, 360.0), 0.30, "teacher")
+    person_real = _pred((200.0, 160.0, 220.0, 260.0), 0.90, "person")
+    fusion = Fusion(
+        _StubDetector([teacher_real, teacher_unmatched]),
+        _StubDetector([person_real]),
+        nms=0.50,
+        association=0.35,
+        role_confirmation_confidence=0.449,
+        preserve_teacher_candidates=True,
+        suppress_unmatched_halos=True,
+        halo_suppression_mode="evidence_guarded",
+    )
+    assert len(fusion.predict(_frame())) == 2
+    assert not any(e.state == "unmatched_halo_suppressed" for e in fusion.evidence)
+
+
 def test_does_not_suppress_when_disabled() -> None:
     teacher_real = _pred((299.0, 110.0, 388.0, 360.0), 0.45, "teacher")
     teacher_halo = _pred((294.0, 106.0, 480.0, 360.0), 0.80, "teacher")
@@ -102,7 +195,7 @@ def test_does_not_suppress_when_disabled() -> None:
         association=0.35,
         role_confirmation_confidence=0.449,
         preserve_teacher_candidates=True,
-        suppress_unmatched_halos=False,
     )
+    assert fusion.suppress_unmatched_halos is False
     out = fusion.predict(_frame())
     assert len(out) == 2

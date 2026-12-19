@@ -18,8 +18,8 @@ from pydantic import BaseModel
 import uvicorn
 
 DEFAULT_MANIFEST = Path(
-    "private-data/external-testing/annotations/unseen_pending_review/"
-    "MIT18_06SC_110526_B2_300k_annotation_template.json"
+    "private-data/external-testing/annotations/mass_doe_pending_review/"
+    "9KWX452cEvk_annotation_template.json"
 )
 
 app = FastAPI(title="ClassPulse Unseen Frame Annotator", docs_url=None, redoc_url=None)
@@ -34,6 +34,11 @@ TEMPORAL_CATEGORIES = {
     "role_uncertain",
     "missing_footage",
 }
+
+FRAME_REVIEW_CATEGORIES = (
+    "uncertain", "seated", "occlusion", "students_only", "standing_students",
+    "civil_dress_teacher", "competing_candidates", "teacher_absent",
+)
 
 
 class FrameAnnotationUpdate(BaseModel):
@@ -63,6 +68,20 @@ class TemporalGroundTruthUpdate(BaseModel):
 
 class ManifestSelectRequest(BaseModel):
     manifest_path: str
+
+
+def _pending_category_counts(frames: list[dict[str, Any]]) -> dict[str, int]:
+    pending = [frame for frame in frames if frame.get("reviewed") is not True]
+    counts = {category: 0 for category in ("untagged", *FRAME_REVIEW_CATEGORIES)}
+    for frame in pending:
+        categories = set(frame.get("scenario_tags") or [])
+        if frame.get("uncertain") is True:
+            categories.add("uncertain")
+        if not categories:
+            counts["untagged"] += 1
+        for category in categories & set(FRAME_REVIEW_CATEGORIES):
+            counts[category] += 1
+    return counts
 
 
 def _load_manifest() -> dict[str, Any]:
@@ -104,10 +123,23 @@ def index():
   <div class="bar">
     <div>
       <strong>ClassPulse Localhost Annotator</strong>
-      <span id="counter" class="mono" style="margin-left:12px;color:#c0ef80;">0 / 0 reviewed</span>
+      <span id="counter" class="mono" aria-live="polite" style="margin-left:12px;color:#c0ef80;">0 / 0 reviewed</span>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      <label class="mono">Manifest: <select id="manifest-sel" style="max-width:260px;"></select></label>
+      <label class="mono">Recording: <select id="manifest-sel" style="max-width:300px;"></select></label>
+      <label class="mono">Review queue: <select id="queue-filter">
+        <option value="all">All pending</option>
+        <option value="untagged">Unclassified — assess uncertainty</option>
+        <option value="uncertain">Role uncertainty / needs review</option>
+        <option value="seated">Seated</option>
+        <option value="occlusion">Occlusion</option>
+        <option value="students_only">Students only</option>
+        <option value="standing_students">Standing students</option>
+        <option value="civil_dress_teacher">Civil-dress teacher</option>
+        <option value="competing_candidates">Competing candidates</option>
+        <option value="teacher_absent">Teacher absent</option>
+      </select></label>
+      <span id="queue-summary" class="mono" aria-live="polite"></span>
       <label class="mono">Annotator: <input id="annotator" value="human_reviewer" style="width:140px;" /></label>
       <button id="prev-btn">&lt; Prev</button>
       <select id="frame-sel"></select>
@@ -127,6 +159,7 @@ def index():
         <button id="mark-present" class="primary">Mark Teacher Present (save boxes)</button>
         <button id="mark-absent">Mark Verified Teacher Absent</button>
         <button id="mark-uncertain">Mark Uncertain</button>
+        <button id="save-triage">Save Triage Tags (keep pending)</button>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button id="undo-box">Undo Box</button>
@@ -138,6 +171,10 @@ def index():
         <label><input type="checkbox" class="tag" value="occlusion" /> occlusion</label>
         <label><input type="checkbox" class="tag" value="students_only" /> students_only</label>
         <label><input type="checkbox" class="tag" value="standing_students" /> standing_students</label>
+        <label><input type="checkbox" class="tag" value="uncertain" /> role_uncertain</label>
+        <label><input type="checkbox" class="tag" value="civil_dress_teacher" /> civil_dress_teacher</label>
+        <label><input type="checkbox" class="tag" value="competing_candidates" /> competing_candidates</label>
+        <label><input type="checkbox" class="tag" value="teacher_absent" /> teacher_absent</label>
       </div>
       <input id="notes" placeholder="Optional frame notes…" />
       <div id="boxes-list" class="mono" style="color:#9299a3;"></div>
@@ -226,9 +263,25 @@ async function loadManifestList() {
   const res = await fetch("/api/manifests");
   const data = await res.json();
   const msel = document.getElementById("manifest-sel");
-  msel.innerHTML = (data.manifests || []).map(m =>
-    `<option value="${m.path}" ${m.active ? "selected" : ""}>${m.name} (${m.reviewed_frames}/${m.total_frames})</option>`
-  ).join("");
+  msel.replaceChildren();
+  const grouped = new Map();
+  for (const item of data.manifests || []) {
+    if (!grouped.has(item.group)) grouped.set(item.group, []);
+    grouped.get(item.group).push(item);
+  }
+  for (const [group, items] of grouped) {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = group;
+    for (const item of items) {
+      const option = document.createElement("option");
+      option.value = item.path;
+      const unclassified = item.pending_categories.untagged || 0;
+      option.textContent = `${item.name} (${item.reviewed_frames}/${item.total_frames}; ${item.pending_frames} pending, ${unclassified} unclassified)`;
+      option.selected = item.active;
+      optgroup.appendChild(option);
+    }
+    msel.appendChild(optgroup);
+  }
 }
 
 document.getElementById("manifest-sel").onchange = async (e) => {
@@ -240,13 +293,58 @@ document.getElementById("manifest-sel").onchange = async (e) => {
   await load();
 };
 
+function frameMatchesQueue(frame, category) {
+  if (frame.reviewed) return false;
+  if (category === "all") return true;
+  const tags = Array.isArray(frame.scenario_tags) ? frame.scenario_tags : [];
+  if (category === "uncertain") return frame.uncertain === true || tags.includes("uncertain");
+  if (category === "untagged") return !frame.uncertain && tags.length === 0;
+  return tags.includes(category);
+}
+
+function frameOptionLabel(frame, index) {
+  const tags = Array.isArray(frame.scenario_tags) ? frame.scenario_tags : [];
+  const category = frame.uncertain ? "uncertain" : tags.join(", ") || "unclassified";
+  return `${index + 1}: ${frame.id} ${frame.reviewed ? "✓ reviewed" : `pending · ${category}`}`;
+}
+
+function renderFrameOptions() {
+  const sel = document.getElementById("frame-sel");
+  sel.replaceChildren();
+  (manifest.frames || []).forEach((frame, index) => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = frameOptionLabel(frame, index);
+    sel.appendChild(option);
+  });
+  if ((manifest.frames || []).length && idx < manifest.frames.length) {
+    sel.value = String(idx);
+  }
+}
+
+function updateQueueSummary() {
+  const frames = manifest.frames || [];
+  const category = document.getElementById("queue-filter").value;
+  const matching = frames.filter(frame => frameMatchesQueue(frame, category)).length;
+  const counts = ["untagged", ...[
+    "uncertain", "seated", "occlusion", "students_only", "standing_students",
+    "civil_dress_teacher", "competing_candidates", "teacher_absent",
+  ]]
+    .map(name => {
+      const count = frames.filter(frame => frameMatchesQueue(frame, name)).length;
+      return count ? `${name}: ${count}` : null;
+    })
+    .filter(Boolean);
+  document.getElementById("queue-summary").textContent =
+    `${matching} pending · ${counts.join(" · ") || "no uncertainty tags"}`;
+}
+
 async function load() {
   await loadManifestList();
   const res = await fetch("/api/manifest");
   manifest = await res.json();
   const frames = manifest.frames || [];
-  const sel = document.getElementById("frame-sel");
-  sel.innerHTML = frames.map((f, i) => `<option value="${i}">${i + 1}: ${f.id} ${f.reviewed ? "✓" : ""}</option>`).join("");
+  renderFrameOptions();
   updateCounter();
   if (frames.length > 0) {
     const firstUnrev = frames.findIndex(f => !f.reviewed);
@@ -269,12 +367,9 @@ async function load() {
 function updateCounter() {
   const frames = manifest.frames || [];
   const rev = frames.filter(f => f.reviewed).length;
-  document.getElementById("counter").textContent = `${rev} / ${frames.length} reviewed`;
-  const sel = document.getElementById("frame-sel");
-  Array.from(sel.options).forEach((o, i) => {
-    const f = frames[i];
-    if (f) o.textContent = `${i + 1}: ${f.id} ${f.reviewed ? "✓" : ""}`;
-  });
+  document.getElementById("counter").textContent = `${rev} / ${frames.length} reviewed · ${frames.length - rev} pending`;
+  renderFrameOptions();
+  updateQueueSummary();
 }
 
 function selectFrame(i) {
@@ -365,15 +460,24 @@ async function saveFrame(status) {
 document.getElementById("mark-present").onclick = () => saveFrame("present");
 document.getElementById("mark-absent").onclick = () => { boxes = []; renderBoxes(); draw(); saveFrame("absent"); };
 document.getElementById("mark-uncertain").onclick = () => saveFrame("uncertain");
+document.getElementById("save-triage").onclick = () => saveFrame("unreviewed");
 document.getElementById("undo-box").onclick = () => { boxes.pop(); renderBoxes(); draw(); };
 document.getElementById("clear-boxes").onclick = () => { boxes = []; renderBoxes(); draw(); };
 document.getElementById("prev-btn").onclick = () => selectFrame(idx - 1);
 document.getElementById("next-btn").onclick = () => selectFrame(idx + 1);
 document.getElementById("frame-sel").onchange = (e) => selectFrame(Number(e.target.value));
+document.getElementById("queue-filter").onchange = updateQueueSummary;
 document.getElementById("next-unrev-btn").onclick = () => {
   const frames = manifest.frames || [];
-  const nxt = frames.findIndex((f, i) => i > idx && !f.reviewed);
-  if (nxt >= 0) selectFrame(nxt);
+  const category = document.getElementById("queue-filter").value;
+  const candidates = frames.map((frame, i) => ({frame, i}))
+    .filter(({frame}) => frameMatchesQueue(frame, category));
+  if (!candidates.length) {
+    document.getElementById("save-msg").textContent = "No pending frames in this review queue.";
+    return;
+  }
+  const next = candidates.find(({i}) => i > idx) || candidates[0];
+  selectFrame(next.i);
 };
 
 async function loadTemporal() {
@@ -540,7 +644,10 @@ def update_frame(frame_idx: int, payload: FrameAnnotationUpdate):
     for b in boxes:
         if len(b) != 4 or not (0 <= b[0] < b[2] <= w and 0 <= b[1] < b[3] <= h):
             raise HTTPException(422, f"Invalid bounding box {b} for {w}x{h} frame")
-    if payload.status == "present":
+    if payload.status == "unreviewed":
+        if frame.get("reviewed") is True:
+            raise HTTPException(409, "Triage tags cannot change a reviewed frame")
+    elif payload.status == "present":
         if not boxes:
             raise HTTPException(422, "At least one teacher bounding box is required for 'present'")
         frame["teacher_boxes"] = boxes
@@ -558,7 +665,7 @@ def update_frame(frame_idx: int, payload: FrameAnnotationUpdate):
         frame["uncertain"] = True
         frame["reviewed"] = True
     else:
-        raise HTTPException(422, "status must be present, absent, or uncertain")
+        raise HTTPException(422, "status must be present, absent, uncertain, or unreviewed")
     frame["annotator"] = payload.annotator.strip() or "human_reviewer"
     frame["scenario_tags"] = payload.scenario_tags
     frame["notes"] = payload.notes
@@ -576,11 +683,21 @@ def list_manifests():
             d = json.loads(p.read_text(encoding="utf-8"))
             frames = d.get("frames", [])
             reviewed = sum(1 for f in frames if f.get("reviewed"))
+            pending = [f for f in frames if f.get("reviewed") is not True]
+            parent = p.parent.name
+            group = {
+                "mass_doe_pending_review": "Mass DOE",
+                "unseen_pending_review": "MIT OCW",
+                "college_cctv": "College CCTV",
+            }.get(parent, "Other")
             out.append({
                 "path": str(p.relative_to(Path.cwd())),
                 "name": p.name,
+                "group": group,
                 "total_frames": len(frames),
                 "reviewed_frames": reviewed,
+                "pending_frames": len(pending),
+                "pending_categories": _pending_category_counts(frames),
                 "active": p.resolve() == _MANIFEST_PATH.resolve(),
             })
         except Exception:

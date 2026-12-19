@@ -38,4 +38,5 @@ trap 'kill "$MTX_PID" 2>/dev/null || true' EXIT
 sleep 1
 echo "Publishing $VIDEO_PATH -> rtsp://127.0.0.1:8554/classroom (Ctrl+C to stop)..."
 ffmpeg -re -stream_loop -1 -i "$VIDEO_PATH" -an -c:v libx264 -preset ultrafast -tune zerolatency \
+  -g 30 -keyint_min 30 -sc_threshold 0 \
   -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/classroom

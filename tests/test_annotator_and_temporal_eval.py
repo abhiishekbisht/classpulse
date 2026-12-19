@@ -11,6 +11,90 @@ from fastapi.testclient import TestClient
 from ml import annotate_unseen, evaluate_temporal
 
 
+def test_pending_annotation_categories_leave_unreviewed_frames_unlabeled() -> None:
+    counts = annotate_unseen._pending_category_counts(
+        [
+            {"reviewed": False, "scenario_tags": []},
+            {"reviewed": False, "scenario_tags": ["occlusion", "students_only"]},
+            {"reviewed": False, "uncertain": True, "scenario_tags": []},
+            {"reviewed": True, "scenario_tags": ["seated"]},
+        ]
+    )
+    assert counts == {
+        "untagged": 1,
+        "uncertain": 1,
+        "seated": 0,
+        "occlusion": 1,
+        "students_only": 1,
+        "standing_students": 0,
+        "civil_dress_teacher": 0,
+        "competing_candidates": 0,
+        "teacher_absent": 0,
+    }
+
+
+def test_annotator_triage_tags_preserve_unreviewed_ground_truth_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest_file = tmp_path / "triage_annotation_template.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "frames": [
+                    {
+                        "id": "pending",
+                        "width": 100,
+                        "height": 80,
+                        "reviewed": False,
+                        "teacher_boxes": [],
+                        "verified_absent": False,
+                        "uncertain": False,
+                    },
+                    {
+                        "id": "verified",
+                        "width": 100,
+                        "height": 80,
+                        "reviewed": True,
+                        "teacher_boxes": [],
+                        "verified_absent": True,
+                        "uncertain": False,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(annotate_unseen, "_MANIFEST_PATH", manifest_file)
+    client = TestClient(annotate_unseen.app)
+
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Save Triage Tags (keep pending)" in page.text
+    assert 'value="competing_candidates"' in page.text
+
+    triage = client.post(
+        "/api/frame/0",
+        json={
+            "annotator": "reviewer",
+            "status": "unreviewed",
+            "scenario_tags": ["occlusion", "competing_candidates"],
+            "notes": "Needs identity check",
+        },
+    )
+    assert triage.status_code == 200
+    pending = triage.json()["frame"]
+    assert pending["reviewed"] is False
+    assert pending["teacher_boxes"] == []
+    assert pending["verified_absent"] is False
+    assert pending["scenario_tags"] == ["occlusion", "competing_candidates"]
+
+    protected = client.post(
+        "/api/frame/1",
+        json={"annotator": "reviewer", "status": "unreviewed"},
+    )
+    assert protected.status_code == 409
+
+
 def test_annotator_video_and_temporal_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     video_dir = Path("private-data/recordings/uploads")
     video_dir.mkdir(parents=True, exist_ok=True)

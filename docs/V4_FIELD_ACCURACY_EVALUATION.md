@@ -45,3 +45,53 @@ Direct frame-level diagnosis on `MIT B2` (`t=23.2–24.4`, `29.4–30.4`, `56.6�
 
 1. **Human-verified ground truth:** `392 / 420` Mass DOE frames, `1 / 60` MIT B2 frame, and `2` college CCTV interval templates (`Day25_CamD_1`, `Mar31_CamD_1_Credits`) remain unreviewed.
 2. **Host hardware ceiling:** MacBook Air M2 (`8 GB RAM`, `~7.3 / 8.2 GiB` host-wide swap) prevents sustained >2-camera concurrent MPS testing; campus-scale capacity is **not** claimed.
+
+## 5. Mass DOE False-Positive Diagnosis
+
+The extra V4 false positive is the human-verified absent frame `WJVd0RmibbM_0005` in `WJVd0RmibbM.mp4` at `183.934 s` (source frame `4410`). Its annotation has `teacher_boxes=[]` and `verified_absent=true`.
+
+| Replay | Prediction at 183.934 s | Selected track | Physical continuity diagnostic |
+| --- | --- | --- | --- |
+| V3 baseline | `unknown`, `physical_correspondence_unverified` | `T0358` | `compatible_association=false`; not tracking-eligible |
+| V4 Experiment 1 | `inferred`, `observed_track_role_retained` | `T0350` | `compatible_association=true`; tracking-eligible |
+| V4 Experiment 2 | `inferred`, `observed_track_role_retained` | `T0346` | `compatible_association=true`; tracking-eligible |
+
+Both V4 experiments selected the same low-confidence candidate (`teacher_confidence=0.3568`, below the `0.449` confirmation threshold; `person_confidence=0.9041`; association `0.8496`) with `role_confirmed=false`. A competing candidate had higher teacher confidence (`0.5273`), and the selected person box was unusually broad (`[37.06, 3.65, 563.78, 459.73]`). The V4 result therefore depended on retaining an unconfirmed role through an internally compatible track; that compatibility flag is not independent proof of a person identity.
+
+The preceding trace identifies the trigger. At `182.891 s`, V3 retained a competing unmatched teacher candidate (`teacher_confidence=0.4547`) beside the selected lower-confidence candidate (`0.3467`). Both V4 modes recorded the stronger candidate as `unmatched_halo_suppressed` using containment against a person box; its associated match score was `0.579` and the assigned teacher candidate's confidence was only `0.130`. V3 later marked continuity incompatible, while both V4 modes retained tracking eligibility. Experiment 2 also suppressed additional inner candidates, but Experiment 1 produced the same false positive, so symmetric-only torso suppression is not required for the regression.
+
+**Diagnosis:** suppression removed competing-candidate ambiguity, after which an unconfirmed teacher role was retained on the V4 primary track. The trace supports ambiguity loss plus role retention; it does not establish a ground-truth person-level identity swap. The target was tracked rather than reacquired, so incorrect reacquisition is not supported as the cause.
+
+The complete 45-second per-sample traces are in `private-data/audits/v4/mass_doe_fp_diagnostics/WJVd0RmibbM_v3_baseline.json`, `WJVd0RmibbM_v4_exp1.json`, and `WJVd0RmibbM_v4_exp2.json`. The reviewed-frame comparison is `private-data/audits/v4/mass_doe_fp_diagnostics/WJVd0RmibbM_0005_side_by_side.png`.
+
+## 6. V4 Experiment 3 — Evidence-Guarded Suppression
+
+After identifying the failure mechanism, an opt-in `evidence_guarded` mode was added for controlled evaluation. Unlike Experiments 1 and 2, it suppresses an unmatched candidate only when:
+
+- the containment rule identifies a duplicate;
+- both the unmatched candidate and assigned teacher/person pair have physical association scores at or above the configured association threshold;
+- the unmatched candidate is lower-confidence than the assigned teacher candidate; and
+- the unmatched teacher candidate is not already marked ambiguous.
+
+This preserves a stronger or ambiguous competing candidate instead of removing its evidence. Experiment 3 remains disabled by default (`suppress_unmatched_halos=False`); no production configuration changed. Unit tests cover the lower-confidence duplicate, stronger competing candidate, missing physical correspondence, and unchanged default.
+
+Evaluation status and acceptance decision are recorded in the recovery addendum below after the controlled MIT B2 and Mass DOE replays. Additional independently reviewed classroom footage remains a required gate; model outputs are not human-verified labels.
+
+## 7. Recovery Addendum — Experiment 3 Results
+
+Experiment 3 was replayed sequentially at `5 FPS`/MPS over all `59` reviewed MIT B2 frames and all `28` reviewed Mass DOE frames. These are measurements on the existing reviewed splits, not independent validation.
+
+| Dataset / experiment | TP | FP | Unknown on positive | Unknown on negative | Precision | Strict recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MIT B2 — V3 | 37 | 0 | 5 | 17 | 100.00% | 88.10% |
+| MIT B2 — V4 Exp1 / Exp2 | 40 | 0 | 2 | 17 | 100.00% | 95.24% |
+| MIT B2 — V4 Exp3 | 34 | 0 | 8 | 17 | 100.00% | 80.95% |
+| Mass DOE — V3 | 15 | 2 | 8 | 3 | 88.24% | 65.22% |
+| Mass DOE — V4 Exp2 | 15 | 3 | 8 | 2 | 83.33% | 65.22% |
+| Mass DOE — V4 Exp3 | 15 | 2 | 8 | 3 | 88.24% | 65.22% |
+
+The full Mass DOE Exp1 aggregate was not present in the recovered artifacts. On its five human-verified absent frames, Exp1 and Exp2 both produced three `present` predictions and two `unknown` predictions; V3 and Exp3 each produced two `present` and three `unknown`. Exp3 therefore removes the additional Mass DOE false positive relative to both prior suppression modes, but does not improve Mass DOE recall over V3.
+
+Experiment 3 also **fails the maintained-recall gate**: on MIT B2 it loses three true positives relative to V3 and has three additional unknown-positive frames (`MIT18_06SC_110526_B2_300k_0025` through `_0027`). It fixes the WJV false positive by returning `unknown`, but that safety improvement is not enough to offset the measured recall regression. The combined reviewed-set strict recall is `49/65 = 75.38%`, versus V3 `52/65 = 80.00%`. **Experiment 3 is not accepted**; its mode remains experimental and disabled by default.
+
+The MIT B2 and Mass DOE outputs are preserved under `private-data/audits/v4/mass_doe_fp_diagnostics/exp3_evidence_guarded/`. No human-verified classroom footage beyond the existing MIT B2 and Mass DOE frames is available, so identity-transfer behavior and generalization to fixed CCTV, civil-dress teachers, and other institutions remain unverified. Further tuning or acceptance requires additional independent human review.

@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from math import hypot, sqrt
 from time import monotonic, perf_counter
+from typing import Literal
 from .detectors import Detector, Frame, Prediction, ModelError
 from .tracking import intersection_over_union, maximum_weight_one_to_one
 from .performance import PerformanceRecorder
@@ -77,11 +78,13 @@ class Fusion:
                  max_relative_area: float = 25.0, ambiguity_margin: float = .05,
                  selective_crop_fallback: bool = False,
                  crop_region: tuple[float, float, float, float] | None = None,
-                 suppress_unmatched_halos: bool = False):
+                 suppress_unmatched_halos: bool = False,
+                 halo_suppression_mode: Literal["one_way", "symmetric", "evidence_guarded"] = "symmetric"):
         if (cadence < 1 or not 0 < association <= 1 or not 0 <= role_confirmation_confidence <= 1
                 or nms is not None and not 0 <= nms <= 1
                 or not 0 <= minimum_containment <= 1 or not 0 < max_center_distance <= 1
-                or max_relative_area < 1 or not 0 <= ambiguity_margin <= 1):
+                or max_relative_area < 1 or not 0 <= ambiguity_margin <= 1
+                or halo_suppression_mode not in {"one_way", "symmetric", "evidence_guarded"}):
             raise ValueError("Invalid fusion settings")
         self.primary, self.person = primary, person
         self.cadence, self.nms, self.association = cadence, nms, association
@@ -99,6 +102,7 @@ class Fusion:
         self.selective_crop_fallback = selective_crop_fallback
         self.crop_region = crop_region
         self.suppress_unmatched_halos = suppress_unmatched_halos
+        self.halo_suppression_mode = halo_suppression_mode
         self.evidence: list[AssociationEvidence] = []
         self.raw_teacher_candidates: list[Prediction] = []
         self.stale_people: list[Prediction] = []
@@ -202,7 +206,7 @@ class Fusion:
         matches = maximum_weight_one_to_one(matrix)
         assignments = {ti:(pi,matrix[ti][pi]) for ti,pi in matches.items()}
         assigned_people = set(matches.values())
-        suppressed_halos: set[int] = set()
+        suppressed_halos: dict[int, tuple[int, int]] = {}
         if self.suppress_unmatched_halos and person_observed and assignments:
             for ti, teacher in enumerate(teachers):
                 if ti in assignments:
@@ -211,14 +215,29 @@ class Fusion:
                     if other_ti == ti:
                         continue
                     pbox = people[other_pi].box
-                    if max(_containment(teacher.box, pbox), _containment(pbox, teacher.box)) >= 0.80 and not any(
+                    containment = _containment(teacher.box, pbox)
+                    if self.halo_suppression_mode == "symmetric":
+                        containment = max(containment, _containment(pbox, teacher.box))
+                    if self.halo_suppression_mode == "evidence_guarded":
+                        assigned_teacher = teachers[other_ti]
+                        matched_score = assignments[other_ti][1]
+                        candidate_score = self._association_score(teacher, people[other_pi], frame)
+                        if (
+                            teacher.confidence >= assigned_teacher.confidence
+                            or matched_score < self.association
+                            or candidate_score is None
+                            or candidate_score < self.association
+                            or ti in ambiguous_teachers
+                        ):
+                            continue
+                    if containment >= 0.80 and not any(
                         pj != other_pi and max(
                             _containment(teacher.box, people[pj].box),
                             _containment(people[pj].box, teacher.box),
                         ) >= 0.50
                         for pj in range(len(people))
                     ):
-                        suppressed_halos.add(ti)
+                        suppressed_halos[ti] = (other_ti, other_pi)
                         break
         unmatched_people = []
         self.evidence = []
@@ -228,6 +247,17 @@ class Fusion:
         for person in self.coordinate_mismatches:
             self.evidence.append(AssociationEvidence(frame.identifier, frame.timestamp,
                                    "coordinate_mismatch", None, person, None, len(teachers)))
+        for ti, (other_ti, other_pi) in suppressed_halos.items():
+            self.evidence.append(AssociationEvidence(
+                frame.identifier,
+                frame.timestamp,
+                "unmatched_halo_suppressed",
+                teachers[ti],
+                people[other_pi],
+                assignments[other_ti][1],
+                len(teachers),
+                f"{self.halo_suppression_mode}_containment",
+            ))
         for ti, teacher in enumerate(teachers):
             if ti in suppressed_halos:
                 continue
