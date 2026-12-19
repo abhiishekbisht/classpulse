@@ -9,12 +9,30 @@ let recordings = [];
 let occurrences = [];
 let selectedRec = null;
 let sessionId = null;
-let detectionsTimeline = [];
+const MAX_OBS_CACHE = 4000;
+const WINDOW_BEHIND_S = 12;
+const WINDOW_AHEAD_S = 24;
+const WINDOW_PREFETCH_EDGE_S = 6;
+const WINDOW_FETCH_THROTTLE_MS = 200;
+const FOLLOW_HEADROOM_S = 0.35;
+const FOLLOW_RESUME_MARGIN_S = 0.8;
+
+let detectionsTimeline = []; // bounded, sorted, deduplicated observation cache
 let currentObservation = null;
-let playbackWindow = null;
-let playbackRequest = null;
+let fetchedWindows = []; // [{ id, start, end }]
+let pendingWindow = null; // { id, start, end, gen }
+let playbackReqGen = 0;
+let lastPlaybackFetchMs = 0;
 let completedPlaybackSession = null;
+let sessionLifecycle = null; // RUNNING | FINALIZING | COMPLETED | INCOMPLETE | FAILED | ...
+let analysisPosition = 0;
+let totalIndexedCount = 0;
+let followAnalysis = true;
+let pausedForAnalysis = false;
+let selectedFpsPreset = "adaptive";
 const unavailableObservation = { state: "no_data", display: { teacher_present: "N/A" } };
+const awaitingObservation = { state: "awaiting_analysis", display: { teacher_present: "Awaiting" } };
+const loadingObservation = { state: "loading", display: { teacher_present: "Loading" } };
 let currentDetections = [];
 let playbackMode = "original";
 let annotatedReady = false;
@@ -104,9 +122,11 @@ function updateOverview(dets = [], snapshot = null, observation = snapshot?.fram
     const labels = {
       present: "Present · Direct",
       inferred: observation?.basis === "short_gap_continuity" ? "Present · Short gap" : "Present · Tracking supported",
-      unknown: observation?.support_reason === "temporarily_unobserved" ? "Temporarily unobserved" : "Uncertain",
+      unknown: observation?.support_reason === "temporarily_unobserved" ? "Temporarily unobserved" : "Teacher uncertain",
       absent: "Absent",
-      no_data: "No data",
+      no_data: "No Data",
+      awaiting_analysis: "Awaiting analysis",
+      loading: "Loading observation",
     };
     const isYes = state === "present" || state === "inferred";
     frPresent.textContent = labels[state] || labels.unknown;
@@ -165,50 +185,218 @@ function enableExports(sid, formats) {
   });
 }
 
+function resetObsCache() {
+  detectionsTimeline = [];
+  fetchedWindows = [];
+  pendingWindow = null;
+  playbackReqGen += 1;
+  lastPlaybackFetchMs = 0;
+  pausedForAnalysis = false;
+}
+
+function mergeObservations(rows, anchorTime = 0, { preferIncoming = true } = {}) {
+  if (!Array.isArray(rows) || !rows.length) return;
+  const byKey = new Map();
+  for (const existing of detectionsTimeline) {
+    const ts = Number(existing?.source_video_seconds);
+    if (!Number.isFinite(ts) || ts < 0) continue;
+    byKey.set(Math.round(ts * 1000), existing);
+  }
+  for (const row of rows) {
+    const ts = Number(row?.source_video_seconds);
+    if (!Number.isFinite(ts) || ts < 0) continue;
+    const key = Math.round(ts * 1000);
+    if (preferIncoming || !byKey.has(key)) {
+      byKey.set(key, row);
+    }
+  }
+  let merged = Array.from(byKey.values()).sort(
+    (a, b) => Number(a.source_video_seconds) - Number(b.source_video_seconds)
+  );
+  if (merged.length > MAX_OBS_CACHE) {
+    // Retain entries closest to the current playback anchor so long-video seeks never lose local context.
+    merged.sort(
+      (a, b) =>
+        Math.abs(Number(a.source_video_seconds) - anchorTime) -
+        Math.abs(Number(b.source_video_seconds) - anchorTime)
+    );
+    merged = merged
+      .slice(0, MAX_OBS_CACHE)
+      .sort((a, b) => Number(a.source_video_seconds) - Number(b.source_video_seconds));
+    // Re-evaluate window coverage after eviction so future seeks re-fetch cleanly.
+    fetchedWindows = [];
+  }
+  detectionsTimeline = merged;
+}
+
+function windowCovers(sid, t) {
+  return fetchedWindows.some((w) => w.id === sid && w.start <= t && t <= w.end);
+}
+
+function windowPendingCovers(sid, t) {
+  return Boolean(pendingWindow && pendingWindow.id === sid && pendingWindow.start <= t && t <= pendingWindow.end);
+}
+
+function recordFetchedWindow(sid, start, end) {
+  const next = fetchedWindows.filter((w) => w.id === sid);
+  next.push({ id: sid, start, end });
+  next.sort((a, b) => a.start - b.start);
+  const coalesced = [];
+  for (const w of next) {
+    const prev = coalesced[coalesced.length - 1];
+    if (prev && w.start <= prev.end + 0.5) prev.end = Math.max(prev.end, w.end);
+    else coalesced.push({ ...w });
+  }
+  fetchedWindows = coalesced.slice(-32);
+}
+
+function updateAnalysisPosition(ts) {
+  const val = Number(ts);
+  if (Number.isFinite(val) && val >= 0) {
+    analysisPosition = Math.max(analysisPosition, val);
+  }
+}
+
+function updateModeLabel(preset) {
+  const el = document.getElementById("cp-ov-mode-label");
+  if (!el) return;
+  if (preset === "5") {
+    el.textContent = "Fast Report (5 FPS sampling — differs from Standard 10 FPS)";
+    el.style.display = "block";
+  } else if (preset) {
+    el.textContent = "Standard Analysis (Adaptive 10 FPS)";
+    el.style.display = "block";
+  } else {
+    el.style.display = "none";
+  }
+}
+
 function observationAt(t) {
+  const len = detectionsTimeline.length;
+  if (!len) {
+    if (sessionLifecycle === "RUNNING" && t > analysisPosition + 0.5) return { observation: awaitingObservation, detections: [] };
+    if (pendingWindow && pendingWindow.id === sessionId) return { observation: loadingObservation, detections: [] };
+    return { observation: unavailableObservation, detections: [] };
+  }
   let lo = 0;
-  let hi = detectionsTimeline.length;
+  let hi = len;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (Number(detectionsTimeline[mid].source_video_seconds) <= t + 1e-6) lo = mid + 1;
     else hi = mid;
   }
-  const nearest = detectionsTimeline[lo - 1];
-  if (!nearest?.observation) return null;
-  const period = nearest.observation.sample_period_seconds || .2;
-  return t - Number(nearest.source_video_seconds) <= period + Math.min(.05, .15 * period)
-    ? nearest : { observation: unavailableObservation, detections: [] };
+  const prev = lo > 0 ? detectionsTimeline[lo - 1] : null;
+  const next = lo < len ? detectionsTimeline[lo] : null;
+  const pick = (() => {
+    if (!prev) return next;
+    if (!next) return prev;
+    const dPrev = Math.abs(t - Number(prev.source_video_seconds));
+    const dNext = Math.abs(Number(next.source_video_seconds) - t);
+    return dNext < dPrev ? next : prev;
+  })();
+  if (!pick?.observation) {
+    if (sessionLifecycle === "RUNNING" && t > analysisPosition + 0.5) return { observation: awaitingObservation, detections: [] };
+    if (windowPendingCovers(sessionId, t)) return { observation: loadingObservation, detections: [] };
+    return { observation: unavailableObservation, detections: [] };
+  }
+  const pickTs = Number(pick.source_video_seconds);
+  const period = Number(pick.observation.sample_period_seconds) || (selectedFpsPreset === "5" ? 0.2 : 0.1);
+  const tol = period + Math.min(0.15, 0.35 * period);
+  if (Math.abs(t - pickTs) <= tol) {
+    return pick;
+  }
+  if (sessionLifecycle === "RUNNING" && t > analysisPosition + 0.5) return { observation: awaitingObservation, detections: [] };
+  if (windowPendingCovers(sessionId, t)) return { observation: loadingObservation, detections: [] };
+  return { observation: unavailableObservation, detections: [] };
 }
 
-function requestPlaybackWindow(t) {
-  if (!sessionId || completedPlaybackSession !== sessionId || playbackRequest || (playbackWindow?.id === sessionId &&
-      playbackWindow.start <= t && t <= playbackWindow.end)) return;
+function requestPlaybackWindow(t, { force = false } = {}) {
+  if (!sessionId) return;
+  const activeRunning = sessionLifecycle === "RUNNING" || sessionLifecycle === "FINALIZING";
+  const alreadyCovered = windowCovers(sessionId, t);
+  const needsPrefetch = !windowCovers(sessionId, t + WINDOW_PREFETCH_EDGE_S);
+  const runningAhead = activeRunning && t > analysisPosition - 2.0;
+  if (!force && alreadyCovered && !needsPrefetch && !runningAhead) return;
+  if (!force && windowPendingCovers(sessionId, t)) return;
+  const now = performance.now();
+  if (!force && now - lastPlaybackFetchMs < WINDOW_FETCH_THROTTLE_MS) return;
+
   const id = sessionId;
-  const start = Math.max(0, t - 4);
-  const end = t + 2;
-  playbackRequest = api.getMonitorDetections(id, { start, end }).then((response) => {
-    if (id === sessionId) {
-      playbackWindow = { id, start, end };
-      detectionsTimeline = response.frames || [];
+  const start = Math.max(0, Math.floor((t - WINDOW_BEHIND_S) * 10) / 10);
+  const end = Math.ceil((t + WINDOW_AHEAD_S) * 10) / 10;
+  const gen = ++playbackReqGen;
+  lastPlaybackFetchMs = now;
+  pendingWindow = { id, start, end, gen };
+
+  api.getMonitorDetections(id, { start, end, limit: 300 }).then((response) => {
+    // Discard stale responses from earlier seeks or previous sessions.
+    if (id !== sessionId || gen < playbackReqGen) return;
+    const rows = Array.isArray(response?.frames) ? response.frames : [];
+    if (Number.isFinite(Number(response?.total_indexed))) {
+      totalIndexedCount = Math.max(totalIndexedCount, Number(response.total_indexed));
+    }
+    if (rows.length) {
+      mergeObservations(rows, videoEl.currentTime || t, { preferIncoming: true });
+      const lastTs = Number(rows[rows.length - 1]?.source_video_seconds);
+      if (Number.isFinite(lastTs)) updateAnalysisPosition(lastTs);
+    }
+    // Only cache coverage when session is finished or fetched range is within analyzed bounds.
+    if (!activeRunning || end <= analysisPosition + 0.5) {
+      recordFetchedWindow(id, start, end);
     }
   }).catch(() => {
-    if (id === sessionId) playbackWindow = null;
-  }).finally(() => { playbackRequest = null; });
+    // Allow retry on subsequent frame/seek without poisoning window cache.
+  }).finally(() => {
+    if (pendingWindow?.gen === gen) pendingWindow = null;
+  });
 }
 
 function renderSyncLoop() {
   if (sourceMode === "upload" && videoEl.style.display !== "none" && playbackMode === "original") {
     const t = videoEl.currentTime || 0;
-    requestPlaybackWindow(t);
-    const sample = observationAt(t);
+    const dur = Number(selectedRec?.duration_seconds ?? selectedRec?.duration ?? (Number.isFinite(videoEl.duration) ? videoEl.duration : 0));
+    const activeRunning = sessionLifecycle === "RUNNING" || sessionLifecycle === "FINALIZING";
+
+    if (followAnalysis && activeRunning && analysisPosition >= 0) {
+      if (!videoEl.paused && t > Math.max(0, analysisPosition - FOLLOW_HEADROOM_S)) {
+        videoEl.pause();
+        pausedForAnalysis = true;
+      } else if (pausedForAnalysis && analysisPosition >= t + FOLLOW_RESUME_MARGIN_S) {
+        pausedForAnalysis = false;
+        videoEl.play().catch(() => {});
+      }
+    }
+
+    if (sessionId) requestPlaybackWindow(t);
+    const sample = sessionId ? observationAt(t) : { observation: unavailableObservation, detections: [] };
     const observation = sample?.observation ?? unavailableObservation;
     const dets = sample?.detections ?? [];
-    document.getElementById("cp-ov-health").textContent = observation.state === "no_data" ? "No saved observation" : "Observation available";
+    const statusLabels = {
+      awaiting_analysis: "Awaiting analysis",
+      loading: "Loading observation",
+      no_data: "No Data",
+      unknown: "Teacher uncertain",
+      present: "Observation available",
+      inferred: "Observation available (tracked)",
+      absent: "Teacher absent",
+    };
+    const healthEl = document.getElementById("cp-ov-health");
+    if (healthEl) {
+      healthEl.textContent = sessionId ? (statusLabels[observation.state] || "Observation available") : "Ready";
+    }
     currentDetections = dets;
     drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId, observation, viewMode: annViewMode });
     updateOverview(dets, null, observation);
-    if (selectedRec?.duration_seconds || selectedRec?.duration) {
-      document.getElementById("cp-ov-time").textContent = `${Math.round(t)}s / ${Math.round(selectedRec.duration_seconds ?? selectedRec.duration)}s`;
+    if (dur > 0) {
+      document.getElementById("cp-ov-time").textContent = `${Math.round(t)}s / ${Math.round(dur)}s`;
+    }
+    const analysisTimeEl = document.getElementById("cp-ov-analysis-time");
+    if (analysisTimeEl) {
+      if (sessionId) {
+        analysisTimeEl.textContent = dur > 0 ? `${Math.round(analysisPosition)}s / ${Math.round(dur)}s` : `${Math.round(analysisPosition)}s`;
+      } else {
+        analysisTimeEl.textContent = "—";
+      }
     }
   } else if (sourceMode !== "upload" && imgEl.style.display !== "none") {
     drawDetectionsOnCanvas(overlayCanvas, imgEl, currentDetections, { stickyTrackId, observation: currentObservation, viewMode: annViewMode });
@@ -247,11 +435,14 @@ function connectStream(sid) {
         document.getElementById("cp-stage-box")?.classList.remove("stage-empty");
       }
     }
+    if (data.lifecycle) sessionLifecycle = data.lifecycle;
     if (ts >= 0) {
-      if (!detectionsTimeline.length || Number(detectionsTimeline[detectionsTimeline.length - 1].source_video_seconds) !== ts) {
-        detectionsTimeline.push({ source_video_seconds: ts, detections: dets, observation: data.observation });
-        if (detectionsTimeline.length > 3600) detectionsTimeline = detectionsTimeline.slice(-3600);
-      }
+      updateAnalysisPosition(ts);
+      mergeObservations(
+        [{ source_video_seconds: ts, detections: dets, observation: data.observation }],
+        sourceMode === "upload" ? (videoEl.currentTime || ts) : ts,
+        { preferIncoming: false }
+      );
     }
     updateOverview(dets, {
       lifecycle: data.lifecycle || "RUNNING",
@@ -351,22 +542,29 @@ async function onSessionComplete(sid) {
   document.getElementById("cp-start-btn").style.display = "inline-flex";
   document.getElementById("cp-stop-btn").style.display = "none";
   try {
-    const [st, detRes] = await Promise.all([
-      api.getMonitorStatus(sid).catch(() => null),
-      api.getMonitorDetections(sid).catch(() => null),
-    ]);
-    if (detRes) {
-      detectionsTimeline = Array.isArray(detRes) ? detRes : detRes.frames || detRes.observations || [];
-    }
+    const st = await api.getMonitorStatus(sid).catch(() => null);
     if (st) {
+      sessionLifecycle = st.lifecycle || (st.analysis_complete ? "COMPLETED" : sessionLifecycle);
+      if (Number.isFinite(Number(st.elapsed))) updateAnalysisPosition(Number(st.elapsed));
+      if (st.target_sampling_fps === 5 || st.fps_preset === "5") {
+        selectedFpsPreset = "5";
+        updateModeLabel("5");
+      }
       if (st.annotated_mp4_ready) {
         annotatedReady = true;
         document.getElementById("cp-playback-mode-wrap").style.display = "flex";
       }
       updateOverview(currentDetections, st);
     }
+    // Invalidate pre-completion window cache so the current playback region reloads with final ledger projection.
+    fetchedWindows = [];
+    pendingWindow = null;
+    if (sourceMode === "upload") {
+      requestPlaybackWindow(videoEl.currentTime || 0, { force: true });
+    }
     if (["COMPLETED", "INCOMPLETE"].includes(st?.lifecycle) || st?.recovered_from_disk) {
       completedPlaybackSession = sid;
+      pausedForAnalysis = false;
       const repRes = await api.getAnalysisReport(sid).catch(() => null);
       if (repRes?.timeline?.length && !repRes.artifact_integrity?.reanalysis_required) {
         const dur = Number(repRes.duration_seconds ?? (repRes.recording?.duration || selectedRec?.duration_seconds || selectedRec?.duration || 0));
@@ -393,7 +591,11 @@ async function onSessionComplete(sid) {
 function selectRecording(rec) {
   selectedRec = rec;
   sessionId = null;
-  detectionsTimeline = [];
+  completedPlaybackSession = null;
+  sessionLifecycle = null;
+  analysisPosition = 0;
+  totalIndexedCount = 0;
+  resetObsCache();
   currentDetections = [];
   annotatedReady = false;
   clearOverlay();
@@ -530,10 +732,20 @@ async function restoreWorkspace() {
     try {
       const st = await api.getMonitorStatus(sessId);
       sessionId = sessId;
+      sessionLifecycle = st?.lifecycle || (st?.analysis_complete ? "COMPLETED" : null);
+      if (Number.isFinite(Number(st?.elapsed))) updateAnalysisPosition(Number(st.elapsed));
+      if (st?.target_sampling_fps === 5 || st?.fps_preset === "5") {
+        selectedFpsPreset = "5";
+        updateModeLabel("5");
+      } else {
+        updateModeLabel("adaptive");
+      }
+      resetObsCache();
       if (st?.lifecycle === "RUNNING" || st?.lifecycle === "FINALIZING") {
         document.getElementById("cp-start-btn").style.display = "none";
         document.getElementById("cp-stop-btn").style.display = "inline-flex";
         updateOverview([], st);
+        requestPlaybackWindow(savedTime || 0, { force: true });
         connectStream(sessId);
       } else if (["COMPLETED", "INCOMPLETE"].includes(st?.lifecycle) || st?.recovered_from_disk) {
         await onSessionComplete(sessId);
@@ -561,7 +773,33 @@ async function boot() {
       saveWorkspaceLocal();
     }
   });
+  videoEl.addEventListener("seeking", () => {
+    pausedForAnalysis = false;
+    clearOverlay();
+    if (sessionId) requestPlaybackWindow(videoEl.currentTime || 0, { force: true });
+  });
+  videoEl.addEventListener("seeked", () => {
+    if (sessionId) requestPlaybackWindow(videoEl.currentTime || 0, { force: true });
+  });
   videoEl.addEventListener("ratechange", saveWorkspaceLocal);
+  const followCb = document.getElementById("cp-follow-analysis");
+  if (followCb) {
+    followAnalysis = followCb.checked;
+    followCb.addEventListener("change", () => {
+      followAnalysis = followCb.checked;
+      pausedForAnalysis = false;
+    });
+  }
+  const presetSel = document.getElementById("cp-perf-preset");
+  const presetNote = document.getElementById("cp-preset-note");
+  if (presetSel) {
+    const syncPresetNote = () => {
+      selectedFpsPreset = presetSel.value;
+      if (presetNote) presetNote.style.display = presetSel.value === "5" ? "block" : "none";
+    };
+    syncPresetNote();
+    presetSel.addEventListener("change", syncPresetNote);
+  }
   window.addEventListener("beforeunload", () => {
     saveWorkspaceLocal();
   });
@@ -655,20 +893,28 @@ async function boot() {
     startBtn.disabled = true;
     startBtn.textContent = "Starting…";
     try {
+      const preset = document.getElementById("cp-perf-preset").value;
+      selectedFpsPreset = preset;
       const res = await api.startMonitor({
         recording_id: selectedRec.id,
-        fps_preset: document.getElementById("cp-perf-preset").value,
+        fps_preset: preset,
         lecture_occurrence_id: document.getElementById("cp-occ-select").value || null,
       });
       sessionId = res.session_id || res.id;
-      detectionsTimeline = [];
+      completedPlaybackSession = null;
+      sessionLifecycle = "RUNNING";
+      analysisPosition = 0;
+      totalIndexedCount = 0;
+      resetObsCache();
       currentDetections = [];
+      updateModeLabel(preset);
       persistWorkspaceServer();
       startBtn.style.display = "none";
       startBtn.textContent = "Start analysis";
       startBtn.disabled = false;
       document.getElementById("cp-stop-btn").style.display = "inline-flex";
       connectStream(sessionId);
+      requestPlaybackWindow(videoEl.currentTime || 0, { force: true });
       if (videoEl.paused) videoEl.play().catch(() => {});
     } catch (err) {
       startBtn.textContent = "Start analysis";

@@ -38,6 +38,10 @@
             <button type="button" class="btn btn-xs btn-primary" id="cp-mode-orig">Original</button>
             <button type="button" class="btn btn-xs btn-ghost" id="cp-mode-ann">Annotated</button>
           </div>
+          <label id="cp-follow-wrap" class="btn btn-xs btn-ghost" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;" title="Keep video playback within analyzed timestamps while analysis is running">
+            <input id="cp-follow-analysis" type="checkbox" checked style="margin:0;" />
+            <span>Follow Analysis</span>
+          </label>
           <button type="button" class="btn btn-xs btn-ghost" id="cp-fullscreen-btn">Full screen</button>
         </div>
       </div>
@@ -71,8 +75,9 @@
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;flex:1;min-width:0;">
             <select id="cp-upload-rec-bar" style="max-width:140px;min-width:0;"><option value="">Recording…</option></select>
             <button type="button" class="btn btn-sm" id="cp-new-upload-btn" style="white-space:nowrap;">New upload</button>
-            <select id="cp-perf-preset" style="display:none;">
-              <option value="adaptive" selected>Adaptive (10 FPS)</option>
+            <select id="cp-perf-preset" aria-label="Analysis mode" style="max-width:210px;min-width:0;">
+              <option value="adaptive" selected>Standard Analysis (Adaptive 10 FPS)</option>
+              <option value="5">Fast Report (5 FPS)</option>
             </select>
             <select id="cp-occ-select" style="max-width:145px;min-width:0;"><option value="">Standalone (no lecture)</option></select>
           </div>
@@ -81,6 +86,7 @@
             <button type="button" class="btn btn-danger" id="cp-stop-btn" style="display:none;">Stop</button>
           </div>
         </div>
+        <div id="cp-preset-note" style="display:none;font-size:0.75rem;color:var(--muted);">Fast Report uses 5 FPS sampling; accuracy and speed differ from Standard Analysis (Adaptive 10 FPS).</div>
         <details style="font-size:0.82rem;color:var(--muted);min-width:0;max-width:100%;">
           <summary style="cursor:pointer;font-weight:500;">Import extracted frame folder</summary>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;min-width:0;">
@@ -149,7 +155,9 @@
 
         <div style="display:grid;gap:8px;font-size:0.86rem;padding-top:4px;">
           <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Playback time</span><span class="num" id="cp-ov-time">—</span></div>
+          <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Analysis position</span><span class="num" id="cp-ov-analysis-time">—</span></div>
           <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">Observation status</span><span id="cp-ov-health"></span></div>
+          <div id="cp-ov-mode-label" style="display:none;font-size:0.75rem;color:var(--muted);text-align:right;"></div>
         </div>
 
         <div id="cp-frame-result" style="display:grid;gap:8px;padding:10px 12px;border-radius:10px;background:var(--bg-inset);border:1px solid var(--border-subtle);">
