@@ -619,7 +619,7 @@ Branch:
 
 Project directory:
 
-`/Users/datalynx/Downloads/classpulse_starter`
+the ClassPulse repository root
 
 The project already contains substantial backend, frontend, computer vision, tracking, reporting, timetable, authentication and storage-management functionality.
 
@@ -2429,7 +2429,7 @@ Branch: `main`
 
 Repository:
 
-`/Users/datalynx/Downloads/classpulse_starter`
+the ClassPulse repository root
 
 The working tree was reported clean.
 
@@ -3959,7 +3959,7 @@ The objective is to make the system use reliable physical tracking and accumulat
 
 Repository:
 
-`/Users/datalynx/Downloads/classpulse_starter`
+the ClassPulse repository root
 
 Branch:
 

@@ -83,8 +83,8 @@ Source: `private-data/external-testing/results/held_out_cctv_eval.json`
 ### A. Report Export Race (Fixed & Verified)
 - **Root Cause:** `Session.run()` set `Phase.COMPLETED` and published `lifecycle="COMPLETED"` to PostgreSQL *before* `Monitor.execute()` called `generate_report()` to write `report.json`, `observations.csv`, and `report.pdf`, causing immediate post-completion export requests to receive `HTTP 409`.
 - **Fix:**
-  - Added `Phase.FINALIZING` + `defer_completion=True` in [session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py) and `Monitor.execute()` in [monitor.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/monitor.py), transitioning to `COMPLETED` (`report_ready=True, report_status="ready"`) only after all report artifacts are written, or `FAILED` (`report_status="failed"`) on error.
-  - Added atomic temp-file + `os.replace` writes in [analysis_report.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/analysis_report.py) and `export_annotated_mp4()` in [server.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/server.py).
+  - Added `Phase.FINALIZING` + `defer_completion=True` in [session.py](../classpulse/session.py) and `Monitor.execute()` in [monitor.py](../classpulse/monitor.py), transitioning to `COMPLETED` (`report_ready=True, report_status="ready"`) only after all report artifacts are written, or `FAILED` (`report_status="failed"`) on error.
+  - Added atomic temp-file + `os.replace` writes in [analysis_report.py](../classpulse/analysis_report.py) and `export_annotated_mp4()` in [server.py](../classpulse/server.py).
   - Added per-session locking, automatic idempotent recovery on interrupted finalization/restart in `report_path()`, and `POST /api/monitor/{identifier}/report/retry`.
 - **Verification:** `tests/test_report_export_race.py` (**3/3 passed** covering slow PDF generation, 6-way concurrent exports after interrupted finalization, and failure + retry recovery).
 
@@ -113,7 +113,7 @@ The earlier `+9.3%`, `+16.0%`, `+19.3%`, and `+8.0%` increases on development cl
   - `hybrid_g`: confirmed at `9.61s` (`0.60s` after first E02 detection).
   - `hybrid_g2`: confirmed at `9.41s` (`0.40s` after first E02 detection — `0.20s` faster).
 - **Negative Empty-Room Verification:** `0 / 30` false teacher confirmations on blank/empty classroom frames.
-- **Selected Default:** Provisionally selected `hybrid_g2` in [monitor.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/monitor.py#L68) with `_score_v2` `0.78 * detector_confidence` weighting in [intelligence.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/intelligence.py#L151-L167) (prevents uncalibrated cameras from rejecting `0.45–0.51` detections). Original `hybrid_g` remains selectable internally.
+- **Selected Default:** Provisionally selected `hybrid_g2` in monitor.py with `_score_v2` `0.78 * detector_confidence` weighting in intelligence.py (prevents uncalibrated cameras from rejecting `0.45–0.51` detections). Original `hybrid_g` remains selectable internally.
 
 ### D. 20-Minute Controlled Punctuality Verification (`LecturePunctualityEngine` + PostgreSQL)
 - **Scenario:** `09:00–09:20` lecture, arrival `09:06`, departure `09:12`, return `09:14`, end `09:20`.
@@ -149,7 +149,7 @@ Manifest: `private-data/external-testing/manifests/36_video_manifest.json` | Res
 - **Reports Page & Registry (`repositories.py`, `reports.html`, `reports.js`):** Fixed `openDrawer` → `openReport` `ReferenceError` on Class Start / Early End cards, enriched `GET /api/sessions`, and added the **Video Summaries** tab so standalone and scheduled analysis reports are visible and inspectable from PostgreSQL.
 - **Calibration Auto-Close & Status (`classrooms.js`):** Included analyzable local recordings in the reference selector, prevented duplicate saves, and auto-closed `#cp-cal-section` on save before refreshing the table to **Calibrated**.
 - **Exact 720s Controlled Presence (`punctuality.py`):** Tracked `last_obs_state` so transition intervals `[last_ts, obs_ts]` are attributed to the state active at `last_ts`, eliminating the `+10s` endpoint overcount (`730.0s` → exact `720.0s`, `60.0%` ratio on the `09:00–09:20` controlled scenario).
-- **Regression Coverage:** Added [test_functional_stabilization.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_functional_stabilization.py) (**4/4 passed**).
+- **Regression Coverage:** Added [test_functional_stabilization.py](../tests/test_functional_stabilization.py) (**4/4 passed**).
 
 ### C. Sampling-Rate Ablation, Failure Isolation & Ground-Truth Review Tasks (V3 Audit)
 - **35-Video Benchmark Sampling Audit:** `19` long recordings (`14` Mass DOE + `5` MIT OCW) were sampled at **2.0 FPS**, and `16` short CCTV clips at **5.0 FPS** (`39,014` total sampled frames in `1,376.3s` = `13.98x` offline playback speed).
@@ -185,7 +185,7 @@ To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:
 - **Static Asset Cache Fix (`server.py`):** Added `Cache-Control: no-cache` for `/static/` responses so Chrome does not serve stale cached JS across server updates.
 - **Browser E2E Verification (`127.0.0.1:8000`, Playwright Chrome):** Verified login, calibration save + auto-close + reload persistence (`6` Calibrated badges), Admin Edit / Reset PW + login with new password / multi-context session revocation (`200` -> `401`) / Disable & Re-enable, and Reports page (`0` page errors).
 - **Final Regression Suite (with live MediaMTX + FFmpeg RTSP streaming `9KWX452cEvk.mp4`):**
-  - `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v`: **`198 passed, 10 subtests passed, 0 failed`** (`31.63s`), including 4 new tests in [test_hybrid_g3.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_hybrid_g3.py) and `test_scheduled_rtsp_monitor_real_stream_smoke`.
+  - `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v`: **`198 passed, 10 subtests passed, 0 failed`** (`31.63s`), including 4 new tests in [test_hybrid_g3.py](../tests/test_hybrid_g3.py) and `test_scheduled_rtsp_monitor_real_stream_smoke`.
 - **Remaining Limitations:** `420` Mass DOE review frames (`private-data/external-testing/annotations/mass_doe_pending_review/`) remain unreviewed (`reviewed: false`); `35`-video full rerun under `hybrid_g3` + `nms=0.50` and `15/30`-minute continuous live RTSP soak benchmarks remain pending for final submission.
 
 ### E. `Mar31_CamD_1_Credits.mp4` Presence-Duration Root Cause & Correction
@@ -202,21 +202,21 @@ To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:
   - Original (`hybrid_g` @ `10 FPS`): **`52.15s` (`15.45%`)**
   - Corrected (`hybrid_g3` @ `2 FPS`): **`303.50s` (`89.9%`)**, `607/676` selected, `8.0 appFPS`
   - Corrected (`hybrid_g3` @ `5 FPS`): **`304.40s` (`90.2%`)**, `1522/1688` selected, `11` track IDs across `337.6s`, `8.1 appFPS`
-- **Temporal Regression Coverage ([test_temporal_presence_regression.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_temporal_presence_regression.py)):** Added `7` tests covering 338s fluctuating confidence (`95%` ↔ `40%`), `300s/38s` (`88.76%`) interval reconciliation, student near teacher non-transfer, extended tracking loss expiration, camera disconnect `No Data`, and `2 FPS` vs `5 FPS` sampling invariance.
+- **Temporal Regression Coverage ([test_temporal_presence_regression.py](../tests/test_temporal_presence_regression.py)):** Added `7` tests covering 338s fluctuating confidence (`95%` ↔ `40%`), `300s/38s` (`88.76%`) interval reconciliation, student near teacher non-transfer, extended tracking loss expiration, camera disconnect `No Data`, and `2 FPS` vs `5 FPS` sampling invariance.
 - **Full Regression Suite (with live MediaMTX + FFmpeg RTSP streaming `9KWX452cEvk.mp4`):** `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v` → **`205 passed, 10 subtests passed, 0 failed`** (`20.92s`).
 
 ### F. `Day25_CamD_1.mp4` Audit, Historical Report Recovery & Pagination Verification
 - **Day25 Recording & Original Failed Session:** `4cb4a2d5-b3dc-4278-87c6-6edab312e3a5` (`770eb9dffa8b4106909b566693618bfa.mp4`, `481.15s`), original session `15f186e5-edf2-430a-97f9-e0f4899bebc6` (`model_profile: hybrid_g`, `target_sampling_fps: 9.99`) ran on the un-restarted server process.
 - **Original Failed Output (`observations.csv`):** `present=131.63s` (`27.4%`), `unknown=349.52s`, `absent=0.0s`, `no_data=0.0s` (`role_confirmed=1315/4807` = `27.4%`), despite **`4,038 / 4,807` (`84.0%`)** sampled frames having genuine E02 confidence `>= 0.449` (`4,225 / 4,807` `>= 0.22`).
 - **Corrected `hybrid_g3` Result on `Day25_CamD_1.mp4` (`5 FPS`, `640px`, `mps`):** **`present = 431.40s / 481.15s` (`89.7%`)**, `sel=2157/2406`, `track_switches=19`, `7.7 appFPS` (`131` `candidate_accumulating`, `111` `role_evidence_expired`, `7` `temporarily_uncertain`).
-- **Teacher-Only Evidence Rendering ([annotator.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/annotator.py)):** Removed secondary-person box and `"Secondary person"` label rendering from `ClassroomVideoAnnotator.render_frame` so rendered frames show only the primary Teacher box.
-- **Historical Report Recovery & Pagination ([repositories.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/repositories.py), [server.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/server.py), [reports.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/reports.js), [api.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/api.js)):**
+- **Teacher-Only Evidence Rendering ([annotator.py](../classpulse/annotator.py)):** Removed secondary-person box and `"Secondary person"` label rendering from `ClassroomVideoAnnotator.render_frame` so rendered frames show only the primary Teacher box.
+- **Historical Report Recovery & Pagination ([repositories.py](../classpulse/repositories.py), [server.py](../classpulse/server.py), [reports.js](../classpulse/static/js/reports.js), [api.js](../classpulse/static/js/api.js)):**
   - Root cause of missing historical reports: `StudioRepository.list_analyses` capped results at `limit=100` (`analysis_sessions` had `114` rows), and `169` completed `private-data/outputs/*/report.json` directories lacked PostgreSQL rows.
   - Added `list_analyses_paged(limit=200, offset=0, search=...)` + `POST /api/reports/recover` + idempotent `recover_historical_reports()` (`recovered=169`, `already_present=108`, `skipped=0`; second run `recovered=0`).
   - Added search (`#cp-vid-search`), total count, `Load older reports` pagination (`#cp-vid-load-more`), and `Studio` reopen links to `Reports` → `Video Summaries`.
 - **Browser E2E Verification (`127.0.0.1:8010`, Playwright Chrome):** `initial_rows=200`, `'Showing 200 of 283'`, `load_more=True`, `rows_after_load_more=283`, `day25_matches=1`, `mar31_matches=2`, `drawer_open=True`, `page_errors=[]`.
 - **Full Regression Suite (with live MediaMTX + FFmpeg RTSP streaming `9KWX452cEvk.mp4`):**
-  `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v` → **`208 passed, 10 subtests passed, 0 failed`** (`21.01s`), including [test_reports_pagination_recovery.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_reports_pagination_recovery.py).
+  `CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_ENV=test .venv/bin/python -m pytest -v` → **`208 passed, 10 subtests passed, 0 failed`** (`21.01s`), including [test_reports_pagination_recovery.py](../tests/test_reports_pagination_recovery.py).
 
 ### G. Production `Monitor` Re-Analysis (`Mar31` & `Day25`) & 35-Video `hybrid_g3` Benchmark
 - **Production `Monitor` Re-Analysis (`hybrid_g3`, `5 FPS`, `640px`, `mps`, preserving original reports):**
@@ -227,5 +227,5 @@ To evaluate on AIRC-SMARTCLASS without bypassing Cloudflare:
   - **14 OUC-CGE clips:** `53.9%–96.0%` YES (`24.0–29.7` eff_fps, `292.0–397.9 MB` RSS; vs `7.7%–94.0%` under `hybrid_g2`).
   - **2 EVENT-CLASS clips:** `ev_18M_gear_flat.mp4` `95.3%` (vs `64.0%`), `ev_8M_theta_flat.mp4` `16.0%` (vs `6.0%`) at `30.3–30.6` eff_fps.
   - **5 MIT OCW lectures:** `87.5%–98.0%` YES (`30.5–34.0` eff_fps, `147.8–157.9 MB` RSS; vs `25.6%–74.2%` under `hybrid_g2`).
-  - **Fix Included:** Resolved `StopIteration` in `TeacherIntelligence.support_start` ([intelligence.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/intelligence.py#L594-L604)) when `_temporal[track_id]` retained no non-contradictory rows during `role_continuity_hold`.
-- **System Info Endpoint:** Added `GET /api/system-info` ([server.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/server.py)) and wired it into the Info modal ([auth_shell.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/auth_shell.js)) so operators can verify the active Git commit, `hybrid_g3` / `adaptive_v3`, E02 SHA-256, `640px`, `5 FPS`, `mps`, and DB name.
+  - **Fix Included:** Resolved `StopIteration` in `TeacherIntelligence.support_start` (intelligence.py) when `_temporal[track_id]` retained no non-contradictory rows during `role_continuity_hold`.
+- **System Info Endpoint:** Added `GET /api/system-info` ([server.py](../classpulse/server.py)) and wired it into the Info modal ([auth_shell.js](../classpulse/static/js/auth_shell.js)) so operators can verify the active Git commit, `hybrid_g3` / `adaptive_v3`, E02 SHA-256, `640px`, `5 FPS`, `mps`, and DB name.

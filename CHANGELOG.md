@@ -2,8 +2,8 @@
 
 ## [1.2.0] — 2026-12-18 (Evaluation Readiness & Functional Fixes)
 ### Added
-- **Evaluation Mode (`CLASSPULSE_EVALUATION_MODE=1`):** Loopback-restricted evaluation mode (refuses `production`, overrides `demo_mode`) with idempotent Argon2id-hashed `admin`/`admin123` and `superadmin`/`superadmin123` accounts, simplified `/login` with credential fill buttons, simplified `/admin/users` (MFA columns hidden), and single-command launcher [scripts/run_evaluation.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/run_evaluation.py) using isolated `classpulse_eval` DB.
-- **Documentation & Tests:** Added [EVALUATION_GUIDE.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/EVALUATION_GUIDE.md), [FINAL_FUNCTIONAL_AUDIT.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/FINAL_FUNCTIONAL_AUDIT.md), and [test_evaluation_readiness.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_evaluation_readiness.py) (`152 passed, 10 subtests passed, 0 failed`).
+- **Evaluation Mode (`CLASSPULSE_EVALUATION_MODE=1`):** Loopback-restricted evaluation mode (refuses `production`, overrides `demo_mode`) with idempotent Argon2id-hashed `admin`/`admin123` and `superadmin`/`superadmin123` accounts, simplified `/login` with credential fill buttons, simplified `/admin/users` (MFA columns hidden), and single-command launcher [scripts/run_evaluation.py](scripts/run_evaluation.py) using isolated `classpulse_eval` DB.
+- **Documentation & Tests:** Added [EVALUATION_GUIDE.md](docs/EVALUATION_GUIDE.md), [FINAL_FUNCTIONAL_AUDIT.md](docs/FINAL_FUNCTIONAL_AUDIT.md), and [test_evaluation_readiness.py](tests/test_evaluation_readiness.py) (`152 passed, 10 subtests passed, 0 failed`).
 
 ### Fixed & Removed
 - **Calibration Persistence (`Uncalibrated` after Save):** Added authoritative `_calibration_status()` (`calibrated`, `partially_calibrated`, `uncalibrated`) in `classpulse/classroom_timetable.py` and wired it in `classpulse/static/js/classrooms.js`.

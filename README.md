@@ -8,13 +8,11 @@ Built with **Python · FastAPI · Jinja2 · vanilla JavaScript · PostgreSQL · 
 
 > **Project status:** Evaluation-stage software. Automated integration tests and controlled video/RTSP trials have been conducted, but teacher-role accuracy on independently reviewed institutional CCTV footage and campus-scale capacity have **not** been established. Model output is not proof of a named individual's identity.
 
-## Product overview
+![ClassPulse Monitoring Studio with the recording workspace and detection controls](docs/assets/screenshots/studio.webp)
 
-![ClassPulse architecture — video intake, person and teacher detection, temporal evidence, and reports](docs/assets/classpulse-architecture.svg)
+*Monitoring Studio before loading a recording.*
 
-The diagram reflects the tracked FastAPI, Jinja2, vanilla-JavaScript and PostgreSQL implementation. It is an **architecture graphic**, not a live application screenshot.
-
-## Application
+## Key features
 
 The current application has four primary navigation pages, plus administrative controls in the authenticated profile menu.
 
@@ -28,7 +26,23 @@ The current application has four primary navigation pages, plus administrative c
 
 A standalone uploaded video produces a session analysis; **scheduled Class Start/Early End decisions require a linked lecture occurrence**. The application preserves saved evidence when video decoding fails or an analysis is interrupted instead of silently claiming complete monitoring.
 
-### Teacher-presence interpretation
+## Screenshot showcase
+
+### Completed session analysis
+
+![Session analysis with supported presence, uncertainty, monitoring coverage and source timeline](docs/assets/screenshots/analysis.webp)
+
+*Actual results for a standalone evaluation clip. The screenshot shows the calculated durations and timeline with the evidence gallery outside the crop.*
+
+### Video Summaries
+
+![Reports dashboard filtered to the evaluation recording](docs/assets/screenshots/reports.webp)
+
+*Video Summaries opens by default. Saved sessions expose their report status, export formats, and a link back to Studio.*
+
+The detection overlay is available in Studio with authorized recordings. These screenshots exclude classroom footage.
+
+## How teacher detection works
 
 The recorded-video pipeline uses a teacher-candidate detector, a general person detector, association/tracking, and temporal role evidence. It does **not** require a uniform or a teacher-photo roster, but it also cannot guarantee that the selected person is the correct lecturer.
 
@@ -42,7 +56,20 @@ The recorded-video pipeline uses a teacher-candidate detector, a general person 
 
 The system keeps unknown footage distinct from absence. It should not treat a blackboard close-up or temporary occlusion as a confirmed departure. Punctuality and presence ratios use the configured lecture policy, with provisional and final report states where appropriate.
 
-## Requirements
+## Technical architecture
+
+![ClassPulse architecture showing video intake, detection, temporal evidence, and reports](docs/assets/classpulse-architecture.svg)
+
+## Technology stack
+
+| Layer | Tools |
+| --- | --- |
+| Application and browser UI | Python, FastAPI, Jinja2, vanilla JavaScript, WebSockets |
+| Video and computer vision | OpenCV, FFmpeg, Ultralytics YOLO11, ByteTrack |
+| Persistence and migrations | PostgreSQL, SQLAlchemy, Alembic |
+| Verification | pytest, Pyright, Playwright and Chrome |
+
+## Installation and configuration
 
 - **Python 3.11+** (the project was primarily tested with Python 3.11 on Apple Silicon).
 - **PostgreSQL 15+** with a database and application role created locally.
@@ -79,7 +106,7 @@ Open **http://127.0.0.1:8000/login**, sign in, and complete any required authent
 
 > Never commit your filled `.env`, database backups, MFA secrets, recording evidence, or institutional CCTV footage. For HTTPS/proxy and institutional monitoring, follow [the setup runbook](docs/SETUP.md) and [the pilot guide](docs/INSTITUTIONAL_PILOT_GUIDE.md); the localhost command above is not a public deployment recipe.
 
-### Model checkpoints are not included in Git
+## Model checkpoint requirements
 
 | Registry | Required local file |
 | --- | --- |
@@ -124,7 +151,7 @@ classpulse/
 │   └── ...                          # Detection, tracking, ledger, policies, reports
 ├── configs/                         # Model registries, research and policy profiles
 ├── docs/
-│   └── assets/                      # Committed diagram assets for documentation
+│   └── assets/                      # Architecture diagram and Studio screenshots
 ├── migrations/
 │   └── versions/                    # Alembic migrations
 ├── ml/                              # Annotation, training and evaluation utilities
@@ -140,7 +167,7 @@ classpulse/
 
 No `frontend/`, `web/`, `.vscode/`, `.idea/` or checked-in model-weight files exist in the current branch. Historical files in `docs/` are retained for evaluation provenance rather than removed speculatively.
 
-## Tests
+## Testing and evaluation
 
 For the complete test suite, use a **disposable** PostgreSQL database named with a `_test` suffix. Test fixtures may require loopback RTSP, FFmpeg, and registered model checkpoints.
 
@@ -158,6 +185,7 @@ This README does **not** claim tests were run by the README change itself. See t
 
 ## Security, privacy and limitations
 
+- Start production with a freshly provisioned database. Production disables evaluation mode and account seeding. Accounts already created in an evaluation database remain stored there and can still authenticate with their existing passwords if that database is reused.
 - No public signup. Super-admin provisioning is a local CLI operation; privileged access uses password controls, TOTP MFA, session management and audit records. See [Security](docs/SECURITY.md).
 - Camera credentials, recordings, model weights, reports, generated artifacts and local datasets are intentionally outside the tracked source tree.
 - Real-world teacher-role precision/recall, temporal identity continuity on unseen footage, and multi-camera campus-scale throughput require further independent verification.

@@ -122,12 +122,12 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 
 ## Canonical 43-Min Acceptance, College PDF Timetable & Data/Storage Management — 2026-12-18
 
-- **Mandatory 43-Minute Presence & Grace Separation ([test_canonical_presence.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_canonical_presence.py)):**
+- **Mandatory 43-Minute Presence & Grace Separation ([test_canonical_presence.py](../tests/test_canonical_presence.py)):**
   - Verified exact reconciliation for `09:00–09:55` (`3,300s`): arrival `09:04` (`240s` late), departure `09:22` (`1,080s`), return `09:27` (`300s` temporary absence), final departure `09:52` (`1,500s`, `180s` early) -> **`2,580.0s` present (`43.0m`, `78.1818%`), `720.0s` absent, `0.0s` unknown, `0.0s` no_data**, with `Policy` grace (`300s`) classifying punctuality without inflating presence duration.
   - Verified left-censored and right-censored presence semantics (`120.0s` continuous presence without fabricated entry/exit).
-- **College PDF Timetable Integration ([bulk_import.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/bulk_import.py), [timetable.html](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/templates/timetable.html)):**
+- **College PDF Timetable Integration ([bulk_import.py](../classpulse/bulk_import.py), [timetable.html](../classpulse/templates/timetable.html)):**
   - Added coordinate-based `parse_pdf_timetable_rows()` supporting `.pdf` uploads alongside `.csv` and `.xlsx` with `Asia/Kolkata` timezone, parallel `G1`/`G2` group preservation, unallocated period skipping, and consecutive practical merging (`55m` lectures, `110m` labs; verified `29` merged rows from `timetable_B.Tech. ..._Year3_SecA.pdf`).
-- **Storage Audit & Secure Data Management ([data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/data_management.py), [api/data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/api/data_management.py), [admin_storage.html](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/templates/admin_storage.html), [admin_storage.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/admin_storage.js)):**
+- **Storage Audit & Secure Data Management ([data_management.py](../classpulse/data_management.py), [api/data_management.py](../classpulse/api/data_management.py), [admin_storage.html](../classpulse/templates/admin_storage.html), [admin_storage.js](../classpulse/static/js/admin_storage.js)):**
   - Baseline measured on `classpulse`: DB `126.60 MB` (`observations`: `80,339` rows = `103.79 MB`; `analysis_sessions`: `326` live, `101` dead = `9.35 MB`), filesystem `5.78 GB` (`recordings`: `3,169.42 MB`, `external-testing`: `1,384.01 MB`, `outputs`: `1,065.45 MB`), `10.09 GB` free.
   - Implemented `super_admin`-only `/admin/storage` UI and `/api/admin/storage`, `/api/admin/backups` (`pg_dump --format=custom` + SHA-256 + `pg_restore --list`), temp cleanup, dry-run selective reset (blocking `RUNNING` sessions, preserving `admin_users`, `classrooms`, `timetable_schedules`, `security_audit_logs`, weights), and typed-confirmation factory reset (`RESET CLASSPULSE DATA` + `require_recent_auth` + mandatory pre-reset backup).
 - **Full Regression & Static Verification:**
@@ -137,9 +137,9 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 ## Temporal Ground-Truth Annotator, Isolated `pg_restore` & Retention — 2026-12-18
 
 - **Starting Checkpoint:** `0ea6dc8` (running `uvicorn` PID `85551` on port `8000` started `23:29:09`, prior to `0ea6dc8`).
-- **Temporal Ground-Truth Interval Annotator ([ml/annotate_unseen.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/annotate_unseen.py)):**
+- **Temporal Ground-Truth Interval Annotator ([ml/annotate_unseen.py](../ml/annotate_unseen.py)):**
   - Added `GET /api/manifests`, `POST /api/manifests/select` (covering all 14 Mass DOE pending review templates = `420` frames + `MIT B2` = `60` frames), and `GET/PUT /api/temporal-intervals` supporting non-overlapping `teacher_present`, `teacher_absent`, `temporarily_outside`, `teacher_occluded`, `role_uncertain`, `missing_footage`, plus `already_present_at_start`, `still_present_at_end`, `observable_entry_at`, `observable_exit_at`, and explicit `reviewed` flag (never auto-marked reviewed).
-- **Retention Cleanup & Isolated `pg_restore` Verification ([data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/data_management.py), [api/data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/api/data_management.py)):**
+- **Retention Cleanup & Isolated `pg_restore` Verification ([data_management.py](../classpulse/data_management.py), [api/data_management.py](../classpulse/api/data_management.py)):**
   - Added `retention_cleanup()` + `POST /api/admin/storage/retention` (`dry_run=True` preview, excludes `RUNNING`/unfinished sessions, preserves `report.json` and audit trails, requires `require_recent_auth` when `dry_run=False`).
   - Verified actual `pg_dump --format=custom` -> `pg_restore --clean --if-exists` into isolated `classpulse_test` DB followed by `psql` query on `admin_users` (`test_actual_isolated_pg_dump_and_pg_restore_and_retention`).
 - **Full Regression & Static Checks:**
@@ -149,16 +149,16 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 
 ## Annotation Readiness, College CCTV GT Templates & Temporal Evaluation — 2026-12-18
 
-- **Localhost Annotator UI & Video Playback ([ml/annotate_unseen.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/annotate_unseen.py)):**
+- **Localhost Annotator UI & Video Playback ([ml/annotate_unseen.py](../ml/annotate_unseen.py)):**
   - Added `GET /api/video` (scoped to `private-data/`), manifest switcher dropdown (`#manifest-sel`), guarded empty-frame manifests, HTML5 `<video>` playback with `0.5x`/`1x`/`2x` speed and `-0.2s`/`+0.2s` stepping, keyboard shortcuts (`Space`, `←`/`→`, `E`/`X`), 1-click **Mark Entry** / **Mark Exit** / interval category buttons, autosave, and explicit **Human Verified** checkbox (`reviewed: false` by default).
   - Enforced source-video bounds (`duration_s`) and non-overlapping interval validation on `PUT /api/temporal-intervals`.
 - **Authorized College CCTV Temporal Templates (unreviewed, zero fabricated labels):**
   - `private-data/external-testing/annotations/college_cctv/Day25_CamD_1_annotation_template.json` (`481.15s`).
   - `private-data/external-testing/annotations/college_cctv/Mar31_CamD_1_Credits_annotation_template.json` (`337.60s`).
-- **Reproducible Temporal Evaluation Pipeline ([ml/evaluate_temporal.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/evaluate_temporal.py)):**
+- **Reproducible Temporal Evaluation Pipeline ([ml/evaluate_temporal.py](../ml/evaluate_temporal.py)):**
   - Added CLI (`python -m ml.evaluate_temporal`) comparing human-verified `temporal_ground_truth.intervals` against `report.json` `timeline` segments (`gt_present_s`, `pred_confirmed_s`, `pred_inferred_s`, duration errors, `false_presence_s`, `false_absence_s`, `uncertainty_coverage_s`, `missing_footage_s`, entry/exit timestamp errors).
   - Strictly skips/rejects unreviewed manifests (`verified_temporal_manifests: 0`, `pending_unreviewed_manifests: 17` until human review is completed).
-- **Documentation & Browser Verification ([docs/ANNOTATION_USER_GUIDE.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/ANNOTATION_USER_GUIDE.md)):**
+- **Documentation & Browser Verification ([docs/ANNOTATION_USER_GUIDE.md](ANNOTATION_USER_GUIDE.md)):**
   - Verified `http://127.0.0.1:8765` in Playwright Chrome (`17` manifests, video loading, temporal interval add/autosave/delete, Mass DOE canvas load, `0` page errors).
   - Restarted stale `uvicorn` PID `85551` on `http://127.0.0.1:8000` (now PID `89838`) and verified `/admin/storage`, retention dry-run preview, `/timetable` (`accept=".csv,.xlsx,.pdf"`), and `/reports` in Playwright Chrome (`0` page errors, `0` HTTP 5xx).
 - **Full Regression & Static Checks:**
@@ -172,11 +172,11 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
   - `classpulse/session.py`: `PostureEstimator` (`posture_hint`, `posture_label`) was not wired into `CandidateEvidence`, `beh_hint` rewarded only multi-cell movement (ignoring stationary instructional presence at board/desk/zone), and `physical_support` was capped at `role_continuity_hold_seconds` (`3.0s`) even while ByteTrack continuously observed the same confirmed person.
 - **Model & Dataset Audit (Hardware-Constrained: MacBook M2, 8 GB RAM):**
   - Retained `teacher_yolo11n_E02.pt` (5.5 MB) + `yolo11n.pt` (5.6 MB) + `UltralyticsByteTrackAdapter` + zero-weight `PostureEstimator` + `ClassroomContextAdapter` (avoids loading a third neural model; peak RSS measured at `640.0 MB`). Verified `SCB5` (`private-data/downloads/scb5.zip`) and `35` normalized external videos remain intact.
-- **Multi-Signal Scoring, Controlled Switching & Classroom Adaptation ([intelligence.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/intelligence.py), [session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py), [classroom_adaptation.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/classroom_adaptation.py)):**
+- **Multi-Signal Scoring, Controlled Switching & Classroom Adaptation ([intelligence.py](../classpulse/intelligence.py), [session.py](../classpulse/session.py), [classroom_adaptation.py](../classpulse/classroom_adaptation.py)):**
   - Added `seated_crowd_contrast` (`0.05` max weight) and wired `PostureEstimator` + stationary instructional `beh_hint` into `CandidateEvidence`.
   - Added `switch_margin` (`0.12`) and `switch_confirmation_observations` (`3`) for controlled `primary_candidate_switched` recovery, removed the premature `primary_teacher_unobserved` short-circuit before `role_continuity_hold`, and added `tracked_continuity_hold_seconds` (`8.0s` in `hybrid_g3`, `5.0s` default) + cleaner `fresh_acquisition_after_track_loss`.
   - Implemented `ClassroomContextAdapter` (`10x10` grid) deriving provisional `seating_cells`, `instructional_cells`, `movement_corridor_cells`, and `entry_edges`/`exit_edges` (`provisional: True`).
-- **Automated Pseudo-Labeling with Provenance ([ml/pseudo_label.py](file:///Users/datalynx/Downloads/classpulse_starter/ml/pseudo_label.py)):**
+- **Automated Pseudo-Labeling with Provenance ([ml/pseudo_label.py](../ml/pseudo_label.py)):**
   - Generates provisional `automated_pseudo_label` positives/negatives from complementary signal agreement, rejects low-confidence/competing/short-streak frames (`uncertain_prediction`), refuses to overwrite `reviewed: true` or `human_verified` files, and enforces leakage-free splitting (`split_recordings_without_leakage`).
   - Verified on `Day25` session `a0f49243-ca34-438a-9aa0-940283905e8d`: `2,404` observations -> `281` accepted positive, `0` negative, `2,123` rejected uncertain (`reviewed: false`).
 - **Day25 & Mar31 MPS Diagnostic (`hybrid_g3`, `5 FPS`, `640px`, exact `monitor.py` settings):**
@@ -190,17 +190,17 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 ## Class Start & Early End Report Integration — 2026-12-18
 
 - **Starting Commit:** `2a6a895` (continuing from `731ad8c` + automated hybrid detection improvements).
-- **Canonical Event & Lifecycle Logic ([canonical_reports.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/canonical_reports.py)):**
+- **Canonical Event & Lifecycle Logic ([canonical_reports.py](../classpulse/canonical_reports.py)):**
   - Implemented `evaluate_class_start()` supporting `ON_TIME`, `LATE_START`, `VERY_LATE_ARRIVAL`, `NOT_ATTENDED_WITHIN_WINDOW`, `UNCERTAIN`, `INSUFFICIENT_FOOTAGE`, and `PENDING`, with `PENDING`/`PROVISIONAL`/`FINALIZED`/`SUPERSEDED` lifecycle, policy snapshot (`300s` grace, `900s` arrival window, `10s` confirmation, `300s` early-end cutoff, `120s` departure confirmation), arrival coverage, and future-event bounds relative to `generated_at`.
   - Implemented `evaluate_early_end()` separating temporary absences/returns (`temporary_absence_seconds`) from final early departure (`final_early_departure_s`), supporting multiple departure/return cycles, `ENDED_ON_TIME`, `RETURNED_BEFORE_END`, `PROVISIONAL_EARLY_DEPARTURE`, `ENDED_EARLY_DID_NOT_RETURN`, `INCOMPLETE_MONITORING`, and `UNCERTAIN`.
-- **Secure Report & Export API ([api/reports.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/api/reports.py), [exception_reports.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/exception_reports.py)):**
+- **Secure Report & Export API ([api/reports.py](../classpulse/api/reports.py), [exception_reports.py](../classpulse/exception_reports.py)):**
   - Enriched `GET /api/reports/class-start/{id}`, `GET /api/reports/early-end/{id}`, and `GET /api/reports/{report_type}/{id}/export?format=pdf|csv|json` behind `require_admin` (`401` unauthenticated), validating same-origin `/api/` or `/static/` evidence URLs (`javascript:` stripped), preserving `UNVERIFIED_ROLE_INFERENCE_ONLY`, and including canonical timeline, policy snapshot, and evidence metadata in PDF/CSV/JSON exports.
-- **Scoped CSS, Urbanist Fonts & Safe DOM Renderer ([reports_cards.css](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/css/reports_cards.css), [reports_cards.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/reports_cards.js), [reports.html](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/templates/reports.html), [reports.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/reports.js)):**
+- **Scoped CSS, Urbanist Fonts & Safe DOM Renderer ([reports_cards.css](../classpulse/static/css/reports_cards.css), [reports_cards.js](../classpulse/static/js/reports_cards.js), [reports.html](../classpulse/templates/reports.html), [reports.js](../classpulse/static/js/reports.js)):**
   - Namespaced all report card styles under `.cp-rpt-card` using existing self-hosted `urbanist.css` / `urbanist-latin*.woff2` fonts (`1440x900`, `1280x800`, `768x1024`, `390x844` responsive).
   - Replaced unsafe HTML interpolation with `createElement`/`textContent` DOM construction, graceful `"Evidence unavailable"` fallbacks, canonical multi-state timeline rendering (`present`, `inferred`, `absent`, `unknown`, `no_data`), and in-page **View Card** inspection + period/status filters on `/reports`.
 - **Browser, Export & Regression Verification:**
   - Playwright Chrome on `/reports` across `1440x900`, `1280x800`, `768x1024`, `390x844`: `REPORTS_PLAYWRIGHT_OK fonts= True errors= 0 5xx= 0`, `401` verified for unauthenticated access, `0` horizontal overflow.
-  - [test_canonical_class_start_and_early_end.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_canonical_class_start_and_early_end.py) + [test_canonical_presence.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_canonical_presence.py): `21 passed` (including all 10 Class Start cases, mandatory `09:00–09:55` `420s` temp absence / `0s` final early departure / `2,880s` presence example, `2,580s` acceptance, and PDF/CSV/JSON exports).
+  - [test_canonical_class_start_and_early_end.py](../tests/test_canonical_class_start_and_early_end.py) + [test_canonical_presence.py](../tests/test_canonical_presence.py): `21 passed` (including all 10 Class Start cases, mandatory `09:00–09:55` `420s` temp absence / `0s` final early departure / `2,880s` presence example, `2,580s` acceptance, and PDF/CSV/JSON exports).
   - `node --check classpulse/static/js/*.js` and `.venv/bin/python -m compileall -q classpulse tests scripts ml`: passed.
   - Full `pytest` suite with live MediaMTX + FFmpeg RTSP: **`264 passed, 10 subtests passed, 0 failed`** (`51.93s`).
 - **Remaining Limitation:** Teacher identity remains inferred from video role evidence (`UNVERIFIED_ROLE_INFERENCE_ONLY`); independent college CCTV accuracy remains unverified without human-reviewed ground truth.
@@ -265,10 +265,10 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 
 ## Temporal Presence Engine V2, Gap Stabilization & Memory Optimization from `94b08dd` — 2026-12-19
 
-- **Transition Root Cause & Episode Stabilization ([intelligence.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/intelligence.py), [session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py)):**
+- **Transition Root Cause & Episode Stabilization ([intelligence.py](../classpulse/intelligence.py), [session.py](../classpulse/session.py)):**
   - Fixed `primary.miss(..., gap_eligible=...)` in `session.py` where `not tracked` was `False` whenever seated students remained in `tracked`, blocking retrospective short-gap (`<= 0.9s`) continuity on 1-frame teacher misses. Replaced with `not competing_teacher_present` and allowed `evaluate_current` to bridge clean `<= 0.9s` gaps across `{"recovered", "continued", "steady"}` transitions.
-  - Added opt-in `track_presence_debounce_seconds` on `RoleIntelligenceConfig` (tested in [test_temporal_engine_v2.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_temporal_engine_v2.py)) and provenance fields (`temporal_engine_version`, `track_recovery_enabled`) in [monitor.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/monitor.py).
-- **Memory Optimization & 5 vs 10 FPS Fresh Neural Inference ([detectors.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/detectors.py), [session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py)):**
+  - Added opt-in `track_presence_debounce_seconds` on `RoleIntelligenceConfig` (tested in [test_temporal_engine_v2.py](../tests/test_temporal_engine_v2.py)) and provenance fields (`temporal_engine_version`, `track_recovery_enabled`) in [monitor.py](../classpulse/monitor.py).
+- **Memory Optimization & 5 vs 10 FPS Fresh Neural Inference ([detectors.py](../classpulse/detectors.py), [session.py](../classpulse/session.py)):**
   - Wrapped `LocalDetector.predict()` in `torch.inference_mode()`, explicitly freed tensor references, added periodic `torch.mps.empty_cache()` every 150 MPS calls, and bounded `candidate_packets` to 8 frames (~150 MB reduction).
   - **Fresh `Mar31` (`5 FPS`):** `70.61s` wall, `631.0 MB` peak RSS, `242.84s` present + `31.63s` inferred (`274.47s` supported), `63.13s` unknown.
   - **Fresh `Day25` (`5 FPS`):** `94.19s` wall, `631.0 MB` peak RSS, `329.73s` present + `33.43s` inferred (`363.16s` supported), `117.98s` unknown.
@@ -281,19 +281,19 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 
 ## Operational Storage Reset, Data Management Repair & 35.9-Min Benchmark from `55b1bb6` — 2026-12-19
 
-- **Data & Storage Management Root Causes & Fixes ([data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/data_management.py), [api/data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/api/data_management.py), [admin_storage.html](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/templates/admin_storage.html), [admin_storage.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/admin_storage.js)):**
+- **Data & Storage Management Root Causes & Fixes ([data_management.py](../classpulse/data_management.py), [api/data_management.py](../classpulse/api/data_management.py), [admin_storage.html](../classpulse/templates/admin_storage.html), [admin_storage.js](../classpulse/static/js/admin_storage.js)):**
   - Fixed `api.csrfToken()` → `api.ensureCsrf()` in `admin_storage.js` (previously broke all mutating admin storage buttons client-side).
   - Fixed `execute_selective_reset()` to delete actual filesystem files in `private-data/runtime/tmp`, `private-data/outputs`, and `private-data/recordings/uploads` with strict symlink/path-containment checks (`_safe_delete_children()`), and fixed `recordings` row deletion independence.
   - Added `clear_all_analysis_data()` (`POST /api/admin/storage/clear-analysis-data`) and separate **ClassPulse Storage** vs **Host Resources** (`RAM`, `Swap`, `Disk`) metrics.
-- **Authorized One-Time Operational Cleanup ([STORAGE_CLEANUP_AND_REPORT_VALIDATION.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/STORAGE_CLEANUP_AND_REPORT_VALIDATION.md)):**
+- **Authorized One-Time Operational Cleanup ([STORAGE_CLEANUP_AND_REPORT_VALIDATION.md](STORAGE_CLEANUP_AND_REPORT_VALIDATION.md)):**
   - Marked 3 stale orphaned `RUNNING` sessions from Dec 14/18 as `FAILED`.
   - Deleted `99,069` observations, `330` sessions, `511` outputs, `4` lecture events, `19` recordings, and **`3,115` files** (`4,625,629,982` bytes = **`4.31 GiB`** reclaimed, `0` failures). Disk free increased **`14.62 GiB` → `18.92 GiB`**. Preserved admin accounts, classrooms, timetables, audit logs, models, external datasets, sources, and audits.
-- **5 FPS vs 10 FPS Temporal Isolation & 35.9-Min Classroom Benchmark ([LONG_DURATION_CLASSROOM_BENCHMARK.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/LONG_DURATION_CLASSROOM_BENCHMARK.md)):**
+- **5 FPS vs 10 FPS Temporal Isolation & 35.9-Min Classroom Benchmark ([LONG_DURATION_CLASSROOM_BENCHMARK.md](LONG_DURATION_CLASSROOM_BENCHMARK.md)):**
   - Experiment A (common cached `Day25` 100s slice, `1x` vs `2x` upsampling): identical `84.28s` present / `3.80s` inferred / `12.01s` unknown, proving the `121.72s` fresh-inference gap comes from detection/tracking variability across intermediate crowd frames, not temporal state-machine frame-rate bias.
   - Fresh `Nw4R3HwwiUY.mp4` (`35.9 min`, `10,760` samples, `5 FPS`, Hybrid G3): `404.91s` wall (`5.32x` real-time), **`413.6 MB` peak RSS**, `-261.5 MB` swap delta, `850.05s` present + `207.01s` inferred (`1,057.06s` supported), `1,097.06s` unknown.
 - **Verification:**
   - Playwright Chrome (`/admin/storage` across `1440x900`, `1280x800`, `768x1024`, `390x844`): `ADMIN_STORAGE_PLAYWRIGHT_OK`, `Running=0`, `401` unauthorized, `0` errors, `0` HTTP 5xx.
-  - Combined `09:00–09:55` report fixture ([test_storage_and_combined_reports.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_storage_and_combined_reports.py)): `LATE_START` (`480s`), `ENDED_EARLY_DID_NOT_RETURN` (`2,100s` presence, `1,200s` absence, `300s` temp absence, `420s` final early departure, `63.64%`).
+  - Combined `09:00–09:55` report fixture ([test_storage_and_combined_reports.py](../tests/test_storage_and_combined_reports.py)): `LATE_START` (`480s`), `ENDED_EARLY_DID_NOT_RETURN` (`2,100s` presence, `1,200s` absence, `300s` temp absence, `420s` final early departure, `63.64%`).
   - Pyright: `0` errors, `0` warnings across `136` files; `node --check`, `compileall`, `git diff --check` passed; full `pytest` with MediaMTX + FFmpeg RTSP: **`292 passed, 10 subtests passed, 0 failed`** (`52.45s`).
 
 ## Temporal Presence Engine V3 Deadlock Fix & Holdout Benchmark from `9dba9a7` — 2026-12-19
@@ -301,21 +301,21 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - **Uncertainty Attribution (`scripts/uncertainty_attribution.py` on `Nw4R3HwwiUY.mp4`, `2,154.12 s`):**
   - Identified **`963.36 s` out of `1,097.06 s` (`87.8%`)** of uncertainty as `track_association_rejected` (`physical_correspondence_unverified`), caused by `fresh_acquisition_after_track_loss` deadlocking on dead primary tracks (`historical is None` blocked for `8.0 s` + `seen_while_supported` permanently blocking pre-existing tracks).
   - Audited `ultralytics.trackers.byte_tracker.BYTETracker`: confirmed `self.max_frames_lost = args.track_buffer`, so `UltralyticsByteTrackAdapter`'s seconds-to-frames conversion is exact.
-- **V3 Fix ([session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py)) & Results ([TEMPORAL_PRESENCE_V3_EVALUATION.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/TEMPORAL_PRESENCE_V3_EVALUATION.md)):**
+- **V3 Fix ([session.py](../classpulse/session.py)) & Results ([TEMPORAL_PRESENCE_V3_EVALUATION.md](TEMPORAL_PRESENCE_V3_EVALUATION.md)):**
   - After `t - primary.last_supported > role_continuity_hold_seconds` (`3.0 s`), allows fresh uninherited acquisition on a verified candidate (`confirmation_span_seconds`, non-ambiguous, non-contradictory) and expires dead primary tracks after `tracked_continuity_hold_seconds`.
   - **`Nw4R3HwwiUY.mp4` (`35.9 min`, diagnostic):** `1,057.06 s` (49.07%) → **`1,522.52 s` (70.68%)** supported; unknown `1,097.06 s` → **`631.60 s`** (`-465.46 s`); episodes `> 30 s` **`3` → `0`**; max episode `58.46 s` → **`21.02 s`** (`361.35 s` wall, `507.4 MB` peak RSS).
   - **`HyDTdzEc6mA.mp4` (`27.7 min`, untouched holdout):** `858.36 s` direct + `312.40 s` inferred = **`1,170.76 s` (70.33%)** supported; `493.87 s` unknown; **`0` episodes `> 30 s`** (`302.50 s` wall, `580.8 MB` peak RSS).
 - **E2E Reports & Regression Verification:**
-  - Added [test_scheduled_reports_e2e.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_scheduled_reports_e2e.py) (PostgreSQL persistence, shared canonical timeline/policy snapshot, API, PDF/CSV/JSON exports for combined `09:00–09:55` fixture) and deadlock regression test in [test_temporal_engine_v2.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_temporal_engine_v2.py).
+  - Added [test_scheduled_reports_e2e.py](../tests/test_scheduled_reports_e2e.py) (PostgreSQL persistence, shared canonical timeline/policy snapshot, API, PDF/CSV/JSON exports for combined `09:00–09:55` fixture) and deadlock regression test in [test_temporal_engine_v2.py](../tests/test_temporal_engine_v2.py).
   - Pyright: `0` errors, `0` warnings across `138` files; `node --check`, `compileall`, `git diff --check` passed; full `pytest` with MediaMTX + FFmpeg RTSP: **`294 passed, 10 subtests passed, 0 failed`** (`43.92s`).
 
 ## V3 Final Validation, Reconciled Attribution & Live RTSP Endurance from `506aa85` — 2026-12-19
 
-- **Reconciled Attribution & Acquisition Safety ([uncertainty_attribution.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/uncertainty_attribution.py), [test_fresh_acquisition_safety.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_fresh_acquisition_safety.py)):**
+- **Reconciled Attribution & Acquisition Safety ([uncertainty_attribution.py](../scripts/uncertainty_attribution.py), [test_fresh_acquisition_safety.py](../tests/test_fresh_acquisition_safety.py)):**
   - Reconciled canonical `unknown` reason attribution (`Nw4R3HwwiUY`: `631.598 s` canonical vs `631.596 s` sum, `145` track/acquisition switches; `HyDTdzEc6mA`: `493.868 s` canonical vs `493.870 s` sum, `91` track/acquisition switches).
   - Added 6 fresh-acquisition safety & reconciliation tests (`6 passed`).
   - Matched V2 (`v3_reacquisition=False`) vs V3 holdout on `HyDTdzEc6mA.mp4` (`5 FPS`, MPS): `978.68 s` (`58.79%`) → **`1,170.76 s` (`70.33%`)** supported (`+192.08 s`), `685.94 s` → **`493.87 s`** unknown.
-- **Scheduled Reports & Live RTSP Endurance ([FINAL_MONITORING_ACCEPTANCE.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/FINAL_MONITORING_ACCEPTANCE.md)):**
+- **Scheduled Reports & Live RTSP Endurance ([FINAL_MONITORING_ACCEPTANCE.md](FINAL_MONITORING_ACCEPTANCE.md)):**
   - Verified live `POST /api/monitor` scheduled `ouc_high_v1.mp4` → `Class Start Report` (`CSR-20261219-BENCH-V3-c35c`) + PDF/CSV/JSON exports (`HTTP 200`), plus Chrome `1440x900` / `390x844` checks (`0` overflow, `0` page errors).
   - 15-minute single-camera RTSP endurance (`900.02 s`): `4,364` observations (`4.843 FPS`), `60.39 ms` median inference, `338.7 MB` peak RSS, `report_ready: true`.
   - 2-minute 2-camera RTSP endurance (`120.02 s`): `578` + `581` observations (`4.73` / `4.81 FPS`), `404.2 MB` peak RSS, `report_ready: true` on both cameras.
@@ -323,10 +323,10 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 
 ## Phase V4 — Field Accuracy, Halo Diagnosis & Acceptance Gate from `2e35d5c` — 2026-12-19
 
-- **Inventory & Annotations ([V4_VIDEO_BENCHMARK.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/V4_VIDEO_BENCHMARK.md)):** `92` video files (`45` distinct authorized originals), `87` human-verified frames (`59` MIT B2 + `28` Mass DOE), `393` pending human review.
-- **Root-Cause Diagnosis & Controlled Experiments ([V4_FIELD_ACCURACY_EVALUATION.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/V4_FIELD_ACCURACY_EVALUATION.md), [v4_field_eval.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/v4_field_eval.py)):**
+- **Inventory & Annotations ([V4_VIDEO_BENCHMARK.md](V4_VIDEO_BENCHMARK.md)):** `92` video files (`45` distinct authorized originals), `87` human-verified frames (`59` MIT B2 + `28` Mass DOE), `393` pending human review.
+- **Root-Cause Diagnosis & Controlled Experiments ([V4_FIELD_ACCURACY_EVALUATION.md](V4_FIELD_ACCURACY_EVALUATION.md), [v4_field_eval.py](../scripts/v4_field_eval.py)):**
   - Found unmatched E02 wide halo (`MIT B2`) and inner torso (`Nw4R3HwwiUY`) duplicate boxes (`person_conf=0`) triggering phantom tracks and `physical_correspondence_unverified`.
-  - Added opt-in `suppress_unmatched_halos: bool = False` in [fusion.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/fusion.py) with 4 safety/suppression tests in [test_v4_halo_suppression.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_v4_halo_suppression.py).
+  - Added opt-in `suppress_unmatched_halos: bool = False` in [fusion.py](../classpulse/fusion.py) with 4 safety/suppression tests in [test_v4_halo_suppression.py](../tests/test_v4_halo_suppression.py).
   - `v4_exp2` improved `MIT B2` (`TP 37→40, FP 0, F1 93.67%→97.56%`) and `HyDTdzEc6mA` (`unknown -27.53 s`), **but added `+1 FP` on `Mass DOE` (`prec 88.24%→83.33%`)** → **rejected as default** (`default=False`).
 - **Verification:** Pyright `0` errors / `0` warnings across `141` files; targeted report/safety suite `43 passed in 3.11s`; full `pytest` `303 passed, 10 subtests passed` with transient RTSP smoke `1 passed in 9.13s` on rerun.
 

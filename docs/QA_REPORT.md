@@ -18,5 +18,5 @@ Comprehensive QA, API/DB edge-case probing, and live Chrome E2E testing were exe
 - **Physical Webcam Hardware:** **BLOCKED** in headless Chrome (no physical camera stream attached in headless runner; UI and API controls verified).
 
 ## 3. Test Execution Summary
-- **Pytest Suite (with live MediaMTX + FFmpeg RTSP):** **`148 passed, 0 failed, 10 subtests passed in 19.55s`** (including [test_qa_stabilization.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_qa_stabilization.py)).
+- **Pytest Suite (with live MediaMTX + FFmpeg RTSP):** **`148 passed, 0 failed, 10 subtests passed in 19.55s`** (including [test_qa_stabilization.py](../tests/test_qa_stabilization.py)).
 - **Playwright Chrome E2E Acceptance:** **PASS** (`CONSOLE_ERRORS: []`, `PAGE_ERRORS: []`, `BAD_RESPONSES: []`).

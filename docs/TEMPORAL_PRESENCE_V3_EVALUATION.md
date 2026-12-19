@@ -4,7 +4,7 @@
 
 ## 1. Root Cause of `Nw4R3HwwiUY.mp4` Uncertainty (`1,097.06 s` / `50.93%`)
 
-Using [uncertainty_attribution.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/uncertainty_attribution.py) (`private-data/audits/v3/Nw4R3HwwiUY_attribution.json`), duration-weighted primary-reason attribution over all `10,760` samples (`2,154.12 s`) established:
+Using [uncertainty_attribution.py](../scripts/uncertainty_attribution.py) (`private-data/audits/v3/Nw4R3HwwiUY_attribution.json`), duration-weighted primary-reason attribution over all `10,760` samples (`2,154.12 s`) established:
 
 - **`track_association_rejected` (`physical_correspondence_unverified`):** **`963.36 s` (`87.8%` of all uncertainty!)**
 - `no_viable_teacher_candidate`: `51.85 s`
@@ -48,8 +48,8 @@ Inspected installed `ultralytics.trackers.byte_tracker.BYTETracker.__init__(self
 
 ## 5. Verification & Reconciled Attribution
 
-- Reconciled canonical `unknown` attribution in [uncertainty_attribution.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/uncertainty_attribution.py) (`Nw4R3HwwiUY`: `631.598 s` canonical vs `631.596 s` reason sum, `145` track/acquisition switches; `HyDTdzEc6mA`: `493.868 s` canonical vs `493.870 s` reason sum, `91` track/acquisition switches).
-- Added 6 negative safety & reconciliation tests in [test_fresh_acquisition_safety.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_fresh_acquisition_safety.py).
+- Reconciled canonical `unknown` attribution in [uncertainty_attribution.py](../scripts/uncertainty_attribution.py) (`Nw4R3HwwiUY`: `631.598 s` canonical vs `631.596 s` reason sum, `145` track/acquisition switches; `HyDTdzEc6mA`: `493.868 s` canonical vs `493.870 s` reason sum, `91` track/acquisition switches).
+- Added 6 negative safety & reconciliation tests in [test_fresh_acquisition_safety.py](../tests/test_fresh_acquisition_safety.py).
 - Added deterministic deadlock regression test (`test_dead_primary_track_releases_after_hold_and_reacquires_new_candidate`) in `tests/test_temporal_engine_v2.py`.
 - Added end-to-end PostgreSQL + API + PDF/CSV/JSON export test for the combined `09:00–09:55` Class Start & Early End scenario in `tests/test_scheduled_reports_e2e.py`.
 - **Pyright:** `0` errors, `0` warnings across `139` files.
