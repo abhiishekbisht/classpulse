@@ -339,6 +339,11 @@ async def upload_recording(request: Request, file: UploadFile = File(...), _auth
         if not size:
             raise HTTPException(422, "The selected file is empty")
         checksum = digest.hexdigest()
+        if PRODUCTION_MODE and os.environ.get("CLASSPULSE_PUBLIC_DEMO") == "1":
+            allowed = {item.strip().lower() for item in
+                       os.environ.get("CLASSPULSE_DEMO_UPLOAD_SHA256", "").split(",")}
+            if checksum not in allowed:
+                raise HTTPException(403, "Only approved demonstration recordings can be uploaded.")
         target = catalog.uploads / (uuid.uuid4().hex + suffix)
         partial.replace(target)
         partial = target
@@ -362,8 +367,10 @@ async def upload_recording(request: Request, file: UploadFile = File(...), _auth
 @app.post("/api/recordings/{recording_id}/validate")
 def validate_recording(recording_id: str, request: Request, _auth: AuthContext = Depends(require_admin)):
     origin = request.headers.get("origin")
-    if request.headers.get("sec-fetch-site") == "cross-site" or (origin and origin != str(request.base_url).rstrip("/")):
-        raise HTTPException(403, "Validate recordings from the local dashboard.")
+    allowed_origin = (_allowed_browser_origin(origin, request.headers.get("host")) if PRODUCTION_MODE
+                      else not origin or origin == str(request.base_url).rstrip("/"))
+    if request.headers.get("sec-fetch-site") == "cross-site" or not allowed_origin:
+        raise HTTPException(403, "Validate recordings from the same Studio origin.")
     item = recording_catalog().validate(recording_id)
     if item is None:
         raise HTTPException(404, "Recording not found")
@@ -427,6 +434,8 @@ class FrameFolderImportRequest(BaseModel):
 
 @app.post("/api/recordings/import-folder", status_code=201)
 def import_recording_folder(request: FrameFolderImportRequest, _auth: AuthContext = Depends(require_admin)):
+    if PRODUCTION_MODE and os.environ.get("CLASSPULSE_PUBLIC_DEMO") == "1":
+        raise HTTPException(403, "Use the upload form for this deployment.")
     try:
         return import_frame_folder(
             ROOT,
