@@ -1,5 +1,7 @@
 # Original guide requirement checklist
 
+> **Historical phase checklist:** This file preserves the original requirements mapping and earlier implementation evidence. References to a React/Vite `frontend/`, `web/`, or webcam UI are not current. See [the current architecture](ARCHITECTURE.md) and [root README](../README.md) for the live Jinja2/vanilla-JavaScript project. Do not interpret historical statuses as a fresh field-accuracy audit.
+
 Source of truth: `ClassPulse - Detailed Problem and Requirements.pdf` (Gulzar Group of Institutions, supplied in `/Users/datalynx/Downloads`). The guide describes an eventual scheduled CCTV system. This checklist records the current Studio product; Phase 3.3 adds local webcam detection and Phase 3.4 adds live RTSP stream detection (`rtsp://...`).
 
 | Guide requirement | Studio status | Evidence or gap |

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc"><title id="title">ClassPulse application architecture</title><desc id="desc">Classroom recordings and authorized camera streams are processed by the teacher and person models, fused with temporal tracking, stored in PostgreSQL and displayed in Studio and Reports.</desc>
+<rect width="1200" height="420" rx="22" fill="#f5f7f4"/>
+<text x="52" y="58" font-family="Arial,Helvetica,sans-serif" font-size="28" fill="#183229" font-weight="700">How ClassPulse works</text>
+<text x="52" y="87" font-family="Arial,Helvetica,sans-serif" font-size="16" fill="#64786a">Evidence-led classroom monitoring · Local-first processing</text>
+<g font-family="Arial,Helvetica,sans-serif">
+<rect x="40" y="130" width="205" height="206" rx="17" fill="#ffffff" stroke="#d7e4da" stroke-width="2"/>
+<circle cx="75" cy="168" r="18" fill="#e6f3e9"/><path d="M66 162h18v14H66zM84 166l8-5v16l-8-5" stroke="#207548" stroke-width="2" fill="none"/>
+<text x="66" y="209" font-size="18" font-weight="700" fill="#183229">Video inputs</text>
+<text x="66" y="242" font-size="14" fill="#607269">Uploaded recordings</text><text x="66" y="267" font-size="14" fill="#607269">Authorized RTSP feeds</text><text x="66" y="292" font-size="14" fill="#607269">Source timestamps</text>
+<rect x="285" y="130" width="205" height="206" rx="17" fill="#ffffff" stroke="#d7e4da" stroke-width="2"/>
+<circle cx="320" cy="168" r="18" fill="#e6f3e9"/><path d="M310 158h20v20h-20zM315 164h10v8h-10z" stroke="#207548" stroke-width="2" fill="none"/>
+<text x="310" y="209" font-size="18" font-weight="700" fill="#183229">Detection</text>
+<text x="310" y="242" font-size="14" fill="#607269">Teacher candidate E02</text><text x="310" y="267" font-size="14" fill="#607269">YOLO11n person model</text><text x="310" y="292" font-size="14" fill="#607269">Current frame evidence</text>
+<rect x="530" y="130" width="205" height="206" rx="17" fill="#ffffff" stroke="#d7e4da" stroke-width="2"/>
+<circle cx="565" cy="168" r="18" fill="#e6f3e9"/><path d="M557 172l6-9 7 5 9-11" stroke="#207548" stroke-width="3" fill="none"/>
+<text x="555" y="209" font-size="18" font-weight="700" fill="#183229">Temporal logic</text>
+<text x="555" y="242" font-size="14" fill="#607269">ByteTrack association</text><text x="555" y="267" font-size="14" fill="#607269">Teacher-role evidence</text><text x="555" y="292" font-size="14" fill="#607269">Presence / unknown / gap</text>
+<rect x="775" y="130" width="188" height="206" rx="17" fill="#ffffff" stroke="#d7e4da" stroke-width="2"/>
+<circle cx="810" cy="168" r="18" fill="#e6f3e9"/><path d="M799 159h21v19h-21zM803 165h13M803 170h13" stroke="#207548" stroke-width="2" fill="none"/>
+<text x="800" y="209" font-size="18" font-weight="700" fill="#183229">Persistence</text>
+<text x="800" y="242" font-size="14" fill="#607269">PostgreSQL sessions</text><text x="800" y="267" font-size="14" fill="#607269">Evidence + timestamps</text><text x="800" y="292" font-size="14" fill="#607269">Lecture occurrences</text>
+<rect x="1003" y="130" width="157" height="206" rx="17" fill="#163629" stroke="#163629" stroke-width="2"/>
+<circle cx="1038" cy="168" r="18" fill="#305b45"/><path d="M1029 162h18v13h-18zM1034 157v5" stroke="#c3ebcf" stroke-width="2" fill="none"/>
+<text x="1026" y="209" font-size="18" font-weight="700" fill="#ffffff">Studio</text><text x="1026" y="242" font-size="14" fill="#d3e8da">Reports</text><text x="1026" y="267" font-size="14" fill="#d3e8da">PDF / CSV / JSON</text><text x="1026" y="292" font-size="14" fill="#d3e8da">Human review</text>
+</g><g stroke="#76aa83" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M251 232h25m-6-6 6 6-6 6"/><path d="M496 232h25m-6-6 6 6-6 6"/><path d="M741 232h25m-6-6 6 6-6 6"/><path d="M969 232h25m-6-6 6 6-6 6"/></g>
+<text x="52" y="377" font-family="Arial,Helvetica,sans-serif" font-size="13" fill="#64786a">Role and presence estimates require human validation before consequential institutional decisions.</text></svg>

@@ -8,6 +8,12 @@ Built with **Python · FastAPI · Jinja2 · vanilla JavaScript · PostgreSQL · 
 
 > **Project status:** Evaluation-stage software. Automated integration tests and controlled video/RTSP trials have been conducted, but teacher-role accuracy on independently reviewed institutional CCTV footage and campus-scale capacity have **not** been established. Model output is not proof of a named individual's identity.
 
+## Product overview
+
+![ClassPulse architecture — video intake, person and teacher detection, temporal evidence, and reports](docs/assets/classpulse-architecture.svg)
+
+The diagram reflects the tracked FastAPI, Jinja2, vanilla-JavaScript and PostgreSQL implementation. It is an **architecture graphic**, not a live application screenshot.
+
 ## Application
 
 The current application has four primary navigation pages, plus administrative controls in the authenticated profile menu.
@@ -95,21 +101,44 @@ For the default/experimental tracking distinction, see [model and evaluation not
 
 See [DEMO_GUIDE.md](docs/DEMO_GUIDE.md) for a short live demonstration sequence.
 
-## Repository structure
+## Repository structure — verified from `main`
+
+This is the actual tracked root layout, not the older React/Vite layout described by historical drafts.
 
 ```text
 classpulse/
-├── classpulse/          # FastAPI app, inference, reporting, Jinja templates, CSS and JS
-├── configs/             # Model registries, monitoring policies and safe example configs
-├── migrations/          # PostgreSQL/Alembic schema history
-├── ml/                  # Data preparation, annotation and evaluation utilities
-├── scripts/             # Benchmarks, monitoring probes and maintenance helpers
-├── tests/               # Functional, security, tracking and regression tests
-├── docs/                # Architecture, setup, model card, runbooks and acceptance evidence
-├── artifacts/           # Tracked manifest only; local model weights are ignored
-├── .env.example         # Non-secret environment template
-└── requirements*.txt    # Application, ML and developer dependencies
+├── .env.example
+├── .gitignore
+├── README.md
+├── CHANGELOG.md
+├── DESIGN.md
+├── alembic.ini
+├── constraints-mac-arm64.txt
+├── artifacts/
+│   └── asset_manifest.json          # Model provenance; actual checkpoints are untracked
+├── classpulse/
+│   ├── api/                         # FastAPI routes
+│   ├── core/                        # Settings and application configuration
+│   ├── static/                      # Current CSS, JavaScript, and local fonts
+│   ├── templates/                   # Current Jinja2 pages
+│   └── ...                          # Detection, tracking, ledger, policies, reports
+├── configs/                         # Model registries, research and policy profiles
+├── docs/
+│   └── assets/                      # Committed diagram assets for documentation
+├── migrations/
+│   └── versions/                    # Alembic migrations
+├── ml/                              # Annotation, training and evaluation utilities
+├── scripts/                         # Operational scripts and evaluation probes
+├── tests/                           # Regression, inference and security tests
+├── pytest.ini
+├── pyrightconfig.json
+├── requirements.txt
+├── requirements-ml.txt
+├── requirements-dev.txt
+└── requirements-research.txt
 ```
+
+No `frontend/`, `web/`, `.vscode/`, `.idea/` or checked-in model-weight files exist in the current branch. Historical files in `docs/` are retained for evaluation provenance rather than removed speculatively.
 
 ## Tests
 
