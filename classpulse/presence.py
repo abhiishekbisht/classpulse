@@ -239,6 +239,18 @@ def project_intervals(intervals: Sequence[PresenceInterval], duration: float, *,
     return projected
 
 
+def incomplete_recorded_tail(snapshot: Mapping[str, Any]) -> float | None:
+    if snapshot.get("source_mode") != "recorded_neural":
+        return None
+    ledger: PresenceLedger | None = snapshot.get("presence_ledger")
+    intervals = ledger["intervals"] if ledger else []
+    if intervals:
+        tail = intervals[-1]
+        if tail["state"] == State.NO_DATA and tail["end"] - tail["start"] > 2.0:
+            return float(tail["start"])
+    return None
+
+
 def interval_totals(intervals: Sequence[PresenceInterval]) -> PresenceTotals:
     def total(state: State) -> float:
         return fsum(row["end"] - row["start"] for row in intervals if row["state"] == state)

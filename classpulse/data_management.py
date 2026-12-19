@@ -238,7 +238,7 @@ def create_backup(root: Path = ROOT, *, actor_id: str | None = None) -> dict[str
     res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
     if res.returncode != 0 or not dump_path.is_file():
         dump_path.unlink(missing_ok=True)
-        raise RuntimeError(f"pg_dump failed: {res.stderr.strip() or res.stdout.strip()}")
+        raise RuntimeError("Database backup failed. Check local database permissions and storage.")
 
     h = hashlib.sha256()
     with dump_path.open("rb") as f:
@@ -407,7 +407,7 @@ def execute_selective_reset(scopes: list[str], *, actor_id: str | None = None, r
             "deleted_rows": deleted_rows,
             "deleted_files": deleted_files,
             "reclaimed_bytes": reclaimed_bytes,
-            "failed_paths": failed_paths,
+            "failed_file_count": len(failed_paths),
             "preserved": prev["preserved"],
         }
     finally:

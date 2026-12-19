@@ -99,8 +99,15 @@ class Monitor:
         preset_name, target_fps = self.resolve_sampling_fps(fps_preset)
         profile = replace(profile, sampling_fps=target_fps)
         requested_device = device or preferred_device
-        if requested_device not in {"cpu", "mps"}:
-            raise ValueError("Choose MPS or CPU explicitly for local inference")
+        if requested_device not in {"cpu", "mps", "cuda"}:
+            raise ValueError("Choose CPU, MPS or CUDA for local inference")
+        actual_device = requested_device
+        if requested_device != "cpu":
+            import torch
+            available = (torch.cuda.is_available() if requested_device == "cuda"
+                         else torch.backends.mps.is_available())
+            if not available:
+                actual_device = "cpu"
         lecture_context = None
         classroom_id = None
         geometry = None
@@ -135,7 +142,7 @@ class Monitor:
             geometry = CameraCalibration.from_dict(json.loads(path.read_text())) if path.exists() else None
         person_data = json.loads((self.root / "configs/person_detector.json").read_text())
         person_spec = ModelSpec.from_config(person_data, self.root)
-        person_detector = LocalDetector(person_spec, .25, requested_device, candidate_threshold=.25, resolution=profile.image_size, nms_iou=.7)
+        person_detector = LocalDetector(person_spec, .25, actual_device, candidate_threshold=.25, resolution=profile.image_size, nms_iou=.7)
         if native_fps is None or not math.isfinite(native_fps) or native_fps <= 0:
             raise ValueError("Cannot determine the validated recording frame rate")
         stride = max(1, round(native_fps / target_fps))
@@ -171,7 +178,7 @@ class Monitor:
                   "role": asdict(role), "calibration": geometry.to_dict() if geometry else None,
                   "temporal_policy": load_classpulse_config()}
         session = Session(self.runtime, duration, period, Fusion(
-            LocalDetector(spec, profile.role_confirmation_confidence, requested_device,
+            LocalDetector(spec, profile.role_confirmation_confidence, actual_device,
                           candidate_threshold=profile.candidate_confidence,
                           resolution=profile.image_size, nms_iou=profile.nms_iou),
             person=person_detector, cadence=1, nms=profile.nms_iou, preserve_teacher_candidates=True,
@@ -229,7 +236,7 @@ class Monitor:
         session.metadata.update(tracker="Ultralytics ByteTrack + anonymous temporal tracker", person_model=person_spec.identifier, analysis_mode=mode, source_id=source, source_mode="recorded_neural",
                                 monitoring_mode="recorded_neural", standalone=not bool(lecture_context),
                                 lecture_context=lecture_context, source_fps=native_fps,
-                                target_sampling_fps=1 / period)
+                                target_sampling_fps=1 / period, edited_recording=True)
         if source_metadata is not None:
             session.metadata["source_metadata"] = source_metadata
         frames = self.recording(catalog, source, session, 0., native_fps, stride)
@@ -270,6 +277,14 @@ class Monitor:
                         elapsed = max(0.001, time.perf_counter() - started)
                         session.metadata["actual_processing_fps"] = round(processed / elapsed, 2)
                     yield packet
+                if not session.cancel.is_set():
+                    decoded = session.source_end or 0.0
+                    expected = session.policy.duration
+                    if expected - decoded > max(.1, 2.0 / fps):
+                        from .pipeline_errors import PipelineFailure
+                        session.metadata.update(decoded_source_end_seconds=decoded, analysis_complete=False)
+                        raise PipelineFailure("recording_decode",
+                            f"Decoding stopped at {decoded:.2f}s of {expected:.2f}s. Validate a repaired copy and start a new analysis.")
             finally:
                 cap.release()
 

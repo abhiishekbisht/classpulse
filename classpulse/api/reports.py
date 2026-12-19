@@ -444,7 +444,7 @@ def get_class_start_report(report_id: str):
         row = ExceptionReportRepository().get_report(report_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if not row or row["report_type"] != "Class Start Report":
+    if not row or (row["report_type"] != "Class Start Report" and row["violation_code"] not in {"late_start", "unattended_lecture"}):
         raise HTTPException(404, "Class Start Report not found")
     return _attach_capture(_format_class_start(row), row)
 
@@ -474,7 +474,7 @@ def export_typed_report(report_type: str, report_id: str, format: str = "pdf"):
     try:
         row = ExceptionReportRepository().get_report(report_id)
         expected_type = "Class Start Report" if report_type == "class-start" else "Early End Report"
-        if not row or row["report_type"] != expected_type:
+        if not row or (row["report_type"] != expected_type and not (report_type == "class-start" and row["violation_code"] in {"late_start", "unattended_lecture"})):
             raise HTTPException(404, "Report not found")
         formatted = _format_class_start(row) if report_type == "class-start" else _format_early_end(row)
         formatted = _attach_capture(formatted, row)

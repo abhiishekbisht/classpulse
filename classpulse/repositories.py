@@ -279,6 +279,8 @@ class StudioRepository:
                 mp4_ready = row.lifecycle_status == "COMPLETED" and (out_dir / "annotated.mp4").is_file()
                 totals = snap.get("totals") or {}
                 attributed = integrity in {"valid", "historical"}
+                from .presence import incomplete_recorded_tail
+                tail = incomplete_recorded_tail(snap) if row.lifecycle_status == "COMPLETED" else None
                 out.append(dict(
                     id=str(row.id),
                     recording_id=str(row.recording_id) if row.recording_id else None,
@@ -290,9 +292,9 @@ class StudioRepository:
                     source_mode=snap.get("source_mode") or "recorded_neural",
                     standalone=bool(snap.get("standalone", row.lecture_occurrence_id is None)),
                     lecture_occurrence_id=str(row.lecture_occurrence_id) if row.lecture_occurrence_id else None,
-                    lifecycle_status=row.lifecycle_status,
+                    lifecycle_status="INCOMPLETE" if tail is not None else row.lifecycle_status,
                     model_profile=row.model_profile,
-                    analysis_progress=row.analysis_progress,
+                    analysis_progress=tail / snap["duration"] if tail is not None else row.analysis_progress,
                     report_ready=rep_ready,
                     report_available=bool(formats),
                     artifact_formats=formats,
@@ -371,7 +373,7 @@ class StudioRepository:
                 recovered += 1
         return {"recovered": recovered, "already_present": already_present, "skipped": skipped}
 
-    def observations(self, session_id: str, *, start: float = 0, end: float | None = None, limit: int = 200, offset: int = 0, target: float | None = None, tolerance: float = .75) -> list[dict]:
+    def observations(self, session_id: str, *, start: float = 0, end: float | None = None, limit: int = 200, offset: int = 0, target: float | None = None, tolerance: float = .75, source_clock: bool = False) -> list[dict]:
         from sqlalchemy import and_, func
         stmt = select(Observation).where(Observation.analysis_session_id == _sid(session_id))
         if target is not None:
@@ -379,10 +381,11 @@ class StudioRepository:
                               func.abs(Observation.source_timestamp_seconds - target) <= tolerance)
             stmt = stmt.order_by(func.abs(Observation.source_timestamp_seconds - target)).limit(1)
         else:
-            stmt = stmt.where(Observation.elapsed_seconds >= start)
+            clock = Observation.source_timestamp_seconds if source_clock else Observation.elapsed_seconds
+            stmt = stmt.where(clock >= start)
             if end is not None:
-                stmt = stmt.where(Observation.elapsed_seconds <= end)
-            stmt = stmt.order_by(Observation.elapsed_seconds, Observation.id).offset(max(0, offset)).limit(max(1, min(limit, 20000)))
+                stmt = stmt.where(clock <= end)
+            stmt = stmt.order_by(clock, Observation.id).offset(max(0, offset)).limit(max(1, min(limit, 20000)))
         with Session(self.engine) as db:
             return [dict(seq=r.source_frame_index, elapsed=r.elapsed_seconds, source_video_seconds=r.source_timestamp_seconds,
                          frame_width=r.width, frame_height=r.height, teacher_present=r.teacher_present,

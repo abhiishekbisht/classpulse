@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { initShell } from "./auth_shell.js";
-import { drawDetectionsOnCanvas, getConfidenceRaw, interpolateDetections, isTeacherCandidateDet, partitionDetections, primaryConfidenceColor } from "./overlay.js";
+import { drawDetectionsOnCanvas, getConfidenceRaw, isTeacherCandidateDet, partitionDetections, primaryConfidenceColor } from "./overlay.js";
 import { escapeHtml, formatDuration, showToast, statusBadgeHtml } from "./ui.js";
 
 let sourceMode = window.location.pathname.includes("/live-feed") ? "live_feed" : "upload";
@@ -129,14 +129,17 @@ function updateOverview(dets = [], snapshot = null, observation = snapshot?.fram
     }
   }
   if (snapshot) {
-    const pct = snapshot.progress !== undefined && snapshot.progress !== null ? `${Math.round(Number(snapshot.progress) * 100)}%` : "—";
-    document.getElementById("cp-ov-prog").textContent = snapshot.lifecycle === "COMPLETED" ? "100%" : pct;
+    const progress = snapshot.progress ?? (snapshot.duration > 0 ? snapshot.elapsed / snapshot.duration : null);
+    const pct = Number.isFinite(progress) ? `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%` : "—";
+    document.getElementById("cp-ov-prog").textContent = snapshot.lifecycle === "FAILED" ? "Failed" : ["CANCELLED", "INTERRUPTED"].includes(snapshot.lifecycle) ? "Interrupted" : snapshot.lifecycle === "INCOMPLETE" ? "Incomplete coverage" : pct;
     const dur = snapshot.duration ?? selectedRec?.duration_seconds ?? selectedRec?.duration;
     const elapsed = snapshot.elapsed ?? videoEl.currentTime ?? 0;
     document.getElementById("cp-ov-time").textContent = dur ? `${Math.round(elapsed)}s / ${Math.round(dur)}s` : `${Math.round(elapsed)}s`;
     const inf = snapshot.performance?.inference_fps;
     document.getElementById("cp-ov-fps").textContent = inf ? `${Number(inf).toFixed(2)} / native` : "— / native";
-    document.getElementById("cp-ov-health").innerHTML = statusBadgeHtml(snapshot.frame?.camera_health || "healthy");
+    if (sourceMode !== "upload") {
+      document.getElementById("cp-ov-health").innerHTML = statusBadgeHtml(snapshot.frame?.camera_health || "healthy");
+    }
     document.getElementById("cp-role-badge").innerHTML = statusBadgeHtml(
       primary?.role_confirmed ? "confirmed" : candCount > 0 ? "temporarily_uncertain" : "uncertain",
       primary?.role_confirmed ? "Detected teacher" : candCount > 0 ? "Primary candidate" : "No candidate"
@@ -182,14 +185,14 @@ function requestPlaybackWindow(t) {
       playbackWindow.start <= t && t <= playbackWindow.end)) return;
   const id = sessionId;
   const start = Math.max(0, t - 4);
-  const end = t + 12;
+  const end = t + 2;
   playbackRequest = api.getMonitorDetections(id, { start, end }).then((response) => {
     if (id === sessionId) {
       playbackWindow = { id, start, end };
       detectionsTimeline = response.frames || [];
     }
   }).catch(() => {
-    if (id === sessionId) playbackWindow = { id, start, end };
+    if (id === sessionId) playbackWindow = null;
   }).finally(() => { playbackRequest = null; });
 }
 
@@ -198,8 +201,9 @@ function renderSyncLoop() {
     const t = videoEl.currentTime || 0;
     requestPlaybackWindow(t);
     const sample = observationAt(t);
-    const observation = sample?.observation;
-    const dets = sample?.detections ?? interpolateDetections(detectionsTimeline, t);
+    const observation = sample?.observation ?? unavailableObservation;
+    const dets = sample?.detections ?? [];
+    document.getElementById("cp-ov-health").textContent = observation.state === "no_data" ? "No saved observation" : "Observation available";
     currentDetections = dets;
     drawDetectionsOnCanvas(overlayCanvas, videoEl, dets, { stickyTrackId, observation, viewMode: annViewMode });
     updateOverview(dets, null, observation);
@@ -361,7 +365,7 @@ async function onSessionComplete(sid) {
       }
       updateOverview(currentDetections, st);
     }
-    if (st?.lifecycle === "COMPLETED" || st?.recovered_from_disk) {
+    if (["COMPLETED", "INCOMPLETE"].includes(st?.lifecycle) || st?.recovered_from_disk) {
       completedPlaybackSession = sid;
       const repRes = await api.getAnalysisReport(sid).catch(() => null);
       if (repRes?.timeline?.length && !repRes.artifact_integrity?.reanalysis_required) {
@@ -370,9 +374,17 @@ async function onSessionComplete(sid) {
           document.getElementById("cp-studio-timeline").style.display = "grid";
         }
       }
+      const tail = repRes?.timeline?.at(-1);
+      if (tail?.state === "no_data" && tail.end - tail.start > 2) {
+        document.getElementById("cp-ov-prog").textContent = "Incomplete coverage";
+      }
       enableExports(sid, repRes?.artifact_integrity?.formats || []);
     }
-    showToast("Analysis completed.", "success");
+    if (st?.lifecycle === "COMPLETED") {
+      showToast("Analysis completed.", "success");
+    } else if (st?.error || st?.report_error) {
+      showToast(st.error || st.report_error, "warning");
+    }
   } catch {
     // ignore
   }
@@ -523,8 +535,11 @@ async function restoreWorkspace() {
         document.getElementById("cp-stop-btn").style.display = "inline-flex";
         updateOverview([], st);
         connectStream(sessId);
-      } else if (st?.lifecycle === "COMPLETED" || st?.recovered_from_disk) {
+      } else if (["COMPLETED", "INCOMPLETE"].includes(st?.lifecycle) || st?.recovered_from_disk) {
         await onSessionComplete(sessId);
+      } else {
+        updateOverview([], st);
+        if (st?.error) showToast(st.error, "warning");
       }
     } catch {
       // session no longer exists

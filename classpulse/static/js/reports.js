@@ -2,7 +2,7 @@ import { api } from "./api.js";
 import { initShell } from "./auth_shell.js";
 import { escapeHtml, formatDateTime, formatDuration, promptDialog, showToast, statusBadgeHtml } from "./ui.js";
 
-let mode = window.location.pathname.includes("/reports/history") ? "history" : "class_start";
+let mode = window.location.pathname.includes("/reports/history") ? "history" : "video";
 let classStartReports = [];
 let earlyEndReports = [];
 let reports = [];

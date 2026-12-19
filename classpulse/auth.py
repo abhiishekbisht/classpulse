@@ -278,7 +278,7 @@ def verify_totp_or_recovery(db, user: AdminUser, code: str) -> tuple[bool, str]:
         raise HTTPException(429, "Too many MFA attempts. Try again later.")
 
     cleaned = (code or "").strip()
-    if user.mfa_secret_enc and re.fullmatch(r"\d{6}", cleaned):
+    if user.mfa_secret_enc and re.fullmatch(r"[0-9]{6}", cleaned):
         secret = _mfa_fernet().decrypt(user.mfa_secret_enc.encode("utf-8")).decode("utf-8")
         totp = pyotp.totp.TOTP(secret)
         # Check current, -1, and +1 timestep for replay protection

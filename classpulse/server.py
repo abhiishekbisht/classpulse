@@ -442,7 +442,7 @@ def import_recording_folder(request: FrameFolderImportRequest, _auth: AuthContex
 
 class StartRequest(BaseModel):
     recording_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    device: str | None = Field(default=None, pattern=r"^(mps|cpu)$")
+    device: str | None = Field(default=None, pattern=r"^(mps|cpu|cuda)$")
     mode: str = Field(default="live", pattern=r"^(live|fast)$")
     fps_preset: str = Field(default="adaptive", pattern=r"^(adaptive|5|10|15|30)$")
     lecture_occurrence_id: str | None = None
@@ -880,6 +880,7 @@ def export_annotated_mp4(identifier: str, _auth: AuthContext = Depends(require_a
             sess.update(annotated_mp4_ready=True, annotated_mp4_status="ready")
             output = _file_output(out_path.parent, out_path.name, "annotated_mp4")
             persist(lambda: repo.complete_report(sess, [output]), session_id=identifier, stage="video_registry")
+    info.pop("output_video", None)
     return {"session_id": identifier, "url": f"/api/monitor/{identifier}/annotated-mp4", **info}
 
 
@@ -916,6 +917,15 @@ def persisted_status(identifier: str, _auth: AuthContext = Depends(require_admin
         return current
     if not snapshot:
         raise HTTPException(404, "Analysis session not found")
+    if snapshot.get("source_mode") == "recorded_neural" and not _report_worker_active(identifier):
+        if snapshot.get("lifecycle") in {"RUNNING", "FINALIZING"}:
+            return dict(snapshot, lifecycle="INTERRUPTED",
+                        error="The analysis worker stopped. Start a new analysis to preserve tracking consistency.")
+        from .presence import incomplete_recorded_tail
+        tail = incomplete_recorded_tail(snapshot)
+        if snapshot.get("lifecycle") == "COMPLETED" and tail is not None:
+            return dict(snapshot, lifecycle="INCOMPLETE", progress=tail / snapshot["duration"],
+                        error="The saved report contains an unprocessed source tail.")
     return snapshot
 
 

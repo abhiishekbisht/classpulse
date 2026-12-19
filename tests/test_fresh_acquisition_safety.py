@@ -158,8 +158,9 @@ def test_numeric_id_reuse_incompatible_motion_and_camera_interruption(tmp_path: 
 
 def test_consecutive_lecture_reset_carries_zero_history() -> None:
     ti = TeacherIntelligence(config=_cfg())
-    for t in (0.0, 0.2, 0.4):
-        dec = ti.update(t, [CandidateEvidence("lec1", t, 0.88, teaching_zone=True, role_hint=1.0)])
+    for t in (0.0, 0.2):
+        ti.update(t, [CandidateEvidence("lec1", t, 0.88, teaching_zone=True, role_hint=1.0)])
+    dec = ti.update(0.4, [CandidateEvidence("lec1", 0.4, 0.88, teaching_zone=True, role_hint=1.0)])
     assert dec.track_id == "lec1"
     ti.reset_role()
     # After reset_role at lecture boundary, weak candidate must NOT inherit prior confirmation

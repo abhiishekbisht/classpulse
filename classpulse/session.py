@@ -745,7 +745,14 @@ class Session:
 
         previous_detected = previous_state = previous_raw_detected = previous_confidence_band = None
         publish(0, None, None, sampled=False)
-        for packet in frames:
+        def preserve_decoder_tail():
+            try:
+                yield from frames
+            except Exception:
+                flush_detections()
+                raise
+
+        for packet in preserve_decoder_tail():
             if self.cancel.is_set():
                 break
             period = self.period
@@ -1452,6 +1459,7 @@ class Session:
                 negative_evidence_confirmed = True
             elif (
                 selected is None
+                and not self.metadata.get("edited_recording")
                 and not current_primary_observed
                 and outside_track is None
                 and not self.fusion.raw_teacher_candidates

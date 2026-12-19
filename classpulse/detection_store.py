@@ -26,4 +26,4 @@ class DetectionStore:
 
     def query_window(self, session_id: str, *, start: float = 0.0, end: float | None = None,
                      limit: int = 200, by: str = "source_video_seconds") -> list[dict[str, Any]]:
-        return self.repository.observations(session_id, start=start, end=end, limit=limit)
+        return self.repository.observations(session_id, start=start, end=end, limit=limit, source_clock=by == "source_video_seconds")
