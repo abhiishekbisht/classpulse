@@ -214,6 +214,22 @@ class StudioRepository:
             count, seq, elapsed = conn.execute(stmt.where(Observation.analysis_session_id == _sid(session_id))).one()
         return int(count), int(seq) + 1 if seq is not None else 0, float(elapsed or 0.)
 
+    def repeated_decode_failure(self, recording_id: str) -> str | None:
+        """Recognize the same early decoder stop on consecutive analyses."""
+        with Session(self.engine) as db:
+            jobs = list(db.scalars(select(AnalysisSession).where(
+                AnalysisSession.recording_id == _sid(recording_id),
+                AnalysisSession.lifecycle_status.in_(("FAILED", "COMPLETED")),
+            ).order_by(AnalysisSession.created_at.desc()).limit(2)))
+            if len(jobs) != 2 or any(j.lifecycle_status != "FAILED" for j in jobs):
+                return None
+            latest, previous = (job.snapshot or {} for job in jobs)
+            stop = latest.get("decoded_source_end_seconds")
+            if (stop is not None and stop == previous.get("decoded_source_end_seconds")
+                    and latest.get("failure_stage") == previous.get("failure_stage") == "recording_decode"):
+                return f"This recording repeatedly stops decoding at {stop:.2f}s. Use a repaired copy or a clearly labeled readable excerpt."
+        return None
+
     def analysis_snapshot(self, session_id: str) -> dict | None:
         with Session(self.engine) as db:
             row = db.scalar(select(AnalysisSession).where(AnalysisSession.id == _sid(session_id)))

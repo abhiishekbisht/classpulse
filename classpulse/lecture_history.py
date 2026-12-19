@@ -246,8 +246,8 @@ class LectureHistoryRepository:
                     stage = str((job.snapshot or {}).get("failure_stage") or "analysis")
                     notes.append({
                         "kind": "failed_analysis", "id": str(job.id),
-                        "title": "Report generation failed" if stage.startswith("report_") else "Monitoring job failed",
-                        "detail": stage.replace("_", " "), "at": job.completed_at.isoformat(),
+                        "title": "Report generation failed" if stage.startswith("report_") else ("Recording could not be decoded" if stage == "recording_decode" else "Monitoring job failed"),
+                        "detail": job.error_message if stage == "recording_decode" and job.error_message else stage.replace("_", " "), "at": job.completed_at.isoformat(),
                     })
             notes.sort(key=lambda x: x["at"], reverse=True)
             result = notes[:limit]

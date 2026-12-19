@@ -346,3 +346,8 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - The patched decoder reproduced the corrupt H.264 failure at 831.23 seconds of `01.mp4`. The complete rerun requires a validated repair or replacement copy. Resume with a new analysis and preserve the original session.
 - `34.mp4` exact source-time and Chrome findings are in [Submission Playback Audit](SUBMISSION_PLAYBACK_AUDIT.md). Raw traces and test results are in `private-data/audits/submission/`.
 - Verified. 315 tests and 10 subtests with isolated PostgreSQL and loopback RTSP, 11 final targeted tests, and Chrome on Studio and Reports. The commit containing this entry is the submission checkpoint. Exact next step is to ingest a repaired 01 source and run a new complete analysis. No original evidence was replaced.
+
+### Repeated decoder failure follow-up
+
+- Both new `01.mp4` jobs stopped at the same 831.23-second decoder boundary. Studio now rejects an identical retry after two terminal failures at that boundary and shows the saved decoder message in Notifications.
+- FFmpeg remuxed an explicitly truncated, separate 830.095933-second excerpt and decoded it successfully with fatal-error checking. The excerpt is `private-data/audits/submission/01-readable-prefix.mp4`. The corrupt original and all saved analysis rows remain intact. A complete original-duration analysis still requires an intact source.

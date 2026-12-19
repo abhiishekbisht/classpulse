@@ -71,6 +71,9 @@ class Monitor:
         with self.lock:
             if self.worker and self.worker.is_alive():
                 raise RuntimeError("Another video analysis is already running; wait for it to finish.")
+            known_failure = StudioRepository().repeated_decode_failure(source)
+            if known_failure:
+                raise ValueError(known_failure)
             session, frames = self.prepare_recorded_session(
                 source, room=room, device=device, profile_id=profile_id, mode=mode,
                 fps_preset=fps_preset, lecture_occurrence_id=lecture_occurrence_id,
