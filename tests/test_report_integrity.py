@@ -50,7 +50,9 @@ def test_report_pdf_and_database_agree_for_a_legitimate_no_data_session(tmp_path
     assert report["presence_totals"] == completed["totals"]
     assert report["detection_summary"]["coverage_ratio"] == 0.
     assert len((out / "observations.csv").read_text().splitlines()) == 1
-    assert "No Data\n7.0s" in "\n".join(page.extract_text() for page in PdfReader(out / "report.pdf").pages)
+    assert "No Data 7.0s" in " ".join(" ".join(
+        page.extract_text() for page in PdfReader(out / "report.pdf").pages
+    ).split())
     assert repo.analysis_snapshot(sid) == completed
     assert complete_analysis_report(tmp_path, sid, explicit_retry=True) == completed
     assert sum(item["type"] == "Final lecture summary" for item in completed["reports"]) == 1

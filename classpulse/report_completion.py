@@ -195,15 +195,16 @@ def validate_artifacts(
             if content is None or not content.get_data():
                 raise ValueError("Report PDF contains an unreadable page")
             pages.append(page.extract_text())
-        text = "\n".join(pages)
+        # PDF text extraction can emit either spaces or line breaks between table cells.
+        text = " ".join(" ".join(pages).split())
         for label, seconds in (("Direct Presence", totals["present"]), ("Tracking Supported", totals["inferred"]),
                                ("Confirmed Absence", totals["absent"]), ("Uncertain", totals["unknown"]),
                                ("No Data", totals["no_data"])):
-            if f"{label}\n{seconds:.1f}s" not in text:
+            if f"{label} {seconds:.1f}s" not in text:
                 raise ValueError(f"Report PDF does not reconcile {label.lower()}")
         presence_ratio = official_seconds(totals) / duration if duration else 0.
-        if (f"Monitoring Coverage\n{coverage * 100:.1f}%" not in text
-                or f"Supported Presence\n{official_seconds(totals):.1f}s ({presence_ratio * 100:.1f}%)" not in text):
+        if (f"Monitoring Coverage {coverage * 100:.1f}%" not in text
+                or f"Supported Presence {official_seconds(totals):.1f}s ({presence_ratio * 100:.1f}%)" not in text):
             raise ValueError("Report PDF presence ratio or coverage is incorrect")
     for item in report.get("evidence", []):
         name = item.get("path")

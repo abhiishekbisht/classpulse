@@ -14,12 +14,12 @@
     return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
   }
 
-  function fmtTime(iso) {
+  function fmtTime(iso, timeZone = "UTC") {
     if (!iso) return "—";
     if (iso === "Not attended") return "Not attended";
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso).slice(11, 16) || String(iso);
-    return d.toISOString().slice(11, 16);
+    return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(d);
   }
 
   function toneForStatus(status) {
@@ -61,7 +61,7 @@
     });
   }
 
-  function renderEvidenceGrid(container, items) {
+  function renderEvidenceGrid(container, items, timeZone) {
     container.replaceChildren();
     const list = Array.isArray(items) ? items : [];
     container.dataset.count = String(list.length || 1);
@@ -95,7 +95,7 @@
       const cap = el("figcaption");
       cap.appendChild(el("strong", "", item.label || "Evidence frame"));
       const metaParts = [];
-      if (item.time) metaParts.push(fmtTime(item.time));
+      if (item.time) metaParts.push(fmtTime(item.time, timeZone));
       if (item.teacher_confidence != null) metaParts.push(`Teacher ${Math.round(Number(item.teacher_confidence) * (Number(item.teacher_confidence) <= 1 ? 100 : 1))}%`);
       if (item.person_confidence != null) metaParts.push(`Person ${Math.round(Number(item.person_confidence) * (Number(item.person_confidence) <= 1 ? 100 : 1))}%`);
       cap.appendChild(el("span", "", metaParts.join(" · ") || "—"));
@@ -123,18 +123,20 @@
 
     // 4 key-figure tiles
     const strip = el("section", "cp-rpt__strip");
+    const lectureTime = (value) => fmtTime(value, r.timezone);
     const tiles = kind === "class-start"
       ? [
-          ["Scheduled start", fmtTime(r.scheduled_start), "From timetable", false],
-          ["Actual start", r.actual_start === "Not attended" ? "Not attended" : fmtTime(r.actual_start), "Confirmed role observation", true],
-          ["Minutes late", r.late_minutes != null ? `${r.late_minutes} min` : "—", "Backend-calculated delay", true],
+          ["Scheduled start", lectureTime(r.scheduled_start), r.timezone || "UTC", false],
+          ["Actual start", lectureTime(r.actual_start), "Confirmed role observation", true],
+          ["Minutes late", r.late_minutes != null ? `${r.late_minutes} min` : "—",
+            r.delay_beyond_grace_seconds == null ? "Backend-calculated delay" : `${r.delay_beyond_grace_seconds}s beyond grace`, true],
           ["Status", r.status || "PENDING", r.identity_verification_status || "UNVERIFIED_ROLE_INFERENCE_ONLY", true],
         ]
       : [
-          ["Scheduled end", fmtTime(r.scheduled_end), "From timetable", false],
-          ["Departure", fmtTime(r.departure_at), "Last supported observation", true],
+          ["Scheduled end", lectureTime(r.scheduled_end), r.timezone || "UTC", false],
+          ["Departure", lectureTime(r.departure_at), "Last supported observation", true],
           ["Final early end", r.left_early_minutes != null ? `${r.left_early_minutes} min` : "0 min", "After accounting for returns", true],
-          ["Return time", r.returned_at ? fmtTime(r.returned_at) : "Did not return", `Temp absence: ${r.temporary_absence_seconds || 0}s`, false],
+          ["Return time", r.returned_at ? lectureTime(r.returned_at) : "Did not return", `Temp absence: ${r.temporary_absence_seconds || 0}s`, false],
         ];
     tiles.forEach(([lbl, val, hint, accent]) => {
       const tile = el("div", `cp-rpt__tile${accent ? " cp-rpt__tile--accent" : ""}`);
@@ -152,7 +154,8 @@
     const bar = el("div", "cp-rpt__bar");
     const durS = kind === "class-start"
       ? (Number((r.policy_snapshot || {}).arrival_window_seconds) || 900)
-      : Math.max(1, r.scheduled_start && r.scheduled_end ? (new Date(r.scheduled_end) - new Date(r.scheduled_start)) / 1000 : 3300);
+      : Math.max(1, r.scheduled_duration_seconds ??
+        (r.scheduled_start && r.scheduled_end ? (new Date(r.scheduled_end) - new Date(r.scheduled_start)) / 1000 : 3300));
     renderTimelineBar(bar, r.canonical_timeline || [], durS);
     track.appendChild(bar);
     const legend = el("div", "cp-rpt__legend");
@@ -178,12 +181,19 @@
     const secDet = el("section", "cp-rpt__sec");
     secDet.appendChild(el("h3", "cp-rpt__h", "Class details"));
     const facts = el("dl", "cp-rpt__facts");
-    [
+    const details = [
       ["Date", fmtDate(r.date || r.scheduled_start)],
       ["Room", r.room_code || "—"],
       ["Period", r.subject || r.period || "—"],
       ["Scheduled Teacher (Timetable Only)", r.faculty_name || "—"],
-    ].forEach(([k, v]) => {
+      ...[
+        ["Presence", r.presence_seconds],
+        ["Confirmed absence", r.absence_seconds],
+        ["Uncertain", r.uncertain_seconds],
+        ["Missing footage", r.missing_footage_seconds],
+      ].filter(([, value]) => value != null).map(([label, value]) => [label, `${Number(value.toFixed(3))}s`]),
+    ];
+    details.forEach(([k, v]) => {
       const f = el("div", "cp-rpt__fact");
       f.appendChild(el("dt", "", k));
       f.appendChild(el("dd", "", v));
@@ -196,7 +206,7 @@
     const secEv = el("section", "cp-rpt__sec");
     secEv.appendChild(el("h3", "cp-rpt__h", "Evidence"));
     const evGrid = el("div", "cp-rpt__evidence");
-    renderEvidenceGrid(evGrid, r.evidence || []);
+    renderEvidenceGrid(evGrid, r.evidence || [], r.timezone);
     secEv.appendChild(evGrid);
     card.appendChild(secEv);
 

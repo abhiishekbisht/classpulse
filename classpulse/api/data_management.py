@@ -53,8 +53,10 @@ def post_create_backup(auth: AuthContext = Depends(require_super_admin)):
 
 
 @router.post("/storage/cleanup-temp")
-def post_cleanup_temp(dry_run: bool = True):
-    return cleanup_temp_files(dry_run=dry_run)
+def post_cleanup_temp(dry_run: bool = True, auth: AuthContext = Depends(require_super_admin)):
+    if not dry_run:
+        require_recent_auth(auth)
+    return cleanup_temp_files(dry_run=dry_run, actor_id=auth.user.admin_id)
 
 
 @router.post("/storage/selective-reset/preview")

@@ -19,6 +19,7 @@ import cv2
 from .progressive import PreviewChannel
 from .detectors import Frame
 from .calibration import CameraCalibration
+from .capacity import require_capacity
 from .presence import LivePresenceLedger, bind_observation
 from .pipeline_errors import PipelineFailure, failure_stage, log_failure, persist, public_error
 from .repositories import StudioRepository
@@ -185,6 +186,7 @@ class LiveFeedManager:
         self, identifier: str, *, stream_url: str | None = None, mode: str = "live",
         lecture_occurrence_id: str | None = None, scheduled_at: datetime | None = None,
     ) -> dict[str, Any]:
+        require_capacity()
         started = perf_counter()
         if stream_url:
             validated = validate_stream_url(stream_url)

@@ -168,6 +168,7 @@ def evaluate_class_start(
         "scheduled_start_at": scheduled_start.isoformat(),
         "scheduled_end_at": scheduled_end.isoformat(),
         "generated_at": generated_at.isoformat(),
+        "scheduled_duration_s": round(duration_s, 3),
         "policy_snapshot": pol,
         "already_present_at_start": bool(already_present_at_start),
         "first_observable_s": first_obs,

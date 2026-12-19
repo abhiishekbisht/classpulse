@@ -153,22 +153,25 @@ def test_actual_isolated_pg_dump_and_pg_restore_and_retention(tmp_path):
     if not shutil.which("pg_dump") or not shutil.which("pg_restore") or not shutil.which("createdb") or not shutil.which("dropdb"):
         pytest.skip("PostgreSQL CLI tools unavailable")
 
-    # 1. Create backup from classpulse_test
+    # Record the logical row counts before backup in the isolated database.
+    env, host, port, user, dbname = _db_env_and_url()
+    assert dbname == "classpulse_test"
+    verify_cmd = ["psql", "-h", host, "-p", port, "-U", user, "-d", dbname, "-tAc",
+                  "SELECT (SELECT count(*) FROM admin_users), (SELECT count(*) FROM analysis_sessions), "
+                  "(SELECT count(*) FROM lecture_occurrences), (SELECT count(*) FROM observations), "
+                  "(SELECT count(*) FROM analysis_outputs), (SELECT count(*) FROM exception_reports);"]
+    before = subprocess.run(verify_cmd, check=True, capture_output=True, text=True, env=env)
+
     bkp = create_backup(tmp_path, actor_id="restore_test")
     assert bkp["verified_readable"] is True
 
-    # 2. Restore into isolated classpulse_test database (never touching classpulse)
-    env, host, port, user, dbname = _db_env_and_url()
-    assert dbname == "classpulse_test"
+    with pytest.raises(ValueError, match="disposable database"):
+        verify_backup_restore(bkp["filename"], "classpulse", root=tmp_path)
     res = verify_backup_restore(bkp["filename"], dbname, root=tmp_path)
     assert res["target_db"] == dbname
     assert res["restored"] is True, res["stderr"]
-    # Verify admin_users and analysis_sessions tables exist in restored DB
-    chk = subprocess.run(
-        ["psql", "-h", host, "-p", port, "-U", user, "-d", dbname, "-tAc", "SELECT count(*) FROM admin_users;"],
-        check=True, capture_output=True, text=True, env=env,
-    )
-    assert int(chk.stdout.strip()) >= 0
+    after = subprocess.run(verify_cmd, check=True, capture_output=True, text=True, env=env)
+    assert after.stdout.strip() == before.stdout.strip()
 
     # 3. Verify retention_cleanup dry_run does not fail and returns accounting
     ret = retention_cleanup(observation_days=30, artifact_days=90, dry_run=True, root=tmp_path)

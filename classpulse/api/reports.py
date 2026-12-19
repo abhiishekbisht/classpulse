@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import re
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -14,6 +15,7 @@ from ..canonical_reports import DEFAULT_POLICY_SNAPSHOT, evaluate_class_start, e
 from ..core.config import ROOT
 from ..exception_reports import ExceptionReportRepository
 from ..lecture_history import LectureHistoryRepository
+from ..presence import interval_totals, official_seconds
 from ..report_completion import artifact_verified, output_folder
 from ..repositories import StudioRepository
 
@@ -185,6 +187,19 @@ def _parse_dt(val: str | None) -> datetime | None:
         return None
 
 
+def _report_clock(payload: dict) -> ZoneInfo:
+    try:
+        return ZoneInfo(payload.get("timezone") or "UTC")
+    except (TypeError, ValueError, ZoneInfoNotFoundError):
+        return ZoneInfo("UTC")
+
+
+def _report_date(timestamp: datetime | None, clock: ZoneInfo) -> str | None:
+    if timestamp is None:
+        return None
+    return timestamp.astimezone(clock).date().isoformat()
+
+
 def _attach_capture(report: dict, row: dict) -> dict:
     """Attach only validated frames close to the actual scheduled event."""
     session_id = report.get("session_id")
@@ -253,17 +268,33 @@ def _attach_capture(report: dict, row: dict) -> dict:
     return dict(report, evidence=evidence or report["evidence"])
 
 
+def _presence_fields(canonical: dict | None) -> dict:
+    if canonical is None:
+        return {}
+    totals = interval_totals(canonical["timeline"])
+    return {
+        "scheduled_duration_seconds": canonical.get("scheduled_duration_s"),
+        "presence_seconds": official_seconds(totals),
+        "direct_presence_seconds": totals["present"],
+        "inferred_presence_seconds": totals["inferred"],
+        "absence_seconds": totals["absent"],
+        "uncertain_seconds": totals["unknown"],
+        "missing_footage_seconds": totals["no_data"],
+    }
+
+
 def _format_class_start(r: dict) -> dict:
     payload = r.get("payload") or {}
     ev = r.get("evidence") or {}
-    sched = str(r.get("scheduled_start_at") or "")
-    date_tag = sched[:10].replace("-", "") if len(sched) >= 10 else "00000000"
+    clock = _report_clock(payload)
+    s_dt = _parse_dt(r.get("scheduled_start_at"))
+    e_dt = _parse_dt(r.get("scheduled_end_at"))
+    date = _report_date(s_dt, clock)
+    date_tag = date.replace("-", "") if date else "00000000"
     delay_sec = ev.get("delay_seconds") if ev.get("delay_seconds") is not None else payload.get("delay_seconds")
     late_min = round(float(delay_sec) / 60.0, 1) if delay_sec is not None else None
     is_unattended = r.get("violation_code") == "unattended_lecture"
     rep_id = f"CSR-{date_tag}-{r.get('room_code', 'ROOM')}-{str(r['id'])[:4]}"
-    s_dt = _parse_dt(r.get("scheduled_start_at"))
-    e_dt = _parse_dt(r.get("scheduled_end_at"))
     g_dt = _parse_dt(r.get("confirmed_at") or r.get("updated_at") or r.get("created_at")) or s_dt
     timeline = payload.get("timeline") or []
     canonical = payload.get("canonical_evaluation")
@@ -292,11 +323,11 @@ def _format_class_start(r: dict) -> dict:
         "scheduled_teacher": r.get("assigned_faculty"),
         "faculty_name": r.get("assigned_faculty"),
         "identity_verification_status": "UNVERIFIED_ROLE_INFERENCE_ONLY",
-        "date": sched[:10] if len(sched) >= 10 else None,
-        "timezone": payload.get("timezone") or "UTC",
+        "date": date,
+        "timezone": clock.key,
         "scheduled_start": r.get("scheduled_start_at"),
         "scheduled_end": r.get("scheduled_end_at"),
-        "actual_start": canonical["estimated_arrival_at"] if canonical and canonical["estimated_arrival_at"] else
+        "actual_start": canonical["estimated_arrival_at"] if canonical else
                         ("Not attended" if is_unattended and not r.get("return_at") else r.get("observed_at")),
         "late_minutes": None if is_unattended else late_min,
         "status": (canonical["status"] if canonical else None) or payload.get("status") or ("Not attended" if is_unattended else "Late start"),
@@ -306,6 +337,7 @@ def _format_class_start(r: dict) -> dict:
         "delay_beyond_grace_seconds": canonical["delay_beyond_grace_s"] if canonical else None,
         "window_durations": canonical["window_durations"] if canonical else None,
         "canonical_timeline": canonical["timeline"] if canonical else timeline,
+        **_presence_fields(canonical),
         "confirmed_at": r.get("confirmed_at"),
         "generated_at": canonical["generated_at"] if canonical else r.get("updated_at") or r.get("created_at"),
         "superseded_status": payload.get("superseded_status"),
@@ -320,11 +352,12 @@ def _format_class_start(r: dict) -> dict:
 def _format_early_end(r: dict) -> dict:
     payload = r.get("payload") or {}
     ev = r.get("evidence") or {}
-    sched = str(r.get("scheduled_end_at") or "")
-    date_tag = sched[:10].replace("-", "") if len(sched) >= 10 else "00000000"
-    rep_id = f"EER-{date_tag}-{r.get('room_code', 'ROOM')}-{str(r['id'])[:4]}"
+    clock = _report_clock(payload)
     s_dt = _parse_dt(r.get("scheduled_start_at"))
     e_dt = _parse_dt(r.get("scheduled_end_at"))
+    end_date = _report_date(e_dt, clock)
+    date_tag = end_date.replace("-", "") if end_date else "00000000"
+    rep_id = f"EER-{date_tag}-{r.get('room_code', 'ROOM')}-{str(r['id'])[:4]}"
     g_dt = _parse_dt(r.get("confirmed_at") or r.get("updated_at") or r.get("created_at")) or e_dt
     timeline = payload.get("timeline") or []
     canonical = payload.get("canonical_evaluation")
@@ -358,8 +391,8 @@ def _format_early_end(r: dict) -> dict:
         "scheduled_teacher": r.get("assigned_faculty"),
         "faculty_name": r.get("assigned_faculty"),
         "identity_verification_status": "UNVERIFIED_ROLE_INFERENCE_ONLY",
-        "date": str(r.get("scheduled_start_at") or sched)[:10] or None,
-        "timezone": payload.get("timezone") or "UTC",
+        "date": _report_date(s_dt, clock) or end_date,
+        "timezone": clock.key,
         "scheduled_start": r.get("scheduled_start_at"),
         "scheduled_end": r.get("scheduled_end_at"),
         "departure_at": r.get("observed_at"),
@@ -371,8 +404,10 @@ def _format_early_end(r: dict) -> dict:
         "policy_snapshot": (canonical["policy_snapshot"] if canonical else None) or payload.get("policy_snapshot") or DEFAULT_POLICY_SNAPSHOT,
         "temporary_absences": canonical["temporary_absences"] if canonical else [],
         "temporary_absence_seconds": canonical["temporary_absence_seconds"] if canonical else 0.0,
+        "final_early_departure_seconds": canonical["final_early_departure_s"] if canonical else None,
         "durations": canonical["durations"] if canonical else None,
         "canonical_timeline": canonical["timeline"] if canonical else timeline,
+        **_presence_fields(canonical),
         "confirmed_at": r.get("confirmed_at"),
         "generated_at": canonical["generated_at"] if canonical else r.get("updated_at") or r.get("created_at"),
         "evidence": ev_items,

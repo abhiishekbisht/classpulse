@@ -33,3 +33,11 @@
 - Responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, Content-Security-Policy, and `Cache-Control: no-store` on `/api/*`.
 - Set `CLASSPULSE_ENV=production` to disable `/docs`, `/redoc`, and `/openapi.json`.
 - Authentication events, MFA actions, deletions, report reviews, and admin account changes are recorded in `security_audit_logs`.
+
+## Stabilization verification
+
+- Restrict the network-facing host to the configured HTTPS origin. Uploads and browser WebSocket connections validate the incoming Origin and Host. Unauthenticated media, evidence, report and monitor requests are covered by regression tests. The loopback test fixture exercises authentication, TOTP setup and replay, CSRF, session expiration and revocation, and super-admin role boundaries.
+- Static responses use resolved path containment. Validated evidence remains bound to its session and checksum. Database and model health failures return a stable public message. Logs identify the failing stage and exception type.
+- Storage mutations require the super-admin role, CSRF, and recent authentication. The Storage UI handles a newly requested MFA or recovery code. The database restore helper requires a disposable `_test` target, checks the packaged checksum, and performs an atomic restore. Storage cleanup and retention tests use disposable fixtures.
+- The multipart parser and PDF reader were updated after reviewing upstream published advisories. The pinned versions are `python-multipart 0.0.35` and `pypdf 7.4.1`. Local dependency resolution passed `pip check`. This review covered the changed parser surfaces and test environment. A comprehensive deployment dependency audit and actual institutional TLS, proxy and firewall checks remain open. [Multipart advisory](https://github.com/Kludex/python-multipart/security/advisories/GHSA-qj86-fwff-p8c8) · [PDF advisory](https://github.com/py-pdf/pypdf/security/advisories/GHSA-rv89-cpj4-746j)
+- Operational users are trusted installation-wide administrators. The role model has no per-classroom or per-department isolation. Approve the pilot for that trust boundary, or implement scoped authorization before granting department-limited accounts.

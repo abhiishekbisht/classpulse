@@ -23,6 +23,7 @@ from .api.pages import router as pages_router
 from .api.reports import router as reports_router
 from .api.timetable import router as timetable_router
 from .auth import AuthContext, is_demo_mode_enabled, require_admin, resolve_auth_context
+from .capacity import CapacityUnavailable, admission_status, require_capacity
 from .core.config import (
     ALLOWED_HOSTS,
     APP_NAME,
@@ -35,6 +36,7 @@ from .core.config import (
     MAX_RECORDING_BYTES,
     MIN_FREE_BYTES,
     PRODUCTION_MODE,
+    PUBLIC_ORIGIN,
     ROOT,
     SESSION_COOKIE_NAME,
 )
@@ -44,6 +46,7 @@ from .detection_store import DetectionStore
 from .frame_folder import import_frame_folder
 from .live_feed import LiveFeedManager
 from .monitor import Monitor
+from .pipeline_errors import log_failure
 from .punctuality import LecturePunctualityEngine, ScheduledLectureMonitor
 from .recording_video import fingerprint
 from .recordings import EXTENSIONS, RecordingCatalog, RecordingError, UploadCoordinator
@@ -84,7 +87,8 @@ def _model_health():
                 "sampling_fps": profile.sampling_fps,
                 "allow_track_recovery": tracking.allow_track_recovery}
     except Exception as exc:
-        return {"status": "degraded", "issues": [str(exc)], "profile": "hybrid_g3"}
+        log_failure("health", "model_configuration", exc)
+        return {"status": "degraded", "issues": ["Model configuration is unavailable."], "profile": "hybrid_g3"}
 
 
 def _verify_demo_loopback_bind() -> None:
@@ -177,20 +181,25 @@ async def security_headers_middleware(request: Request, call_next):
     return response
 
 
-def _allowed_upload_origin(request: Request) -> bool:
-    origin = request.headers.get("origin")
+def _allowed_browser_origin(origin: str | None, host: str | None) -> bool:
     if not origin:
         return True
-    parsed = urlparse(origin)
-    if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+    if PUBLIC_ORIGIN and origin == PUBLIC_ORIGIN:
+        return urlparse(PUBLIC_ORIGIN).netloc == host
+    if PRODUCTION_MODE or not host:
         return False
-    return not request.headers.get("host") or parsed.netloc == request.headers.get("host")
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return False
+    return (parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+            and origin == f"http://{host}" and not parsed.username and not parsed.password)
 
 
 @app.middleware("http")
 async def upload_content_length_limit(request: Request, call_next):
     if request.url.path == "/api/recordings/upload" and request.method == "POST":
-        if not _allowed_upload_origin(request):
+        if not _allowed_browser_origin(request.headers.get("origin"), request.headers.get("host")):
             return JSONResponse({"detail": "Upload origin is not permitted"}, status_code=403)
         try:
             length = int(request.headers.get("content-length", ""))
@@ -287,7 +296,7 @@ def recording_details(recording_id: str, _auth: AuthContext = Depends(require_ad
 
 @app.post("/api/recordings/upload")
 async def upload_recording(request: Request, file: UploadFile = File(...), _auth: AuthContext = Depends(require_admin)):
-    if not _allowed_upload_origin(request):
+    if not _allowed_browser_origin(request.headers.get("origin"), request.headers.get("host")):
         raise HTTPException(403, "Upload origin is not permitted")
     name = file.filename or ""
     if not name or name != Path(name).name or "\\" in name or any(ord(c) < 32 for c in name):
@@ -446,6 +455,7 @@ def start_monitor(request: StartRequest, _auth: AuthContext = Depends(require_ad
         with webcam_lock:
             if webcam.active or live_feed.active:
                 raise RuntimeError("Stop webcam or live feed detection before analyzing an uploaded video.")
+            require_capacity()
             session_id = monitor.start(
                 source=request.recording_id,
                 device=request.device,
@@ -457,6 +467,8 @@ def start_monitor(request: StartRequest, _auth: AuthContext = Depends(require_ad
                 recording_offset_seconds=request.recording_offset_seconds,
             )
         return {"session_id": session_id, "model_profile": DEFAULT_RECORDED_PROFILE}
+    except CapacityUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, KeyError, OSError) as exc:
@@ -476,6 +488,10 @@ def start_webcam(request: WebcamStartRequest, _auth: AuthContext = Depends(requi
     with webcam_lock:
         if webcam.active or live_feed.active or (monitor.worker and monitor.worker.is_alive()):
             raise HTTPException(409, "Another inference session is running.")
+        try:
+            require_capacity()
+        except CapacityUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
         identifier = uuid.uuid4().hex
         lecture_context = None
         classroom_id = None
@@ -638,7 +654,7 @@ def start_live_feed(request: LiveFeedStartRequest, _auth: AuthContext = Depends(
             raise HTTPException(422, str(exc)) from exc
         except ConnectionError as exc:
             raise HTTPException(502, public_error(exc)) from exc
-        except PipelineFailure as exc:
+        except (PipelineFailure, CapacityUnavailable) as exc:
             raise HTTPException(503, public_error(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -740,16 +756,16 @@ def system_info(_auth: AuthContext = Depends(require_admin)):
     return {
         "git_commit": git_commit,
         "env": os.getenv("CLASSPULSE_ENV", "development"),
-        "database": os.getenv("CLASSPULSE_DB_NAME", "classpulse"),
-        "artifacts_dir": str((ROOT / "private-data" / "outputs").resolve()),
+        "database": "PostgreSQL",
         "model_profile": profile.identifier,
         "role_mode": role.mode,
         "operations": {
             "configured_cameras": configured or 0, "camera_connection_state": camera["connection_state"],
             "monitoring_session_id": camera["session_id"], "scheduled_occurrence_id": scheduled_monitor.active_occurrence_id,
             "upcoming_24h": upcoming or 0, "free_bytes": disk.free, "upload_min_free_bytes": MIN_FREE_BYTES,
+            "monitoring_capacity": admission_status(),
         },
-        "e02_model": {"version": spec.version, "sha256": spec.sha256, "checkpoint": str(spec.checkpoint)},
+        "e02_model": {"version": spec.version, "sha256": spec.sha256},
         "inference": {
             "imgsz": profile.image_size,
             "sampling_fps": profile.sampling_fps,
@@ -936,6 +952,9 @@ async def progressive_stream(identifier: str, request: Request, _auth: AuthConte
 async def progressive_websocket(identifier: str, websocket: WebSocket):
     import asyncio
     import time
+    if not _allowed_browser_origin(websocket.headers.get("origin"), websocket.headers.get("host")):
+        await websocket.close(code=4403)
+        return
     session_cookie = websocket.cookies.get(SESSION_COOKIE_NAME)
     try:
         ctx = resolve_auth_context(websocket, session_cookie)
@@ -1117,7 +1136,14 @@ def report_evidence(identifier: str, filename: str, _auth: AuthContext = Depends
 def evidence_frame_file(session_id: str, filename: str, _auth: AuthContext = Depends(require_admin)):
     if not re.fullmatch(r"[A-Za-z0-9._-]+\.jpg", filename) or not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
         raise HTTPException(404, "Evidence not found")
-    ev_path = Path("data") / "evidence" / session_id / filename
-    if not ev_path.is_file() or ev_path.is_symlink() or ev_path.parent.is_symlink():
+    try:
+        uuid.UUID(session_id)
+    except ValueError:
+        pass
+    else:
+        if StudioRepository().analysis_snapshot(session_id):
+            return report_evidence(session_id, filename, _auth)
+    ev_path = ROOT / "data" / "evidence" / session_id / filename
+    if ev_path.resolve() != ev_path or not ev_path.is_file():
         return report_evidence(session_id, filename, _auth)
     return FileResponse(ev_path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})

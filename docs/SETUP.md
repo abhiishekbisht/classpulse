@@ -59,3 +59,7 @@ CLASSPULSE_ENV=test CLASSPULSE_DB_NAME=classpulse_test CLASSPULSE_DEV_HTTP_COOKI
 
 - Set `CLASSPULSE_CLOSED_DATES` to the institution's published local closure dates in `YYYY-MM-DD` format, separated by commas. Scheduled monitoring skips those dates. To revise a recurring slot, create the same classroom, weekday, time window, and timezone with **Effective from** set to the new revision date. Earlier occurrences remain attached to their original revision. A materialized occurrence can be changed separately through the audited assignment endpoint.
 - `CLASSPULSE_AUTO_RETENTION=preview` runs an audited retention forecast during an idle scheduler tick, at most once per UTC day. `apply` enables actual cleanup under the same safeguards. An empty setting disables automatic maintenance. Set `CLASSPULSE_RETENTION_OBSERVATION_DAYS` and `CLASSPULSE_RETENTION_TEMP_DAYS` to the approved periods before enabling it. Published reports, evidence, and benchmark artifacts are preserved.
+
+## Isolated institutional deployment
+
+Follow [INSTITUTIONAL_PILOT_GUIDE.md](INSTITUTIONAL_PILOT_GUIDE.md) for HTTPS proxy termination, camera-network onboarding, capacity gates, and approved staff access. Set production settings in the environment or the private project `.env` before process startup. The reverse proxy must forward the original Host matching `CLASSPULSE_PUBLIC_ORIGIN`. See [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md) for backup and restore verification.

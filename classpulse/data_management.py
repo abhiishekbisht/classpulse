@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import threading
@@ -198,6 +199,8 @@ def create_backup(root: Path = ROOT, *, actor_id: str | None = None) -> dict[str
 
 def verify_backup_restore(filename: str, target_db: str, root: Path = ROOT) -> dict[str, Any]:
     """Verify backup checksum and restore into an isolated target database."""
+    if not re.fullmatch(r"[a-zA-Z0-9_]+_test", target_db):
+        raise ValueError("Restore verification requires a disposable database whose name ends with _test.")
     if "/" in filename or "\\" in filename or ".." in filename:
         raise ValueError("Invalid backup filename.")
     bdir = _backups_dir(root)
@@ -218,12 +221,13 @@ def verify_backup_restore(filename: str, target_db: str, root: Path = ROOT) -> d
     if not pg_restore:
         raise RuntimeError("pg_restore binary not found.")
     env, host, port, user, _dbname = _db_env_and_url()
-    cmd = [pg_restore, "--clean", "--if-exists", "--no-owner", "--no-privileges", "-h", host, "-p", port, "-U", user, "-d", target_db, str(dump_path)]
+    cmd = [pg_restore, "--single-transaction", "--clean", "--if-exists", "--no-owner", "--no-privileges",
+           "-h", host, "-p", port, "-U", user, "-d", target_db, str(dump_path)]
     res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
     return {"restored": res.returncode == 0, "target_db": target_db, "stderr": res.stderr.strip()[:500]}
 
 
-def cleanup_temp_files(root: Path = ROOT, *, dry_run: bool = True) -> dict[str, Any]:
+def cleanup_temp_files(root: Path = ROOT, *, dry_run: bool = True, actor_id: str | None = None) -> dict[str, Any]:
     tmp_dir = root / "private-data" / "runtime" / "tmp"
     files = [f for f in tmp_dir.rglob("*") if f.is_file()] if tmp_dir.exists() else []
     reclaimable = sum(f.stat().st_size for f in files)
@@ -235,6 +239,10 @@ def cleanup_temp_files(root: Path = ROOT, *, dry_run: bool = True) -> dict[str, 
                 removed += 1
             except OSError:
                 pass
+        if actor_id is not None:
+            from .auth import record_audit
+            record_audit("temporary_files_cleaned", "success", actor_admin_id=actor_id,
+                         resource_type="storage", detail={"removed": removed})
     return {"dry_run": dry_run, "files_affected": len(files), "removed": removed, "reclaimable_bytes": reclaimable}
 
 
@@ -245,7 +253,8 @@ def preview_selective_reset(scopes: list[str], root: Path = ROOT) -> dict[str, A
         raise ValueError(f"Unsupported reset scope(s): {sorted(invalid)}")
     engine = get_engine()
     with Session(engine) as db:
-        running = int(db.scalar(select(func.count(AnalysisSession.id)).where(AnalysisSession.lifecycle_status == "RUNNING")) or 0)
+        running = int(db.scalar(select(func.count(AnalysisSession.id)).where(
+            AnalysisSession.lifecycle_status.in_(("RUNNING", "FINALIZING")))) or 0)
         counts: dict[str, int] = {}
         if "observations" in selected or "completed_sessions" in selected:
             counts["observations"] = int(db.scalar(select(func.count(Observation.id))) or 0)
@@ -281,7 +290,7 @@ def execute_selective_reset(scopes: list[str], *, actor_id: str | None = None, r
     try:
         prev = preview_selective_reset(scopes, root=root)
         if prev["blocked"]:
-            raise RuntimeError("Cannot execute reset while analysis or monitoring sessions are RUNNING.")
+            raise RuntimeError("Cannot execute reset while an analysis or report is in progress.")
         selected = set(prev["scopes"])
         engine = get_engine()
         deleted_rows: dict[str, int] = {}
@@ -321,9 +330,10 @@ def execute_factory_reset(confirmation: str, *, actor_id: str | None = None, roo
     try:
         engine = get_engine()
         with Session(engine) as db:
-            running = int(db.scalar(select(func.count(AnalysisSession.id)).where(AnalysisSession.lifecycle_status == "RUNNING")) or 0)
+            running = int(db.scalar(select(func.count(AnalysisSession.id)).where(
+                AnalysisSession.lifecycle_status.in_(("RUNNING", "FINALIZING")))) or 0)
             if running > 0:
-                raise RuntimeError("Cannot run factory reset while sessions are RUNNING.")
+                raise RuntimeError("Cannot run factory reset while an analysis or report is in progress.")
         backup = create_backup(root, actor_id=actor_id)
         deleted_rows: dict[str, int] = {}
         with Session(engine) as db, db.begin():

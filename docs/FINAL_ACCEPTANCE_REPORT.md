@@ -53,3 +53,13 @@ This is a verified local implementation checkpoint. Institutional deployment sti
 A new 65.86-second wall-clock test used the existing authorized clip, Apple M2, MediaMTX, and FFmpeg on loopback. The current runtime analyzed 254 observations over 63.93 seconds of session time. Both models used MPS. Effective inference reached 4.02 FPS, with 3.86 observations per wall second across the whole test. Peak Python RSS was 567.42 MiB. The publisher was deliberately stopped and restarted. The feed reconnected after four attempts, preserved valid samples on both sides, and recorded 9.99 seconds of No Data, including one contiguous 8.22-second gap. Coverage was 84.37%. JSON, CSV, and PDF were published after validation. Data and logs are in `private-data/audits/final_readiness/live_reconnect.json`.
 
 This complements the previously recorded 30-minute acceptance. The current batch did not repeat the 35-recording benchmark or measure simultaneous camera throughput.
+
+## Stabilization on the Apple M2
+
+The stabilization batch reached 0 Pyright errors and 0 warnings from 108 errors under the same configuration. The isolated live suite passed 280 tests and 10 subtests. Example C reconciled 2,460 s presence and 840 s absence with 420 s arrival delay, 120 s beyond grace, 420 s temporary absence and 0 s final early departure. A and B kept their previous totals. Chrome rendered the persisted scheduled report in the lecture timezone on all four viewport sizes. Example C's two PDF exports were generated and validated, and the Early End PDF and report card were visually inspected.
+
+The CPU and MPS runs of the same short clip agreed on all canonical state totals and generated valid artifacts. The 15-minute live attempt stopped at 211.13 wall seconds under the host swap guard after saving 1,022 observations. A validated report published after the stop. The existing verified detection and reconnect baselines were retained.
+
+The production code validates a configured HTTPS origin for uploads and browser WebSockets, requires recent authentication for temporary-file deletion, and refuses unisolated restore targets. The default inference cap is one. The production process, databases, historical exports, sources, and model weights were preserved.
+
+See the [release gates](RELEASE_ACCEPTANCE_CHECKLIST.md), [same-clip benchmarks](PERFORMANCE_BENCHMARK.md), [live capacity results](MULTI_CAMERA_CAPACITY.md), and [recovery procedures](DISASTER_RECOVERY.md). Persistent logs and isolated browser/PDF evidence are under `private-data/audits/stabilization/`.

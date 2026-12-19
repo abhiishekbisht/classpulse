@@ -81,7 +81,7 @@ def reports_page(request: Request, item_id: str | None = None):
 def static_asset(asset_path: str):
     static_root = (_PKG_DIR / "static").resolve()
     target = (static_root / asset_path).resolve()
-    if not str(target).startswith(str(static_root)) or not target.is_file():
+    if not target.is_relative_to(static_root) or not target.is_file():
         raise HTTPException(404, "Static asset not found")
     media_type, _ = mimetypes.guess_type(str(target))
     if target.suffix == ".js":

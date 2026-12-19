@@ -4,7 +4,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 import os
 import sys
-from pathlib import Path
 from typing import Iterator
 from urllib.parse import quote_plus
 
@@ -12,22 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def _load_env() -> None:
-    path = ROOT / ".env"
-    if not path.is_file():
-        return
-    for raw in path.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
-
-
-_load_env()
+from .core.config import ROOT
 
 
 def database_url() -> str:
@@ -90,6 +74,7 @@ def session_scope() -> Iterator[Session]:
 
 
 def db_error(exc: Exception) -> str:
-    return ("Cannot connect to the ClassPulse PostgreSQL database. Start the local PostgreSQL service, "
-            "verify the classpulse database and classpulse_app role, and check DATABASE_URL in .env. "
-            f"Details: {exc}")
+    from .pipeline_errors import log_failure
+
+    log_failure("system", "database_request", exc)
+    return "PostgreSQL is unavailable. Check the configured database service and local application log."

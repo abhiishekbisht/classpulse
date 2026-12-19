@@ -3,12 +3,27 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 from typing import TypedDict
+from urllib.parse import urlparse
 
 APP_NAME = "ClassPulse"
 APP_VERSION = "1.0.0"
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_env() -> None:
+    path = ROOT / ".env"
+    if path.is_file():
+        for raw in path.read_text().splitlines():
+            line = raw.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+
+_load_env()
 
 DEFAULT_PROFILE = "hybrid_g"
 DEFAULT_RECORDED_PROFILE = "hybrid_g3"
@@ -19,10 +34,27 @@ MAX_RECORDING_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MAX_BYTES", str(2 * 
 MIN_FREE_BYTES = int(os.environ.get("CLASSPULSE_UPLOAD_MIN_FREE_BYTES", str(10 * 1024**3)))
 MAX_CONCURRENT_UPLOADS = int(os.environ.get("CLASSPULSE_MAX_CONCURRENT_UPLOADS", "2"))
 
-ALLOWED_HOSTS = ["127.0.0.1", "localhost", "[::1]", "testserver"]
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
-
 PRODUCTION_MODE = os.environ.get("CLASSPULSE_ENV", "development").lower() == "production"
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "[::1]"]
+if not PRODUCTION_MODE:
+    ALLOWED_HOSTS.append("testserver")
+
+
+def validate_public_origin(value: str) -> str:
+    if not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]+)?", value):
+        raise ValueError("CLASSPULSE_PUBLIC_ORIGIN must be a lowercase HTTPS origin with no path.")
+    parsed = urlparse(value)
+    if not parsed.hostname or parsed.port == 0:
+        raise ValueError("CLASSPULSE_PUBLIC_ORIGIN must be a lowercase HTTPS origin with no path.")
+    return value
+
+
+PUBLIC_ORIGIN = os.environ.get("CLASSPULSE_PUBLIC_ORIGIN", "").strip()
+if PUBLIC_ORIGIN:
+    validate_public_origin(PUBLIC_ORIGIN)
+    ALLOWED_HOSTS.append(urlparse(PUBLIC_ORIGIN).netloc.split(":", 1)[0])
+
 DEMO_MODE = os.environ.get("CLASSPULSE_DEMO_MODE", "0").strip() == "1" and not PRODUCTION_MODE
 DEV_HTTP_COOKIES = not PRODUCTION_MODE and os.environ.get("CLASSPULSE_DEV_HTTP_COOKIES", "1") == "1"
 SESSION_COOKIE_NAME = "classpulse_session"

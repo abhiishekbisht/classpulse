@@ -166,8 +166,8 @@ function render() {
             </div>
             <div class="rpt-card__meta">
               <div><span class="rpt-card__label">Faculty (Timetable)</span><span class="rpt-card__val">${escapeHtml(r.faculty_name || "—")}</span></div>
-              <div><span class="rpt-card__label">Scheduled Start</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.scheduled_start))}</span></div>
-              <div><span class="rpt-card__label">Actual Start</span><span class="rpt-card__val num">${r.actual_start === "Not attended" ? "Not attended" : escapeHtml(formatDateTime(r.actual_start))}</span></div>
+              <div><span class="rpt-card__label">Scheduled Start</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.scheduled_start, r.timezone))}</span></div>
+              <div><span class="rpt-card__label">Actual Start</span><span class="rpt-card__val num">${r.actual_start === "Not attended" ? "Not attended" : escapeHtml(formatDateTime(r.actual_start, r.timezone))}</span></div>
               <div><span class="rpt-card__label">Delay</span><span class="rpt-card__val num">${r.late_minutes !== null && r.late_minutes !== undefined ? `${r.late_minutes} min` : "—"}</span></div>
             </div>
             ${r.evidence_frame_url ? `<img class="rpt-card__thumb" src="${escapeHtml(r.evidence_frame_url)}" alt="Evidence frame" />` : ""}
@@ -212,10 +212,10 @@ function render() {
             </div>
             <div class="rpt-card__meta">
               <div><span class="rpt-card__label">Faculty (Timetable)</span><span class="rpt-card__val">${escapeHtml(r.faculty_name || "—")}</span></div>
-              <div><span class="rpt-card__label">Scheduled End</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.scheduled_end))}</span></div>
-              <div><span class="rpt-card__label">Departure Time</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.departure_at))}</span></div>
+              <div><span class="rpt-card__label">Scheduled End</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.scheduled_end, r.timezone))}</span></div>
+              <div><span class="rpt-card__label">Departure Time</span><span class="rpt-card__val num">${escapeHtml(formatDateTime(r.departure_at, r.timezone))}</span></div>
               <div><span class="rpt-card__label">Left Early</span><span class="rpt-card__val num">${r.left_early_minutes !== null && r.left_early_minutes !== undefined ? `${r.left_early_minutes} min` : "—"}</span></div>
-              <div><span class="rpt-card__label">Returned At</span><span class="rpt-card__val num">${r.returned_at ? escapeHtml(formatDateTime(r.returned_at)) : "Did not return"}</span></div>
+              <div><span class="rpt-card__label">Returned At</span><span class="rpt-card__val num">${r.returned_at ? escapeHtml(formatDateTime(r.returned_at, r.timezone)) : "Did not return"}</span></div>
             </div>
             ${r.evidence_frame_url ? `<img class="rpt-card__thumb" src="${escapeHtml(r.evidence_frame_url)}" alt="Evidence frame" />` : ""}
             <div class="rpt-card__foot">

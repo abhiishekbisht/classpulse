@@ -1,5 +1,8 @@
 """Production entry-point checks for scheduled reports and camera isolation."""
+import csv
 from datetime import datetime, timedelta, timezone
+import io
+import json
 from pathlib import Path
 import shutil
 from threading import Event
@@ -7,6 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from pypdf import PdfReader
 
 from classpulse.canonical_reports import evaluate_class_start, evaluate_early_end
 from classpulse.classroom_timetable import ClassroomRepository, TimetableRepository
@@ -16,6 +20,7 @@ from classpulse.punctuality import LecturePunctualityEngine, ScheduledLectureMon
 from classpulse.repositories import StudioRepository
 from classpulse.webcam import WebcamInferenceManager
 from tests.test_live_feed_phase34 import _FakeCapture, _FakePersonDetector, _FakeTeacherDetector
+from tests.auth_test_helper import clear_auth_overrides, make_authenticated_client
 
 
 @pytest.fixture
@@ -95,6 +100,64 @@ def test_missing_window_and_uncertain_tail_cannot_be_final_absence():
     assert result["status"] == "UNCERTAIN"
     assert result["lifecycle"] == "PROVISIONAL"
     assert result["final_early_departure_s"] == 0.
+
+
+def test_late_arrival_and_temporary_absence_reconcile_in_all_exports(classroom, tmp_path):
+    from classpulse.server import app
+
+    room = classroom()
+    oid, sid = occurrence(room, "09:00", "09:55")["id"], str(uuid4())
+    StudioRepository().create_analysis(sid, None, classroom_id=room, lecture_occurrence_id=oid)
+    intervals = [
+        {"start": 0., "end": 420., "state": "absent"},
+        {"start": 420., "end": 2460., "state": "present"},
+        {"start": 2460., "end": 2880., "state": "absent"},
+        {"start": 2880., "end": 3300., "state": "present"},
+    ]
+    ledger = {"intervals": intervals, "arrival_at": 420., "arrival_confirmed_at": 430.,
+              "departures": [{"at": 2460., "confirmed_at": 2580., "return_at": 2880.}]}
+    result = LecturePunctualityEngine().sync_presence(oid, sid, ledger, 3300, final=True)
+    assert result["present_seconds"] == 2460. and result["absent_seconds"] == 840.
+    assert result["final_departure_at"] is None
+    rows = {row["report_type"]: row for row in ExceptionReportRepository().list_reports()
+            if row["lecture_occurrence_id"] == oid}
+    client = make_authenticated_client(app)
+    try:
+        totals = {"scheduled_duration_seconds": 3300., "presence_seconds": 2460., "absence_seconds": 840.}
+        for route, title, metrics, labels in (
+            ("class-start", "Class Start Report",
+             {"arrival_delay_seconds": 420., "delay_beyond_grace_seconds": 120.},
+             {"Arrival delay": 420., "Delay beyond grace": 120.}),
+            ("early-end", "Early End Report",
+             {"temporary_absence_seconds": 420., "final_early_departure_seconds": 0.},
+             {"Temporary absence": 420., "Final early departure": 0.}),
+        ):
+            url = f"/api/reports/{route}/{rows[title]['id']}"
+            detail = client.get(url)
+            assert detail.status_code == 200
+            report = detail.json()
+            assert report["canonical_timeline"] == intervals
+            assert report["timezone"] == "Asia/Kolkata"
+            assert report["identity_verification_status"] == "UNVERIFIED_ROLE_INFERENCE_ONLY"
+            assert client.get(f"{url}/export?format=json").json() == report
+            csv_response = client.get(f"{url}/export?format=csv")
+            assert csv_response.status_code == 200
+            record = next(csv.DictReader(io.StringIO(csv_response.text)))
+            assert json.loads(record["canonical_timeline"]) == intervals
+            assert json.loads(record["policy_snapshot"]) == report["policy_snapshot"]
+            assert record["timezone"] == report["timezone"]
+            for key, value in (totals | metrics).items():
+                assert report[key] == float(record[key]) == value
+            assert record["departure_at" if route == "class-start" else "actual_start"] == ""
+            pdf = client.get(f"{url}/export?format=pdf")
+            assert pdf.status_code == 200
+            pdf_path = tmp_path / f"scenario-c-{route}.pdf"
+            pdf_path.write_bytes(pdf.content)
+            pdf_text = " ".join(" ".join(page.extract_text() for page in PdfReader(pdf_path).pages).split())
+            for label, value in ({"Presence": 2460., "Confirmed absence": 840.} | labels).items():
+                assert f"{label} (seconds): {value}" in pdf_text
+    finally:
+        clear_auth_overrides(app)
 
 
 def test_scheduler_skips_camera_less_room_and_transitions_in_same_tick(classroom):

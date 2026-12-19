@@ -76,3 +76,5 @@ The unchanged `pyrightconfig.json` includes `classpulse`, `tests`, `scripts`, `m
 | Assignment, operator, optional operand, and return contract | 4 |
 
 The baseline grouped by source directory was 75 test fixture diagnostics, 18 ML and research diagnostics, 9 application diagnostics, and 6 launcher diagnostics. Fixes narrowed nullable values before use, declared stable result shapes, used SQLAlchemy’s cursor result for deletion counts, and corrected PostgreSQL identifier composition and argument handling in the evaluation launcher. The existing model and inference settings were preserved. **149 targeted tests and 3 subtests passed** against the isolated test database.
+
+The stabilization integration ran Pyright over 133 files using the unchanged configuration. It reported **0 errors, 0 warnings**. Compilation, JavaScript module syntax checks and `git diff --check` passed. The live RTSP regression retained two upstream TestClient deprecation warnings.

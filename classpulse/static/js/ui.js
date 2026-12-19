@@ -26,7 +26,7 @@ export function formatTime(iso, timeZone) {
   }
 }
 
-export function formatDateTime(iso) {
+export function formatDateTime(iso, timeZone) {
   if (!iso) return "—";
   try {
     return new Date(iso).toLocaleString([], {
@@ -34,6 +34,7 @@ export function formatDateTime(iso) {
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      timeZone,
     });
   } catch {
     return String(iso);

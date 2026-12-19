@@ -264,3 +264,29 @@ class SecurityAuthTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_reverse_proxy_origin_is_exact(monkeypatch):
+    from classpulse.core.config import validate_public_origin
+    from classpulse.server import _allowed_browser_origin
+
+    assert validate_public_origin('https://pilot.example.test') == 'https://pilot.example.test'
+    monkeypatch.setattr(server, 'PUBLIC_ORIGIN', 'https://pilot.example.test')
+    monkeypatch.setattr(server, 'PRODUCTION_MODE', True)
+    assert _allowed_browser_origin('https://pilot.example.test', 'pilot.example.test')
+    assert not _allowed_browser_origin('https://other.example.test', 'pilot.example.test')
+    assert not _allowed_browser_origin('https://pilot.example.test', 'localhost')
+    assert not _allowed_browser_origin('http://localhost', 'localhost')
+
+
+def test_maintenance_pauses_admission_before_new_session(monkeypatch, tmp_path):
+    from classpulse.capacity import admission_status, CapacityUnavailable
+    from classpulse.live_feed import LiveFeedManager
+    from classpulse.webcam import WebcamInferenceManager
+
+    monkeypatch.setenv('CLASSPULSE_MAX_MONITORING_SESSIONS', '0')
+    assert admission_status()['max_sessions'] == 0
+    feed = LiveFeedManager(tmp_path, WebcamInferenceManager(tmp_path))
+    with unittest.TestCase().assertRaises(CapacityUnavailable):
+        feed.start('maintenance-test')
+    assert not feed.active

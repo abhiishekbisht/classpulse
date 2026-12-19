@@ -39,7 +39,20 @@ async function withReauth(fn) {
         confirmText: "Verify",
       });
       if (!pw) throw new Error("Cancelled.");
-      await api.reauth(pw, null);
+      try {
+        await api.reauth(pw, null);
+      } catch (reauthError) {
+        if (!String(reauthError.message).includes("MFA code")) throw reauthError;
+        const code = await promptDialog({
+          title: "Verify Multi-factor Authentication",
+          message: "Enter an authenticator or recovery code.",
+          label: "Code",
+          inputType: "password",
+          confirmText: "Verify",
+        });
+        if (!code) throw new Error("Cancelled.");
+        await api.reauth(pw, code);
+      }
       return await fn();
     }
     throw err;
@@ -138,11 +151,11 @@ async function boot() {
         confirmText: "Clean Now",
       });
       if (!ok) return;
-      const res = await reqJson("/api/admin/storage/cleanup-temp?dry_run=false", { method: "POST" });
+      const res = await withReauth(() => reqJson("/api/admin/storage/cleanup-temp?dry_run=false", { method: "POST" }));
       showToast(`Removed ${res.removed} temporary file(s).`, "success");
       await loadAll();
     } catch (err) {
-      showToast(err.message || "Cleanup failed.", "error");
+      if (err.message !== "Cancelled.") showToast(err.message || "Cleanup failed.", "error");
     }
   });
 

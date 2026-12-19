@@ -17,6 +17,20 @@ from .database import get_engine
 from .models import ExceptionReport
 
 REVIEW_STATES = {"pending_review", "confirmed", "dismissed"}
+REPORT_MEASUREMENTS = {
+    "scheduled_duration_seconds": "Scheduled duration (seconds)",
+    "presence_seconds": "Presence (seconds)",
+    "direct_presence_seconds": "Direct presence (seconds)",
+    "inferred_presence_seconds": "Inferred presence (seconds)",
+    "absence_seconds": "Confirmed absence (seconds)",
+    "uncertain_seconds": "Uncertain (seconds)",
+    "missing_footage_seconds": "Missing footage (seconds)",
+    "arrival_delay_seconds": "Arrival delay (seconds)",
+    "delay_beyond_grace_seconds": "Delay beyond grace (seconds)",
+    "temporary_absence_seconds": "Temporary absence (seconds)",
+    "final_early_departure_seconds": "Final early departure (seconds)",
+}
+REPORT_CONTEXT = ("policy_snapshot", "canonical_timeline", "evidence", "model_provenance")
 
 
 def _uuid(val: str | uuid.UUID) -> uuid.UUID:
@@ -162,7 +176,7 @@ class ExceptionReportRepository:
                 "report_id", "report_type", "status", "lifecycle", "room_code", "subject",
                 "faculty_name", "identity_verification_status", "scheduled_start", "scheduled_end",
                 "actual_start", "late_minutes", "departure_at", "left_early_minutes", "returned_at",
-                "temporary_absence_seconds", "review_status", "generated_at",
+                "review_status", "generated_at", "timezone", *REPORT_MEASUREMENTS, *REPORT_CONTEXT,
             ]
             row = {
                 "report_id": data.get("report_id") or rep["id"],
@@ -175,15 +189,24 @@ class ExceptionReportRepository:
                 "identity_verification_status": data.get("identity_verification_status") or "UNVERIFIED_ROLE_INFERENCE_ONLY",
                 "scheduled_start": data.get("scheduled_start") or rep.get("scheduled_start_at"),
                 "scheduled_end": data.get("scheduled_end") or rep.get("scheduled_end_at"),
-                "actual_start": data.get("actual_start") or rep.get("observed_at"),
+                "actual_start": data.get("actual_start", rep.get("observed_at")
+                                         if rep["report_type"] == "Class Start Report" else None),
                 "late_minutes": data.get("late_minutes"),
-                "departure_at": data.get("departure_at") or rep.get("observed_at"),
+                "departure_at": data.get("departure_at", rep.get("observed_at")
+                                         if rep["report_type"] == "Early End Report" else None),
                 "left_early_minutes": data.get("left_early_minutes"),
                 "returned_at": data.get("returned_at") or rep.get("return_at"),
-                "temporary_absence_seconds": data.get("temporary_absence_seconds"),
                 "review_status": rep.get("review_status"),
                 "generated_at": data.get("generated_at") or rep.get("updated_at"),
+                "timezone": data.get("timezone"),
             }
+            row.update({field: data.get(field) for field in REPORT_MEASUREMENTS})
+            row.update({field: json.dumps(data[field], ensure_ascii=False)
+                        for field in REPORT_CONTEXT if data.get(field) is not None})
+            for field in ("room_code", "subject", "faculty_name"):
+                value = row[field]
+                if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+                    row[field] = "'" + value
             writer = csv.DictWriter(buf, fieldnames=fields)
             writer.writeheader()
             writer.writerow(row)
@@ -202,10 +225,15 @@ class ExceptionReportRepository:
             p(f"ClassPulse — {data.get('report_type') or rep['report_type']}", "Title")
             p(f"Report ID: {prefix} | Status: {data.get('status') or rep['violation_code']} | Lifecycle: {data.get('lifecycle', 'PROVISIONAL')} | Review: {rep['review_status']}")
             p("Class & Timetable Metadata (Scheduled teacher is timetable metadata only; role inferred from video)", "Heading2")
-            for k in ("room_code", "subject", "faculty_name", "scheduled_start", "scheduled_end", "actual_start", "late_minutes", "departure_at", "left_early_minutes", "returned_at", "temporary_absence_seconds"):
+            for k in ("room_code", "subject", "faculty_name", "timezone", "scheduled_start", "scheduled_end", "actual_start", "late_minutes", "departure_at", "left_early_minutes", "returned_at"):
                 val = data.get(k) if k in data else rep.get(k)
                 if val is not None:
                     p(f"{k}: {val}")
+            if any(data.get(key) is not None for key in REPORT_MEASUREMENTS):
+                p("Canonical Measurements", "Heading2")
+                for key, label in REPORT_MEASUREMENTS.items():
+                    if data.get(key) is not None:
+                        p(f"{label}: {data[key]}")
             if data.get("canonical_timeline"):
                 p("Canonical Timeline Intervals", "Heading2")
                 for seg in data["canonical_timeline"]:
@@ -223,6 +251,8 @@ class ExceptionReportRepository:
                 p(json.dumps(ev_list))
             else:
                 p("Evidence unavailable (no captured frames attached).")
+            if data.get("model_provenance"):
+                p(f"Model provenance: {json.dumps(data['model_provenance'])}")
             p("Limitations & Human Review", "Heading2")
             p("Identity: UNVERIFIED_ROLE_INFERENCE_ONLY. Unknown/missing footage intervals are not counted as confirmed absence.")
             p(f"Review Status: {rep['review_status']} | Note: {rep.get('review_note') or 'None'}")
