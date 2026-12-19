@@ -53,8 +53,8 @@ def _confidence_band(confidence: float | None) -> str:
     return "red"
 
 
-def _promote_trailing_unknown_to_absent(lecture: Lecture, streak_start: float) -> bool:
-    """Promote contiguous trailing UNKNOWN intervals from streak_start into ABSENT."""
+def _revise_trailing_unknown(lecture: Lecture, streak_start: float, state: State) -> bool:
+    """Revise contiguous trailing unknown observations without crossing other states."""
     if not lecture.intervals:
         return False
     changed = False
@@ -69,11 +69,11 @@ def _promote_trailing_unknown_to_absent(lecture: Lecture, streak_start: float) -
             return False
         lecture.intervals.pop()
         if item.start < streak_start:
-            tail.append(Interval(streak_start, item.end, State.ABSENT))
+            tail.append(Interval(streak_start, item.end, state))
             lecture.intervals.append(Interval(item.start, streak_start, State.UNKNOWN))
             changed = True
             break
-        tail.append(Interval(item.start, item.end, State.ABSENT))
+        tail.append(Interval(item.start, item.end, state))
         changed = True
     for item in reversed(tail):
         if lecture.intervals and lecture.intervals[-1].state == item.state and lecture.intervals[-1].end == item.start:
@@ -1097,7 +1097,11 @@ class Session:
                              if track.track_id == decision.track_id and not track.ambiguous), None)
             direct_support = selected is not None
             current_primary_observed = False
+            presence_reason = decision.reason
+            gap_start = None
             if persistent_primary:
+                role_config = teacher_intelligence.config
+                track_aware = role_config.track_presence_smoothing_seconds > 0
                 acquired = selected
                 primary.seen_while_supported.intersection_update(tracker.tracks)
                 if primary.track_id is None:
@@ -1105,6 +1109,9 @@ class Session:
                         ev.track_id == selected.track_id and not ev.contradictory for ev in evidence
                     ):
                         primary.acquire(selected.track_id, t)
+                        if track_aware:
+                            _, presence_reason = primary.evaluate_current(
+                                selected, t, role_config, direct_threshold=self.role_confirmation_threshold)
                     else:
                         selected = None
                         if primary.status != "departed":
@@ -1115,24 +1122,40 @@ class Session:
                     selected = next((track for track in tracked if track.track_id == primary.track_id
                                      and not track.ambiguous), None)
                     direct_support = False
+                    if selected is None and track_aware:
+                        presence_reason = "physical_correspondence_unverified" if tracked else "physical_track_unobserved"
                     if selected is not None:
                         obs = selected.observations[-1]
                         left, _, right, bottom = obs.box
                         foot = ((left + right) / (2 * width), bottom / height)
                         ignored = geometry is not None and geometry.in_ignore_region(foot)
                         current_primary_observed = not ignored and obs.association_score is not None
-                        retention_floor = teacher_intelligence.config.retention_confidence_floor
-                        direct_support = (not ignored and obs.teacher_confidence is not None
-                                          and obs.teacher_confidence >= retention_floor)
-                        physical_support = (current_primary_observed
-                                            and primary.last_direct is not None
-                                            and t - primary.last_direct <= teacher_intelligence.config.tracked_continuity_hold_seconds)
-                        if direct_support or physical_support:
-                            primary.observe(t, direct=direct_support, recovered=selected.transition == "recovered")
+                        if track_aware and not ignored:
+                            role_state, presence_reason = primary.evaluate_current(
+                                selected, t, role_config, direct_threshold=self.role_confirmation_threshold)
+                            direct_support = role_state == State.PRESENT
+                            physical_support = role_state == State.INFERRED
+                            gap_start = primary.recovered_gap_at
+                            if primary.track_id is None:
+                                teacher_intelligence.invalidate(selected.track_id)
+                        elif track_aware:
+                            physical_support = False
+                            presence_reason = "outside_monitoring_geometry"
                         else:
+                            direct_support = (not ignored and obs.teacher_confidence is not None
+                                              and obs.teacher_confidence >= role_config.retention_confidence_floor)
+                            physical_support = (current_primary_observed and primary.last_direct is not None
+                                                and t - primary.last_direct <= role_config.tracked_continuity_hold_seconds)
+                            if direct_support or physical_support:
+                                primary.observe(t, direct=direct_support, recovered=selected.transition == "recovered")
+                        if not (direct_support or physical_support):
                             selected = None
                     if selected is None:
-                        primary.miss(t, self.tracking_config.occlusion_tolerance_seconds)
+                        # A gap through a competing or ambiguous detection is never bridged.
+                        primary.miss(t, self.tracking_config.occlusion_tolerance_seconds,
+                                     gap_eligible=track_aware and not tracked and not self.fusion.raw_teacher_candidates)
+                        if primary.gap_started_at is not None:
+                            presence_reason = "temporarily_unobserved"
                         if (historical is not None and historical.last_seen < t
                                 and t - historical.last_seen > self.tracking_config.occlusion_tolerance_seconds
                                 and moving_out_of_view(historical, width, height)):
@@ -1151,8 +1174,22 @@ class Session:
                             # This is a fresh role acquisition after loss. The
                             # successor receives no identity or role history.
                             primary.acquire(acquired.track_id, t)
+                            if track_aware:
+                                primary.evaluate_current(acquired, t, role_config,
+                                                         direct_threshold=self.role_confirmation_threshold)
                             selected, direct_support = acquired, True
                             latest_role_decision["reason"] = "fresh_acquisition_after_track_loss"
+                    if (track_aware and acquired is not None and historical is not None
+                            and primary.allows_switch(acquired, decision, t, role_config,
+                                                      direct_threshold=self.role_confirmation_threshold)):
+                        primary.acquire(acquired.track_id, t)
+                        _, presence_reason = primary.evaluate_current(
+                            acquired, t, role_config, direct_threshold=self.role_confirmation_threshold)
+                        selected, direct_support, gap_start = acquired, True, None
+                        latest_role_decision["reason"] = presence_reason = "sustained_role_candidate_switch"
+                    elif track_aware and acquired is None:
+                        primary.allows_switch(None, decision, t, role_config,
+                                              direct_threshold=self.role_confirmation_threshold)
                 if selected is not None:
                     primary.seen_while_supported.update(
                         tr.track_id for tr in tracked if not tr.ambiguous and tr.track_id != selected.track_id
@@ -1337,6 +1374,11 @@ class Session:
             if selected and selected.track_id in doors and doors[selected.track_id].pending is not None:
                 state = State.UNKNOWN  # crossing observed, direction still awaiting dwell confirmation
 
+            if (state in (State.PRESENT, State.INFERRED) and gap_start is not None
+                    and _revise_trailing_unknown(lecture, gap_start, State.INFERRED)):
+                lecture.revisions.append(dict(start=gap_start, end=t, state="inferred",
+                                              basis="short_gap_continuity", confirmed_at=t))
+
             if self.metadata["scripted"] and getattr(frame, "reviewed_empty", False) and not tracked:
                 state = State.ABSENT
                 if empty_streak_start is None:
@@ -1363,7 +1405,7 @@ class Session:
                     and empty_streak_samples >= self.negative_evidence_min_samples
                     and (t - empty_streak_start) >= self.negative_evidence_seconds
                 ):
-                    if _promote_trailing_unknown_to_absent(lecture, empty_streak_start):
+                    if _revise_trailing_unknown(lecture, empty_streak_start, State.ABSENT):
                         lecture.revisions.append(dict(start=empty_streak_start, end=t, state="absent",
                                                       basis="sustained_healthy_negative_evidence", confirmed_at=t))
                     state = State.ABSENT
@@ -1462,8 +1504,21 @@ class Session:
             bind_observation(det_record, track_id=primary.track_id if persistent_primary else current,
                              primary=current_detection, established=bool(primary.track_id if persistent_primary else current),
                              period=period, skipped_frames=packet.skipped_frames,
-                             raw_box=list(raw_box) if raw_box is not None else None)
+                             raw_box=list(raw_box) if raw_box is not None else None,
+                             support_reason=presence_reason, role_evidence=primary.role_evidence)
             if self.on_frame is not None:
+                if self.metadata.get("diagnose_presence"):
+                    observed_track = tracker.tracks.get(current or primary.track_id or "")
+                    det_record["continuity_diagnostic"] = {
+                        "track_age_seconds": t - observed_track.first_seen if observed_track else None,
+                        "seconds_since_current_observation": t - observed_track.last_seen if observed_track else None,
+                        "track_transition": observed_track.transition if observed_track else None,
+                        "compatible_association": bool(current_detection and
+                                                       current_detection.get("tracking_association_score") is not None),
+                        "competing_candidates": decision.ranked_candidates[:3],
+                        "direct_eligible": state == State.PRESENT and direct_support,
+                        "tracking_eligible": state == State.INFERRED,
+                    }
                 self.on_frame(packet, det_record, duration)
             detection_seq += 1
             recent_frames.append(det_record)
@@ -1511,7 +1566,7 @@ class Session:
                     and state == State.ABSENT
                     and empty_streak_start is not None
                 ):
-                    _promote_trailing_unknown_to_absent(lecture, empty_streak_start)
+                    _revise_trailing_unknown(lecture, empty_streak_start, State.ABSENT)
                 lecture.add(start, end, state)
                 last_end = end
         if last_end < duration:

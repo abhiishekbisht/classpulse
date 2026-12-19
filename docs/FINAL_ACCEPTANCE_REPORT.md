@@ -65,3 +65,7 @@ The production code validates a configured HTTPS origin for uploads and browser 
 The follow-up Chrome check used authenticated requests with the session's CSRF token. It rejected invalid stream input, connected and disconnected from a live loopback RTSP source, and verified the missing-evidence state. Dynamic browser reconnection and rendering a matched evidence frame remain open.
 
 See the [release gates](RELEASE_ACCEPTANCE_CHECKLIST.md), [same-clip benchmarks](PERFORMANCE_BENCHMARK.md), [live capacity results](MULTI_CAMERA_CAPACITY.md), and [recovery procedures](DISASTER_RECOVERY.md). Persistent logs and isolated browser/PDF evidence are under `private-data/audits/stabilization/`.
+
+## Track-aware temporal presence follow-up
+
+The screenshot’s Day25 session used an older Hybrid G worker with persistent tracking support disabled. In a matched G3 replay, Day25 supported time changed from 346.947 to 364.364 seconds, and Mar31 remained at 270.871 seconds. The new logic preserves role support across compatible observations with fluctuating scores, bounds retrospective gap credit, and distinguishes direct evidence, tracking support, uncertainty and unavailable footage. The isolated Chrome replay and canonical exports passed, including the annotated MP4. The full neural 10 FPS run remained blocked by the host swap guard. See [Temporal Presence Stability](TEMPORAL_PRESENCE_STABILITY_REPORT.md) for provenance, transition examples and reproducible results.

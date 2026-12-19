@@ -251,11 +251,14 @@ class LiveFeedManager:
             self._schedule_event = None
             from .punctuality import LecturePunctualityEngine
             self._punctuality = LecturePunctualityEngine() if lecture_context else None
+            previous = repo.analysis_snapshot(identifier) if scheduled_at is not None else None
+            role_profile = "hybrid_g3" if lecture_context else "hybrid_g"
+            if previous:
+                role_profile = previous.get("performance", {}).get("configuration", {}).get("profile", "hybrid_g")
             persist(lambda: repo.create_analysis(
-                identifier, None, model_profile="hybrid_g", source_type="live_feed",
+                identifier, None, model_profile=role_profile, source_type="live_feed",
                 classroom_id=classroom_id, lecture_occurrence_id=lecture_occurrence_id,
             ), session_id=identifier, stage="session_registration")
-            previous = repo.analysis_snapshot(identifier) if scheduled_at is not None else None
             elapsed = 0.
             self._next_sequence = 0
             if previous:
@@ -293,7 +296,7 @@ class LiveFeedManager:
                 "role_decision": {"status": "accumulating"},
                 "performance": {
                     "configuration": {
-                        "profile": "hybrid_g", "image_size": 640, "sampling_fps": 5,
+                        "profile": role_profile, "image_size": 640, "sampling_fps": 5,
                         "native_source_fps": self._state.native_fps, "requested_sampling_fps": 5,
                         "observation_clock": "frame_acquisition", "effective_observation_period": .2,
                     },
@@ -312,7 +315,7 @@ class LiveFeedManager:
             self._snapshot = snapshot
             try:
                 self._engine.start(device="mps", camera_label=sanitized,
-                                   classroom_context=bool(lecture_context), geometry=geometry)
+                                   classroom_context=bool(lecture_context), geometry=geometry, role_profile=role_profile)
                 self._capture_started_at = started - elapsed
                 persist(lambda: repo.save_snapshot(snapshot), session_id=identifier, stage="session_persistence")
                 self._state.active = True

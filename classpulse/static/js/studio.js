@@ -98,11 +98,25 @@ function updateOverview(dets = [], snapshot = null, observation = snapshot?.fram
   const frConf = document.getElementById("cp-fr-conf");
   const frBar = document.getElementById("cp-fr-bar");
   if (frPresent && frConf && frBar) {
-    const rawConf = primary ? getConfidenceRaw(primary) : null;
-    const present = observation?.display?.teacher_present ?? (primary?.role_confirmed ? "YES" : "N/A");
-    const isYes = present === "YES";
-    frPresent.textContent = present;
+    const score = observation?.teacher_confidence;
+    const rawConf = score == null ? (primary ? getConfidenceRaw(primary) : null) : score * 100;
+    const state = observation?.state ?? (primary?.role_confirmed ? "present" : "unknown");
+    const labels = {
+      present: "Present · Direct",
+      inferred: observation?.basis === "short_gap_continuity" ? "Present · Short gap" : "Present · Tracking supported",
+      unknown: observation?.support_reason === "temporarily_unobserved" ? "Temporarily unobserved" : "Uncertain",
+      absent: "Absent",
+      no_data: "No data",
+    };
+    const isYes = state === "present" || state === "inferred";
+    frPresent.textContent = labels[state] || labels.unknown;
+    frPresent.dataset.presenceState = state;
     frPresent.className = `pill ${isYes ? "pill-ok" : "pill-neutral"}`;
+    const evidence = document.getElementById("cp-fr-role-evidence");
+    if (evidence) {
+      const value = observation?.accumulated_role_evidence;
+      evidence.textContent = value == null ? "—" : value.toFixed(2);
+    }
     if (rawConf !== null) {
       const col = primaryConfidenceColor(rawConf);
       frConf.textContent = `${rawConf.toFixed(1)}%`;
@@ -795,7 +809,7 @@ async function boot() {
         </div>
         ${showTotals ? `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;">
-          <div class="metric-tile"><span class="metric-tile__label">Presence ratio</span><span class="metric-tile__value">${pct}%</span></div>
+          <div class="metric-tile"><span class="metric-tile__label">Supported share of source</span><span class="metric-tile__value">${pct}%</span></div>
           <div class="metric-tile"><span class="metric-tile__label">Supported presence</span><span class="metric-tile__value">${formatDuration(obsSec)}</span></div>
           ${rep.presence_totals ? [
             ["Direct presence", ds.confirmed_present_seconds], ["Tracking supported", ds.inferred_seconds],
@@ -805,6 +819,7 @@ async function boot() {
           <div class="metric-tile"><span class="metric-tile__label">Monitoring coverage</span><span class="metric-tile__value">${covPct}%</span></div>
           <div class="metric-tile"><span class="metric-tile__label">No Data duration</span><span class="metric-tile__value">${formatDuration(noDataSec)}</span></div>
         </div>
+        ${rep.presence_totals ? '<p class="muted">Tracking support uses compatible observations of an established lecturer and may include brief gaps confirmed by reappearance. Uncertain time remains unresolved.</p>' : ""}
         ${lp ? `
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;padding:10px 12px;background:var(--bg-inset);border-radius:var(--radius-md);font-size:0.84rem;">
             <div><strong>Start status:</strong> ${escapeHtml(lp.start_status || "—")}</div>

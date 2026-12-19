@@ -32,3 +32,8 @@
 | Institutional acceptance | BLOCKED |
 
 The local release candidate is useful for staged verification. Field rollout requires the applicable engineering and institutional gates.
+
+## Temporal presence follow-up
+
+- PASS. **287 tests and 10 subtests**, unchanged Pyright policy at **0 errors**, and actual Studio, report, and annotated-video checks using genuine cached Day25 detector data in isolation.
+- PARTIAL. A fresh 10 FPS Day25 neural run stopped at the host swap guard with 1,850 observations. The frozen and corrected 5 FPS cached replays completed. The capacity and field-accuracy gates remain unchanged.

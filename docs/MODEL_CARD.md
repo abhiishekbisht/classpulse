@@ -17,3 +17,5 @@
 - **Not Independently Evaluated:** Independent human-reviewed bounding-box, track-ID, and lecture-event ground truth on unseen institutional classroom recordings is unavailable (`private-data/external-testing/annotations/` contains no human-reviewed labels).
 - Historical open-corpus aggregates (`experiment_g_comparison.json`: `1.0` dev precision / `0.8879` recall / `0.9406` F1; `0.9830` / `0.8047` / `0.8849` on former held-out split) are preserved for reference only and are **not** fresh independent accuracy claims.
 - Use `ml/prepare_unseen_annotation_template.py` and `ml/accuracy.py` to record independent human labels before reporting field precision, recall, F1, or mAP@50.
+
+The G3 temporal correction uses the registered checkpoints without retraining. The detector output, physical-track support, and accumulated role evidence remain separately represented. The matched Day25 and Mar31 replays evaluate temporal behavior and report consistency. Field accuracy remains unmeasured. See [Temporal Presence Stability](TEMPORAL_PRESENCE_STABILITY_REPORT.md).

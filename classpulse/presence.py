@@ -3,7 +3,7 @@ from bisect import bisect_right
 from enum import Enum
 from math import fsum, isfinite
 from collections.abc import Mapping, Sequence
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 VERSION = 1
 
@@ -98,6 +98,8 @@ class CanonicalObservation(TypedDict):
     sample_period_seconds: float | None
     intentionally_skipped_frames: int
     display: ObservationDisplay
+    support_reason: NotRequired[str]
+    accumulated_role_evidence: NotRequired[float]
 
 
 SUPPORTED = {State.PRESENT, State.INFERRED}
@@ -128,6 +130,7 @@ def bind_observation(
     row: ObservationRow, *, track_id: str | None = None, primary: PrimaryEvidence | None = None,
     established: bool = False, period: float | None = None, skipped_frames: int = 0,
     raw_box: PixelBox | None = None, raw_eligible: bool | None = None,
+    support_reason: str | None = None, role_evidence: float | None = None,
 ) -> ObservationRow:
     """Attach the evidence from one packet to an observation and its display view."""
     state = observation_state(row)
@@ -172,6 +175,10 @@ def bind_observation(
         },
     }
     row["observation"] = observation
+    if support_reason is not None:
+        observation["support_reason"] = support_reason
+    if role_evidence is not None:
+        observation["accumulated_role_evidence"] = role_evidence
     return row
 
 
@@ -193,6 +200,8 @@ def project_observation(row: ObservationRow, intervals: Sequence[PresenceInterva
             display.update(box=None, teacher_confidence=None)
         projected = evidence.copy()
         projected.update(state=state.value, basis=BASIS[state], display=display)
+        if state == State.INFERRED and sample == State.UNKNOWN and not projected.get("physical_observation"):
+            projected.update(basis="short_gap_continuity", support_reason="compatible_track_reappeared")
         out["observation"] = projected
     return out
 
@@ -314,6 +323,15 @@ class LivePresenceLedger:
         if not self.samples.observe(stamp, state):
             return
         if state in SUPPORTED:
+            gap = row.get("track_gap_started_at")
+            intervals = self.samples.intervals
+            if (gap is not None and intervals and intervals[-1]["state"] == State.UNKNOWN
+                    and intervals[-1]["start"] <= gap < stamp == intervals[-1]["end"]):
+                tail = intervals.pop()
+                append_interval(intervals, tail["start"], gap, State.UNKNOWN)
+                append_interval(intervals, gap, stamp, State.INFERRED)
+                self.revisions.append(PresenceRevision(start=gap, end=stamp, state="inferred",
+                                                       basis="short_gap_continuity", confirmed_at=stamp))
             if self.arrival_at is None:
                 first = row.get("supported_appearance_at")
                 self.arrival_at = stamp if first is None else min(stamp, first)

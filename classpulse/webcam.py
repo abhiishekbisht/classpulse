@@ -70,10 +70,10 @@ class WebcamInferenceManager:
         with self._lock:
             return self._active
 
-    def _load_role_config(self) -> RoleIntelligenceConfig:
+    def _load_role_config(self, profile: str = "hybrid_g") -> RoleIntelligenceConfig:
         role_path = self.root / "configs" / "role_intelligence_profiles.json"
         data = json.loads(role_path.read_text(encoding="utf-8"))
-        cfg = data["profiles"].get("hybrid_g") or data["profiles"]["temporal_spatial"]
+        cfg = data["profiles"].get(profile) or data["profiles"]["temporal_spatial"]
         return RoleIntelligenceConfig(**cfg)
 
     def _ensure_detectors(self, requested_device: str) -> None:
@@ -109,6 +109,7 @@ class WebcamInferenceManager:
         person_detector: Any = None,
         classroom_context: bool = False,
         geometry=None,
+        role_profile: str | None = None,
     ) -> dict[str, Any]:
         if device not in {"mps", "cpu"}:
             raise ValueError("Choose MPS or CPU explicitly for local webcam inference.")
@@ -135,9 +136,11 @@ class WebcamInferenceManager:
                     allow_track_recovery=True,
                 )
             )
-            self._intel = TeacherIntelligence(config=self._load_role_config())
+            profile = role_profile or ("hybrid_g3" if classroom_context else "hybrid_g")
+            self._intel = TeacherIntelligence(config=self._load_role_config(profile))
             self._fusion = Fusion(self._teacher_detector, self._person_detector, cadence=1,
-                                  role_confirmation_confidence=.35, nms=.7)
+                                  role_confirmation_confidence=.449 if profile == "hybrid_g3" else .35, nms=.7,
+                                  preserve_teacher_candidates=profile == "hybrid_g3")
             self._primary = PrimaryTeacherAssociation()
             self._geometry = geometry
             self._classroom_context = classroom_context
@@ -264,6 +267,7 @@ class WebcamInferenceManager:
             present = State.UNKNOWN
             selected = None
             support_started = None
+            presence_reason = dec.reason
             if self._classroom_context:
                 if primary.track_id is None and dec.track_id and any(e.track_id == dec.track_id for e in ev_list):
                     primary.acquire(dec.track_id, ts)
@@ -273,13 +277,39 @@ class WebcamInferenceManager:
                     obs = selected.observations[-1]
                     x, _, r, b = obs.box
                     ignored = bool(geometry and geometry.in_ignore_region(((x + r) / (2 * w), b / h)))
-                    if not ignored and (obs.teacher_confidence or 0.) >= self._intel.config.retention_confidence_floor:
-                        present = State.PRESENT
-                    elif (not ignored and obs.association_score is not None and primary.last_direct is not None
-                          and ts - primary.last_direct <= self._intel.config.role_continuity_hold_seconds):
-                        present = State.INFERRED
-                    if present != State.UNKNOWN:
-                        primary.observe(ts, direct=present == State.PRESENT, recovered=selected.transition == "recovered")
+                    if not ignored:
+                        if self._intel.config.track_presence_smoothing_seconds > 0:
+                            present, presence_reason = primary.evaluate_current(
+                                selected, ts, self._intel.config, direct_threshold=self._fusion.role_confirmation_confidence)
+                            if primary.track_id is None:
+                                self._intel.invalidate(selected.track_id)
+                        else:
+                            if (obs.teacher_confidence or 0.) >= self._intel.config.retention_confidence_floor:
+                                present = State.PRESENT
+                            elif (obs.association_score is not None and primary.last_direct is not None
+                                  and ts - primary.last_direct <= self._intel.config.role_continuity_hold_seconds):
+                                present = State.INFERRED
+                            if present != State.UNKNOWN:
+                                primary.observe(ts, direct=present == State.PRESENT, recovered=selected.transition == "recovered")
+                    else:
+                        primary.miss(ts, self._tracker.config.occlusion_tolerance_seconds)
+                else:
+                    primary.miss(ts, self._tracker.config.occlusion_tolerance_seconds,
+                                 gap_eligible=not tracked and not self._fusion.raw_teacher_candidates)
+                    if primary.gap_started_at is not None:
+                        presence_reason = "temporarily_unobserved"
+                if self._intel.config.track_presence_smoothing_seconds > 0:
+                    challenger = next((tr for tr in tracked if tr.track_id == dec.track_id
+                                       and tr.track_id != primary.track_id), None)
+                    threshold = self._fusion.role_confirmation_confidence
+                    if (challenger is not None and primary.allows_switch(
+                            challenger, dec, ts, self._intel.config, direct_threshold=threshold)):
+                        primary.acquire(challenger.track_id, ts)
+                        present, _ = primary.evaluate_current(
+                            challenger, ts, self._intel.config, direct_threshold=threshold)
+                        selected, presence_reason = challenger, "sustained_role_candidate_switch"
+                    elif challenger is None:
+                        primary.allows_switch(None, dec, ts, self._intel.config, direct_threshold=threshold)
                 if selected is None and not self._fusion.raw_teacher_candidates:
                     if self._empty_since is None:
                         self._empty_since = ts
@@ -315,8 +345,11 @@ class WebcamInferenceManager:
                 teacher_present="YES" if raw else "NO", observation_state=present.value, camera_health="healthy",
             ), track_id=primary.track_id, established=primary.track_id is not None,
                 primary=next((d for d in ui_detections if d["primary_teacher"]), None),
-                period=.2, raw_box=list(raw.box) if raw else None)
+                period=.2, raw_box=list(raw.box) if raw else None,
+                support_reason=presence_reason, role_evidence=primary.role_evidence)
             observation["supported_appearance_at"] = support_started
+            if present in (State.PRESENT, State.INFERRED) and primary.recovered_gap_at is not None:
+                observation["track_gap_started_at"] = primary.recovered_gap_at
             observation["absence_started_at"] = self._empty_since if present == State.ABSENT else None
             latency_ms = (perf_counter() - t0) * 1000.0
             self._metrics.frames_analyzed += 1

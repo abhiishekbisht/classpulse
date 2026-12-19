@@ -3933,3 +3933,1321 @@ Do not claim complete security.
 Do not claim production readiness without supporting acceptance evidence.
 
 Begin Phase 1 now and continue through all technically justified remaining phases.
+---
+
+# CLASSPULSE — TRACK-AWARE TEMPORAL PRESENCE ESTIMATION AND CONFIDENCE FLUCTUATION CORRECTION
+
+## 1. Primary objective
+
+Fix the teacher-presence estimation instability in the existing ClassPulse system.
+
+The user reports that teacher detection and physical tracking are working satisfactorily, but the presence monitoring system repeatedly fluctuates between YES, NO and N/A as teacher-role confidence changes, even when the tracker appears to be continuously following the same lecturer.
+
+This is primarily a temporal inference, role persistence, tracking integration and duration-accounting investigation.
+
+Do not unnecessarily replace the existing teacher detector.
+
+Do not rebuild the application.
+
+Do not introduce mandatory manual annotation.
+
+The objective is to make the system use reliable physical tracking and accumulated teacher-role evidence to maintain stable, defensible presence estimates.
+
+---
+
+## 2. Current repository state
+
+Repository:
+
+`/Users/datalynx/Downloads/classpulse_starter`
+
+Branch:
+
+`main`
+
+Latest reported stabilization commit:
+
+`e5567de`
+
+Previous relevant commits:
+
+- `9b38daa`
+- `35203b1`
+- `6f01cd0`
+- `731ad8c`
+
+Latest reported verification:
+
+- 280 pytest tests passed.
+- 10 subtests passed.
+- Pyright reduced from 108 diagnostics to zero.
+- Python compilation passed.
+- JavaScript syntax checks passed.
+- Browser verification passed.
+- Canonical reporting and secure exports implemented.
+- Institutional timezone display corrected.
+- Single-camera endurance test stopped at 211 seconds because of the host swap guard.
+
+Preserve all verified functionality.
+
+Do not weaken resource guards.
+
+Do not revert existing security, scheduling, storage or reporting improvements.
+
+---
+
+## 3. User-observed defect
+
+The user supplied a screenshot of the Studio Session Analysis & Presence Report for Day25.
+
+Displayed results:
+
+- Source duration: 8 minutes 1 second.
+- Supported presence: 3 minutes 5 seconds.
+- Direct presence: 3 minutes 5 seconds.
+- Tracking-supported presence: 0 seconds.
+- Uncertain duration: 4 minutes 56 seconds.
+- Confirmed absence: 0 seconds.
+- No Data: 0 seconds.
+- Monitoring coverage: 100%.
+- Presence ratio: 38%.
+
+The timeline contains frequent transitions between supported presence and uncertainty.
+
+The user reports that the lecturer remains physically tracked during many of these transitions.
+
+The principal concern is that instantaneous teacher-role confidence changes may be overriding otherwise reliable physical tracking continuity.
+
+Treat this as a hypothesis requiring source-level investigation.
+
+Do not assume the teacher was physically present for the entire recording.
+
+Do not force the reported duration to match a predetermined target.
+
+---
+
+## 4. Mandatory constraints
+
+The user will not perform manual annotation.
+
+Therefore:
+
+- Do not request bounding-box annotation.
+- Do not request temporal interval annotation.
+- Do not block this engineering correction because independent ground truth is unavailable.
+- Do not fabricate labels.
+- Do not mark automated predictions as human-verified.
+- Preserve existing optional annotation tooling.
+- Use controlled synthetic observation sequences, existing authorized footage, tracking diagnostics and deterministic regression tests.
+
+The absence of human annotation does not prevent testing whether the presence state machine incorrectly changes state when its inputs remain physically consistent.
+
+However, it does prevent independently establishing real-world teacher-role accuracy.
+
+Do not conflate these two issues.
+
+---
+
+# PHASE 1 — ROOT CAUSE INVESTIGATION
+
+## 5. Recover actual repository context
+
+Inspect:
+
+- Git status.
+- Current HEAD.
+- `docs/IMPLEMENTATION_PROGRESS.md`.
+- `docs/FINAL_IMPLEMENTATION_PLAN.md`.
+- `docs/FINAL_ACCEPTANCE_REPORT.md`.
+- `docs/RELEASE_ACCEPTANCE_CHECKLIST.md`.
+- Existing Hybrid G3 implementation.
+- Model configuration.
+- Physical tracking implementation.
+- Presence engine.
+- Recorded analysis pipeline.
+- Live monitoring pipeline.
+- Studio frontend.
+- Canonical report generation.
+- Existing regression tests.
+- Historical Day25 and Mar31 replay artifacts.
+
+Identify actual implementation paths.
+
+Do not assume filenames or function names without inspection.
+
+---
+
+## 6. Reproduce the exact Studio defect
+
+Locate the authorized Day25 recording corresponding to the supplied screenshot.
+
+Expected source duration is approximately 481.15 seconds.
+
+Identify the actual analysis session that produced the displayed report, if available.
+
+Record:
+
+- Session ID.
+- Source recording.
+- Source checksum.
+- Model version.
+- Weight checksum.
+- Inference profile.
+- Inference device.
+- Sampling rate.
+- Teacher-role thresholds.
+- Tracking configuration.
+- Presence configuration.
+- Application version.
+- Report generation timestamp.
+
+Determine whether the displayed report was generated using the latest commit or an older analysis session.
+
+Check whether stale persisted report artifacts or an old running Uvicorn process explain differences from previous benchmark results.
+
+Do not overwrite historical reports.
+
+Generate a fresh isolated replay using the current code.
+
+---
+
+## 7. Trace the entire observation pipeline
+
+Trace:
+
+Person detector → ByteTrack → teacher-role classifier → primary teacher selection → temporal presence inference → persisted observations → canonical timeline → report aggregation → Studio status display.
+
+For each relevant observation, record:
+
+- Source timestamp.
+- Frame index.
+- Person-detection confidence.
+- Teacher-role confidence.
+- Physical tracking ID.
+- Primary teacher selection.
+- Bounding-box coordinates.
+- Current-frame detection availability.
+- Track age.
+- Time since last real detection.
+- Motion compatibility.
+- Role evidence.
+- Candidate competition.
+- Role persistence status.
+- Smoothed confidence, if available.
+- Direct presence eligibility.
+- Tracking-supported presence eligibility.
+- Final presence state.
+- State-transition reason.
+
+Use a bounded diagnostic mode.
+
+Do not enable unlimited verbose production logging.
+
+Export compact diagnostic CSV or JSON artifacts under the existing ignored private audit directory.
+
+---
+
+## 8. Investigate zero tracking-supported duration
+
+Determine why the report contains zero tracking-supported presence despite the user's observation that the teacher remains tracked.
+
+Investigate:
+
+- Tracking support disabled in the selected profile.
+- Tracking support only permitted for stale tracks.
+- Incorrect support eligibility conditions.
+- Teacher-role confidence being reapplied after physical tracking validation.
+- Incorrect primary-track matching.
+- Track age being reset unexpectedly.
+- Confidence smoothing being calculated but not consumed.
+- Missing persistence fields.
+- Incorrect serialization.
+- Database field mismatch.
+- Incorrect interval aggregation.
+- Tracking-supported intervals being converted to uncertainty.
+- Frontend label mismatch.
+- Incorrect report reconstruction.
+- Historical artifact reuse.
+
+Trace the actual condition responsible.
+
+Do not simply change a threshold without identifying the relevant logic.
+
+---
+
+## 9. Analyze presence transitions
+
+For Day25 and Mar31, calculate:
+
+- Total presence-state transitions.
+- Direct presence to uncertainty transitions.
+- Tracking-supported presence to uncertainty transitions.
+- Uncertainty to presence transitions.
+- Confirmed absence transitions.
+- Short uncertain intervals.
+- Long uncertain intervals.
+- Median uncertain interval duration.
+- Maximum uncertain interval duration.
+- Transitions while the same physical track remains continuously observed.
+- Transitions caused only by teacher-role confidence crossing a threshold.
+- Transitions caused by actual detection loss.
+- Transitions caused by contradictory role evidence.
+- Transitions caused by camera or decoding failures.
+
+Identify avoidable state oscillations separately from legitimate uncertainty.
+
+---
+
+# PHASE 2 — TRACK-AWARE PRESENCE ARCHITECTURE
+
+## 10. Separate physical tracking and teacher-role inference
+
+Maintain separate concepts for:
+
+1. Person detection confidence.
+2. Physical track continuity.
+3. Instantaneous teacher-role confidence.
+4. Accumulated teacher-role evidence.
+5. Primary lecturer assignment.
+6. Temporal presence state.
+
+Do not treat these as interchangeable.
+
+A low instantaneous teacher-role score does not automatically invalidate a previously established lecturer track.
+
+A high person-detection confidence does not establish teacher role.
+
+A stable numeric tracking ID does not guarantee physical identity.
+
+A stale track without current observations must not count as direct presence.
+
+---
+
+## 11. Introduce teacher-role persistence
+
+Inspect existing role persistence and hysteresis mechanisms before adding new ones.
+
+Improve the existing implementation where possible.
+
+Once a candidate has acquired the primary teacher role through sufficient evidence:
+
+- Retain role assignment while physical continuity remains compatible.
+- Maintain role evidence across normal confidence fluctuations.
+- Permit currently observed, reliably tracked lecturer candidates to contribute tracking-supported presence.
+- Accumulate contradictory evidence before invalidating an established role.
+- Reevaluate the role when competing candidates become more plausible.
+- Prevent indefinite role locking.
+
+Role persistence must not be implemented as permanent trust in a numeric ByteTrack ID.
+
+Require compatible physical observations and bounded evidence decay.
+
+---
+
+## 12. Implement asymmetric acquisition and maintenance thresholds
+
+Use separate configurable conditions for:
+
+- Initial teacher-role acquisition.
+- Established teacher-role maintenance.
+- Role invalidation.
+- Candidate switching.
+
+Initial acquisition should generally require stronger evidence than maintenance.
+
+Evaluate experimental acquisition thresholds around 0.75–0.85 and maintenance thresholds around 0.45–0.65 where compatible with the actual model score semantics.
+
+These are candidate ranges, not mandatory production settings.
+
+Inspect existing confidence calibration and configuration.
+
+Do not assume model scores are calibrated probabilities.
+
+Do not globally lower teacher-detection thresholds merely to increase reported presence.
+
+---
+
+## 13. Implement time-based confidence smoothing
+
+Evaluate time-aware smoothing of teacher-role evidence.
+
+Potential implementation:
+
+`alpha = 1 - exp(-delta_t / tau)`
+
+`smoothed_score = alpha * current_score + (1 - alpha) * previous_score`
+
+Use source timestamps.
+
+Handle variable sampling rates.
+
+Handle missing observations explicitly.
+
+Do not substitute zero confidence for unavailable model output without justified semantics.
+
+Reset or decay accumulated evidence appropriately when physical continuity is broken.
+
+Evaluate smoothing time constants around 1–2 seconds as initial experiments.
+
+Avoid excessive smoothing that delays genuine departure or role switching.
+
+Preserve instantaneous confidence separately for evidence and diagnostics.
+
+---
+
+## 14. Validate physical continuity
+
+Tracking-supported presence must require reliable physical continuity.
+
+Consider existing evidence involving:
+
+- Current-frame person detection.
+- Bounding-box overlap.
+- Motion prediction.
+- Center displacement.
+- Scale changes.
+- Track age.
+- Time since last real observation.
+- Association quality.
+- Competing tracks.
+- Track fragmentation.
+- Camera-specific movement constraints.
+
+Use existing tracker information where available.
+
+Do not introduce unnecessary heavyweight re-identification models.
+
+Do not introduce facial recognition or biometric identity verification.
+
+Do not allow matching numeric IDs to override incompatible motion.
+
+---
+
+## 15. Distinguish current tracking support from missing detections
+
+Implement or preserve explicit evidence categories:
+
+### Direct presence
+
+Current observation provides sufficient teacher-role evidence.
+
+### Tracking-supported presence
+
+A previously established lecturer is currently observed and reliably tracked, but instantaneous teacher-role evidence is below the direct-presence threshold.
+
+### Short-gap inferred continuity
+
+The established lecturer is briefly unobserved, but bounded continuity inference is justified by surrounding evidence.
+
+### Uncertain
+
+Teacher role or physical continuity cannot be sufficiently established.
+
+### Confirmed absence
+
+Available evidence supports absence under the existing canonical absence semantics.
+
+### No Data
+
+The source footage or monitoring observation is unavailable.
+
+Do not treat tracking-supported presence and unsupported stale-track prediction as equivalent.
+
+If the current canonical schema combines tracking support and short-gap inference, preserve backward compatibility while adding explicit provenance or subcategories where appropriate.
+
+Avoid double-counting.
+
+---
+
+## 16. Prevent confidence-only presence oscillation
+
+A previously established lecturer with compatible current physical observations should not transition to uncertain solely because one instantaneous teacher-role score crosses below the acquisition threshold.
+
+Implement evidence-supported temporal hysteresis.
+
+Use elapsed time rather than frame count.
+
+Consider:
+
+- Minimum persistence duration.
+- Consecutive contradictory evidence.
+- Evidence decay.
+- Candidate competition.
+- Physical continuity quality.
+- Recovery of teacher-role confidence.
+
+Avoid adding arbitrary unconditional presence extension.
+
+The system must still detect genuine role loss and departure.
+
+---
+
+## 17. Implement controlled role invalidation
+
+An established teacher role must be reevaluated when:
+
+- Physical continuity becomes incompatible.
+- The track switches to another person.
+- Contradictory role evidence persists.
+- Another candidate becomes substantially better supported.
+- The established candidate disappears beyond the permitted continuity window.
+- The monitoring session crosses a lecture boundary requiring reassessment.
+- The source becomes unavailable.
+
+Do not allow role persistence to mask wrong-person tracking.
+
+Do not retain teacher presence indefinitely.
+
+---
+
+# PHASE 3 — TEMPORAL PRESENCE STATE MACHINE
+
+## 18. Consolidate the existing state machine
+
+Reuse the existing canonical temporal presence architecture.
+
+Do not introduce a competing duration engine.
+
+Where appropriate, represent internal states equivalent to:
+
+- SEARCHING.
+- CANDIDATE_PROBATION.
+- PRESENT_DIRECT.
+- PRESENT_TRACK_SUPPORTED.
+- TEMPORARILY_UNOBSERVED.
+- DEPARTURE_PENDING.
+- ABSENT_CONFIRMED.
+- UNCERTAIN.
+- NO_DATA.
+
+Map these consistently to the existing public API and report categories.
+
+Document transition conditions.
+
+---
+
+## 19. Required state behavior
+
+SEARCHING:
+
+- No established lecturer.
+- Evaluate available candidates.
+- Do not assign presence merely because a person is visible.
+
+CANDIDATE_PROBATION:
+
+- Accumulate teacher-role evidence.
+- Evaluate physical continuity.
+- Reject ambiguous or contradictory candidates.
+
+PRESENT_DIRECT:
+
+- Current teacher-role evidence satisfies direct-presence requirements.
+
+PRESENT_TRACK_SUPPORTED:
+
+- Lecturer role is established.
+- Current person observation is physically compatible.
+- Instantaneous teacher-role confidence may be lower.
+- No sufficient contradictory evidence exists.
+
+TEMPORARILY_UNOBSERVED:
+
+- Current observation is temporarily unavailable.
+- Apply bounded continuity inference only where justified.
+
+DEPARTURE_PENDING:
+
+- Evidence suggests a possible departure.
+- Preserve event timing and uncertainty.
+- Apply the configured departure confirmation policy.
+
+ABSENT_CONFIRMED:
+
+- Sufficient evidence supports absence.
+
+UNCERTAIN:
+
+- Teacher role or continuity cannot be established.
+
+NO_DATA:
+
+- Source observations are unavailable.
+
+Do not convert all non-present states into absence.
+
+---
+
+## 20. Short detection-gap handling
+
+Evaluate short-gap continuity windows around 1–3 seconds as experimental starting values.
+
+Use a separately bounded maximum unsupported continuity window.
+
+Handle:
+
+- Temporary occlusion.
+- Detector misses.
+- Short tracking fragmentation.
+- Brief processing interruptions.
+- Reappearance of the same compatible person.
+
+Do not bridge camera outages as ordinary tracking gaps.
+
+Do not count a retained stale bounding box as a current observation.
+
+Where retrospective recorded-video evidence supports a bounded gap, reconcile the gap through the canonical engine.
+
+For live monitoring, distinguish provisional inference from subsequently finalized evidence.
+
+---
+
+## 21. Long-duration tracking support
+
+Do not impose a short stale-track timeout on a lecturer who is still being genuinely detected and physically tracked.
+
+These are different situations:
+
+A. Teacher-role confidence is low, but the same lecturer is currently observed.
+
+B. No current person observation exists and the tracker only predicts the old location.
+
+Situation A may continue to support presence while sufficient role and continuity evidence remains.
+
+Situation B must have a strict unsupported-continuity limit.
+
+Implement this distinction explicitly.
+
+This requirement is particularly important for the user's reported zero tracking-supported duration.
+
+---
+
+## 22. Preserve entry and exit accuracy
+
+Do not confuse:
+
+- First visible observation.
+- Teacher-role acquisition.
+- Arrival confirmation.
+- Last visible observation.
+- Tracking loss.
+- Physical departure.
+- Departure confirmation.
+
+Use source timestamps.
+
+Do not add the entire confirmation delay to actual presence duration.
+
+Do not extend presence by the institutional grace period.
+
+Do not infer physical classroom exit solely from leaving the camera field of view.
+
+Preserve uncertainty bounds where entry or exit is not directly observable.
+
+---
+
+## 23. Temporary absence and return
+
+Preserve existing support for:
+
+- Temporary absence.
+- Multiple departure and return cycles.
+- Final early departure.
+- Reacquisition.
+- Provisional and finalized report lifecycle.
+
+Confidence fluctuations alone must not create temporary absence events.
+
+A real temporary departure must not be hidden by confidence smoothing or role persistence.
+
+---
+
+# PHASE 4 — CANONICAL DURATION OPTIMIZATION
+
+## 24. Maintain one authoritative interval engine
+
+Use the existing canonical presence timeline.
+
+Ensure mutually exclusive intervals for:
+
+- Direct presence.
+- Tracking-supported or inferred presence.
+- Confirmed absence.
+- Uncertain.
+- No Data.
+
+If tracking-supported current observations and short-gap inference are represented separately internally, reconcile them without overlap.
+
+The supported presence total must equal the union of eligible direct and supported intervals.
+
+Do not count the same second twice.
+
+---
+
+## 25. Duration reconciliation
+
+For every completed recording:
+
+`source_duration = direct_presence + supported_non_direct_presence + confirmed_absence + uncertain + no_data`
+
+Apply the actual existing schema names.
+
+Use documented numerical tolerance.
+
+For scheduled monitoring, reconcile against the scheduled interval after clipping.
+
+For standalone recordings, reconcile against source duration.
+
+Do not derive duration from raw frame count when reliable timestamps are available.
+
+Do not use `last_seen - first_seen` as the authoritative presence duration.
+
+---
+
+## 26. Correct presence ratio semantics
+
+Inspect the existing presence-ratio calculation.
+
+Clearly distinguish:
+
+- Supported presence divided by total source or scheduled duration.
+- Monitoring coverage.
+- Uncertainty coverage.
+- Direct presence.
+- Tracking-supported presence.
+- Missing footage.
+
+Do not present supported presence ratio as a verified physical attendance percentage when substantial uncertainty exists.
+
+Preserve the current canonical denominator unless a demonstrated semantic defect requires correction.
+
+Document any changes.
+
+---
+
+## 27. Optional evidence bounds
+
+Where compatible with the current report contract, expose:
+
+- Supported presence duration.
+- Uncertain duration.
+- Maximum potentially present duration within observed footage.
+
+For example:
+
+Supported presence: 185 seconds.
+
+Uncertain: 296 seconds.
+
+Confirmed absence: zero.
+
+No Data: zero.
+
+The uncertain duration is unresolved, not confirmed absence.
+
+Do not present the maximum potentially present duration as actual presence.
+
+Do not silently convert uncertain intervals into present intervals.
+
+---
+
+# PHASE 5 — STUDIO STATUS AND REPORT CONSISTENCY
+
+## 28. Fix live presence indicator instability
+
+Inspect the Studio frontend and live monitoring frontend.
+
+Ensure the displayed presence state comes from the authoritative temporal presence engine.
+
+Do not derive the displayed YES, NO or N/A independently from instantaneous confidence.
+
+Do not allow bounding-box color thresholds to override presence state.
+
+Separate:
+
+- Instantaneous teacher-role confidence.
+- Smoothed or accumulated role evidence.
+- Physical tracking status.
+- Temporal presence status.
+
+Where appropriate, display:
+
+- Present — Direct.
+- Present — Tracking supported.
+- Temporarily unobserved.
+- Uncertain.
+- Absent.
+- No Data.
+
+Use the existing design system.
+
+Do not redesign the entire Studio page.
+
+---
+
+## 29. Preserve confidence visualization
+
+The bounding-box confidence color may continue changing according to the existing confidence tiers.
+
+However:
+
+- A yellow bounding box does not automatically mean absence.
+- A confidence score below the direct threshold does not automatically mean N/A.
+- The primary lecturer's established role must be evaluated through temporal evidence.
+
+Keep instantaneous confidence visible for transparency.
+
+Do not artificially increase displayed confidence scores.
+
+---
+
+## 30. Synchronize all consumers
+
+Verify consistent temporal presence states across:
+
+- Studio analysis.
+- Recorded video playback.
+- Live monitoring.
+- Progressive analysis.
+- Interactive presence timeline.
+- Session Analysis & Presence Report.
+- Class Start Report.
+- Early End Report.
+- CSV export.
+- JSON export.
+- PDF export.
+- Persisted canonical timeline.
+
+All consumers must use the same authoritative presence semantics.
+
+Remove duplicated frontend threshold logic where it causes inconsistency.
+
+---
+
+## 31. Improve report diagnostics
+
+Preserve existing Urbanist report design.
+
+Ensure the Session Analysis & Presence Report accurately displays:
+
+- Supported presence.
+- Direct presence.
+- Tracking-supported presence.
+- Confirmed absence.
+- Uncertain duration.
+- No Data.
+- Source duration.
+- Monitoring coverage.
+
+If short-gap inferred continuity is distinct from current tracking support, provide a clear breakdown where appropriate.
+
+Add concise explanations of uncertainty and tracking-supported presence.
+
+Do not display sample evidence as real evidence.
+
+---
+
+# PHASE 6 — CONTROLLED REGRESSION TESTS WITHOUT ANNOTATION
+
+## 32. Confidence fluctuation test
+
+Create a deterministic observation sequence representing one previously established lecturer.
+
+Maintain:
+
+- Compatible physical tracking.
+- Current-frame person detections.
+- Stable physical continuity.
+- No contradictory candidate evidence.
+
+Vary instantaneous teacher-role confidence above and below the acquisition threshold.
+
+Expected:
+
+- Direct presence may transition to tracking-supported presence.
+- Supported presence remains continuous where evidence justifies it.
+- No false confirmed absence.
+- No repeated unnecessary role reacquisition.
+- No unsupported presence extension.
+
+---
+
+## 33. Confidence recovery test
+
+Simulate:
+
+- High-confidence lecturer acquisition.
+- Temporary lower confidence.
+- Continued reliable physical tracking.
+- Confidence recovery.
+
+Expected:
+
+- Role assignment persists.
+- Presence remains supported.
+- Confidence recovery restores direct presence.
+- No artificial arrival or departure events.
+
+---
+
+## 34. Genuine departure test
+
+Simulate:
+
+- Established lecturer.
+- Valid presence observations.
+- Genuine departure evidence.
+- Subsequent absence.
+
+Expected:
+
+- Tracking-supported presence does not continue indefinitely.
+- Departure timing is preserved.
+- Confirmation policy is respected.
+- Absence is represented correctly.
+- No grace-period inflation.
+
+---
+
+## 35. Wrong-person track reuse test
+
+Simulate:
+
+- Established lecturer disappears.
+- Tracker reuses the same numeric ID for another person.
+- Motion or role evidence is incompatible.
+
+Expected:
+
+- Role inheritance is rejected.
+- Unsupported presence is not counted.
+- Candidate reassessment occurs.
+
+---
+
+## 36. Brief occlusion test
+
+Simulate:
+
+- Established lecturer.
+- Brief detection loss.
+- Compatible reappearance.
+
+Expected:
+
+- Bounded inferred continuity where justified.
+- No unnecessary confirmed absence.
+- No duplicate arrival event.
+- No stale track counted as direct presence.
+
+---
+
+## 37. Prolonged detection loss test
+
+Simulate:
+
+- Established lecturer.
+- Extended lack of current observations.
+- No reliable reappearance evidence.
+
+Expected:
+
+- Unsupported continuity expires.
+- State becomes uncertain or confirmed absent only when appropriate.
+- Presence is not extended indefinitely.
+
+---
+
+## 38. Camera interruption test
+
+Simulate:
+
+- Established lecturer.
+- Camera or RTSP interruption.
+- Stream recovery.
+
+Expected:
+
+- Interruption is classified as No Data.
+- No Data is not converted to presence or absence.
+- Valid observations before and after interruption are preserved.
+
+---
+
+## 39. Competing candidate test
+
+Simulate:
+
+- Established lecturer.
+- Another person with a temporarily higher teacher-role score.
+- Reliable physical continuity of the established lecturer.
+
+Expected:
+
+- No immediate unjustified role switch.
+- Candidate competition is evaluated over time.
+- Genuine sustained contradictory evidence can still trigger reassignment.
+
+---
+
+## 40. Seated and moving lecturer test
+
+Simulate confidence changes associated with:
+
+- Sitting.
+- Turning away.
+- Walking.
+- Partial occlusion.
+- Movement among students.
+
+Expected:
+
+- Reliable physical continuity supports role persistence.
+- No single posture is treated as mandatory teacher evidence.
+
+---
+
+## 41. Sampling-rate independence
+
+Run equivalent temporal observation sequences at multiple sampling rates.
+
+Verify:
+
+- Comparable duration results.
+- Comparable state transitions.
+- Time-based smoothing.
+- Time-based persistence.
+- Correct source timestamp handling.
+
+Do not implement thresholds that implicitly assume a fixed FPS.
+
+---
+
+## 42. Canonical duration regression
+
+Preserve existing verified examples:
+
+Example A:
+
+- Scheduled duration: 3,300 seconds.
+- Presence: 2,580 seconds.
+- Absence: 720 seconds.
+
+Example B:
+
+- Presence: 2,880 seconds.
+- Temporary absence: 420 seconds.
+- Final early departure: zero.
+
+Example C:
+
+- Presence: 2,460 seconds.
+- Absence: 840 seconds.
+- Temporary absence: 420 seconds.
+- Arrival delay: 420 seconds.
+- Delay beyond grace: 120 seconds.
+- Final early departure: zero.
+
+All examples must continue passing.
+
+---
+
+# PHASE 7 — REAL RECORDING REPLAY AND CONFIGURATION SELECTION
+
+## 43. Freeze baseline before modification
+
+Use the actual current commit and model configuration.
+
+Preserve baseline artifacts.
+
+Do not overwrite existing historical reports.
+
+Record the exact baseline replay commands.
+
+---
+
+## 44. Compare candidate temporal configurations
+
+Evaluate a small, bounded set of configurations involving:
+
+- Existing baseline.
+- Asymmetric confidence thresholds.
+- Time-aware smoothing.
+- Role persistence.
+- Tracking-supported presence.
+- Bounded short-gap continuity.
+- Combined justified configuration.
+
+Avoid exhaustive expensive parameter searches on the MacBook M2.
+
+Do not select configurations solely because they maximize presence duration.
+
+Reject configurations that introduce wrong-person persistence or conceal genuine tracking loss.
+
+---
+
+## 45. Replay Day25 and Mar31
+
+For each recording, compare baseline and candidate:
+
+- Source duration.
+- Direct presence.
+- Tracking-supported presence.
+- Short-gap inferred presence, if distinct.
+- Total supported presence.
+- Confirmed absence.
+- Uncertain duration.
+- No Data.
+- Presence-state transition count.
+- Confidence-only state transition count.
+- Physical tracking fragmentation.
+- Candidate switches.
+- Initial acquisition latency.
+- Longest unsupported continuity.
+- Processing FPS.
+- Peak memory.
+
+Explain every substantial duration change.
+
+Specifically investigate the Day25 report showing approximately 185 seconds supported presence and 296 seconds uncertainty.
+
+Compare against historical Day25 reports only after verifying identical source and comparable configuration.
+
+---
+
+## 46. Produce transition-level evidence
+
+For representative intervals where the baseline becomes uncertain but the candidate maintains supported presence, provide diagnostic evidence showing:
+
+- Source timestamp range.
+- Physical tracking ID.
+- Current observation availability.
+- Motion compatibility.
+- Instantaneous role confidence.
+- Accumulated role evidence.
+- Baseline state.
+- Candidate state.
+- Reason for candidate state.
+
+Also provide representative cases where the candidate correctly refuses to maintain presence.
+
+Do not report only favorable examples.
+
+---
+
+## 47. Candidate acceptance criteria
+
+Accept a temporal correction only when:
+
+- Confidence-only oscillations are reduced in controlled tests.
+- Currently observed reliable lecturer tracks can contribute tracking-supported presence.
+- Stale tracks cannot contribute direct presence.
+- Genuine departures remain detectable.
+- Wrong-person role inheritance remains prevented.
+- No Data semantics remain correct.
+- Canonical durations reconcile.
+- Report and frontend states remain consistent.
+- Existing regression tests pass.
+- Resource usage remains acceptable.
+
+Do not require an arbitrary 90% or 100% presence ratio.
+
+Do not claim measured real-world accuracy without independent ground truth.
+
+---
+
+# PHASE 8 — PERFORMANCE AND HARDWARE CONSTRAINTS
+
+## 48. Keep temporal logic lightweight
+
+Hardware:
+
+- MacBook M2.
+- 8 GB unified memory.
+- 256 GB storage.
+
+The current endurance test stopped at the host swap guard after 211 seconds.
+
+Do not introduce another heavyweight inference model for this temporal correction unless absolutely justified.
+
+Prefer lightweight per-track state, time-based smoothing, bounded evidence buffers and deterministic state transitions.
+
+Keep memory usage bounded.
+
+Do not retain every decoded frame in memory.
+
+Do not create unnecessary duplicate recordings or model weights.
+
+Preserve existing capacity and resource guards.
+
+---
+
+## 49. Benchmark temporal overhead
+
+Measure:
+
+- Additional per-observation processing time.
+- Peak memory change.
+- State-buffer size.
+- Replay throughput.
+- Database persistence overhead.
+- Report-generation overhead.
+
+Ensure the correction does not materially degrade the existing inference pipeline.
+
+Document actual measurements.
+
+---
+
+# PHASE 9 — FINAL VERIFICATION
+
+## 50. Full regression testing
+
+Run:
+
+- Existing 280-test baseline.
+- New temporal stability tests.
+- Canonical presence tests.
+- Teacher-role tracking tests.
+- Recorded analysis tests.
+- Live monitoring tests.
+- Report lifecycle tests.
+- MediaMTX and FFmpeg RTSP fixture.
+- Authentication and authorization tests.
+- Export tests.
+- Storage and retention tests.
+
+Preserve all legitimate existing tests.
+
+Run Pyright using the same configuration that previously reported zero diagnostics.
+
+Run Python compileall.
+
+Run JavaScript syntax checks.
+
+Run Git diff checks.
+
+Do not weaken safeguards to make tests pass.
+
+---
+
+## 51. Actual Studio browser verification
+
+Safely restart the ClassPulse application if required.
+
+Verify the running process uses the updated implementation.
+
+Do not terminate unrelated processes.
+
+Open the actual Studio page.
+
+Analyze the authorized Day25 recording in a fresh session.
+
+Verify:
+
+- Correct model and profile.
+- Teacher bounding-box rendering.
+- Physical track continuity.
+- Instantaneous confidence changes.
+- Stable temporal presence where justified.
+- Tracking-supported presence accounting.
+- Interactive timeline.
+- Report metrics.
+- Evidence gallery.
+- CSV and JSON exports.
+- Annotated video behavior.
+
+Check that the report modal and Studio status use the same canonical data.
+
+Inspect actual screenshots.
+
+Do not merely verify HTTP status codes.
+
+---
+
+## 52. Historical report preservation
+
+Do not silently rewrite previously finalized reports.
+
+If historical reports need recalculation, use an explicit reanalysis or versioned regeneration workflow.
+
+Preserve:
+
+- Original model version.
+- Original policy snapshot.
+- Original configuration.
+- Original report artifact.
+- New analysis provenance.
+
+Clearly identify newly generated results.
+
+---
+
+## 53. Documentation and local commits
+
+Update:
+
+- `docs/IMPLEMENTATION_PROGRESS.md`
+- `docs/FINAL_ACCEPTANCE_REPORT.md`
+- Existing model and temporal architecture documentation.
+- Existing release acceptance checklist.
+
+Create a focused document if no equivalent exists:
+
+`docs/TEMPORAL_PRESENCE_STABILITY_REPORT.md`
+
+Include:
+
+- Root cause.
+- Exact affected code paths.
+- Baseline configuration.
+- Corrected architecture.
+- State transition rules.
+- Configuration experiments.
+- Day25 comparison.
+- Mar31 comparison.
+- Transition-level evidence.
+- Performance impact.
+- Regression results.
+- Remaining limitations.
+
+Create coherent local Git commits.
+
+Do not push to origin.
+
+Do not commit private recordings or evidence.
+
+---
+
+## 54. Final completion report
+
+Provide a concise but detailed report containing:
+
+1. Exact root cause of presence fluctuation.
+2. Exact reason tracking-supported presence was zero.
+3. Whether stale report artifacts contributed to the problem.
+4. Files and functions corrected.
+5. New temporal presence logic.
+6. Final configuration values.
+7. Day25 before-and-after metrics.
+8. Mar31 before-and-after metrics.
+9. Presence-state transition counts.
+10. Confidence-only transition counts.
+11. Tracking-supported duration.
+12. Confirmed absence and uncertainty.
+13. Performance overhead.
+14. Full test results.
+15. Pyright results.
+16. Browser verification.
+17. Latest local commit.
+18. Remaining limitations.
+
+Do not claim that increased presence duration alone proves improved accuracy.
+
+Do not request manual annotation.
+
+Do not stop at an implementation plan.
+
+Begin actual root cause investigation and implementation immediately.
+
+The primary objective is stable, evidence-supported teacher presence estimation without sacrificing genuine departure detection, tracking integrity or uncertainty handling.

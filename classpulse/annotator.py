@@ -345,7 +345,8 @@ def annotate_video_from_states(
             writer.close()
     finally:
         cap.release()
-    digest = hashlib.sha256(output_video.read_bytes()).hexdigest()
+    with output_video.open("rb") as rendered_video:
+        digest = hashlib.file_digest(rendered_video, "sha256").hexdigest()
     return {
         "output_video": str(output_video),
         "frames_written": frames_written,

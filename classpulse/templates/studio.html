@@ -155,15 +155,19 @@
         <div id="cp-frame-result" style="display:grid;gap:8px;padding:10px 12px;border-radius:10px;background:var(--bg-inset);border:1px solid var(--border-subtle);">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <span style="font-size:0.75rem;font-weight:700;letter-spacing:0.06em;color:var(--muted);">TEACHER PRESENT</span>
-            <span class="pill pill-neutral" id="cp-fr-present">NO</span>
+            <span class="pill pill-neutral" id="cp-fr-present">Uncertain</span>
           </div>
           <div style="display:grid;gap:4px;">
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.75rem;">
-              <span style="font-weight:700;letter-spacing:0.06em;color:var(--muted);">CONFIDENCE SCORE</span>
+              <span style="font-weight:700;letter-spacing:0.06em;color:var(--muted);">INSTANTANEOUS ROLE CONFIDENCE</span>
               <span class="num" id="cp-fr-conf" style="font-weight:700;">N/A</span>
             </div>
             <div style="height:6px;border-radius:999px;background:var(--border);overflow:hidden;">
               <div id="cp-fr-bar" style="height:100%;width:0%;background:#8a94a6;transition:width 120ms ease, background-color 120ms ease;"></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;gap:8px;font-size:0.75rem;">
+              <span>Accumulated role evidence</span>
+              <span class="num" id="cp-fr-role-evidence">—</span>
             </div>
           </div>
         </div>

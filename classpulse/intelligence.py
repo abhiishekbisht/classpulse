@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 import math
 from typing import Deque
 
-from .tracking import MIN_ROLE_CONFIDENCE
+from .presence import State
+from .tracking import AnonymousTrack, MIN_ROLE_CONFIDENCE
 
 
 @dataclass
@@ -18,13 +19,108 @@ class PrimaryTeacherAssociation:
     last_supported: float | None = None
     status: str = "searching"
     seen_while_supported: set[str] = field(default_factory=set)
+    role_evidence: float | None = None
+    evidence_at: float | None = None
+    contradictory_since: float | None = None
+    gap_started_at: float | None = None
+    recovered_gap_at: float | None = None
+    challenger_id: str | None = None
+    challenger_since: float | None = None
+    last_person_observation: float | None = None
 
     def acquire(self, track_id: str, now: float) -> None:
         returning = self.status == "departed"
         self.track_id = track_id
         self.last_direct = self.last_supported = now
         self.status = "returned" if returning else "confirmed"
+        self._clear_evidence()
         self.seen_while_supported.clear()
+
+    def _clear_evidence(self) -> None:
+        self.role_evidence = self.evidence_at = self.contradictory_since = None
+        self.gap_started_at = self.recovered_gap_at = None
+        self.challenger_id = self.challenger_since = None
+        self.last_person_observation = None
+
+    def allows_switch(self, challenger: AnonymousTrack | None, decision: TeacherDecision,
+                      now: float, config: RoleIntelligenceConfig, *, direct_threshold: float) -> bool:
+        """Require sustained superiority on one currently observed alternative."""
+        if (challenger is None or challenger.track_id == self.track_id or challenger.ambiguous
+                or self.track_id is None or self.last_direct == now
+                or (self.role_evidence is not None and self.role_evidence >= config.minimum_confidence)
+                or (challenger.observations[-1].teacher_confidence or 0.0) < direct_threshold
+                or decision.confidence - decision.candidate_scores.get(self.track_id, 0.0) < config.switch_margin
+                or decision.evidence.get(challenger.track_id, {}).get("positive_time_bins", 0)
+                < config.switch_confirmation_observations):
+            self.challenger_id = self.challenger_since = None
+            return False
+        if challenger.track_id != self.challenger_id or self.challenger_since is None:
+            self.challenger_id, self.challenger_since = challenger.track_id, now
+        return now - self.challenger_since >= config.confirmation_span_seconds
+
+    def evaluate_current(
+        self, track: AnonymousTrack, now: float, config: RoleIntelligenceConfig, *, direct_threshold: float,
+    ) -> tuple[State, str]:
+        """Validate an established role against a current, motion-associated observation."""
+        obs = track.observations[-1]
+        self.recovered_gap_at = None
+        if (track.track_id != self.track_id or track.ambiguous or obs.timestamp != now
+                or (track.first_seen == now and track.transition == "provisional_reset")):
+            self.gap_started_at = None
+            return State.UNKNOWN, "incompatible_physical_observation"
+
+        score = obs.teacher_confidence
+        direct = score is not None and score >= direct_threshold
+        if obs.person_confidence is not None:
+            self.last_person_observation = now
+        recent_person = (self.last_person_observation is not None
+                         and now - self.last_person_observation <= config.role_continuity_hold_seconds)
+        # Either detector can supply current geometry. A weak teacher-only crop
+        # needs recent independent person evidence before it can carry the role.
+        physical = obs.association_score is not None and (
+            obs.person_confidence is not None
+            or (score is not None and (score >= config.retention_confidence_floor or recent_person)))
+        state, reason = State.UNKNOWN, "insufficient_role_evidence"
+        if direct or physical:
+            since = 0.0 if self.evidence_at is None else max(0.0, now - self.evidence_at)
+            if score is not None:
+                weight = -math.expm1(-since / config.track_presence_smoothing_seconds)
+                if self.role_evidence is None:
+                    self.role_evidence = score
+                else:
+                    self.role_evidence += weight * (score - self.role_evidence)
+                if score < config.retention_confidence_floor:
+                    if self.contradictory_since is None:
+                        self.contradictory_since = now
+                else:
+                    self.contradictory_since = None
+            elif self.role_evidence is not None:
+                # Missing model output ages the previous evidence without registering a negative score.
+                self.role_evidence *= math.exp(-since / max(.01, config.tracked_continuity_hold_seconds))
+                self.contradictory_since = None
+            self.evidence_at = now
+            if direct:
+                state, reason = State.PRESENT, "current_teacher_evidence"
+            elif self.role_evidence is not None and self.role_evidence >= config.retention_confidence_floor:
+                state, reason = State.INFERRED, "observed_track_role_retained"
+            elif (self.contradictory_since is not None
+                  and now - self.contradictory_since >= config.track_presence_contradiction_seconds):
+                self.leave_view()
+                return State.UNKNOWN, "sustained_contradictory_role_evidence"
+            elif physical and self.role_evidence is not None:
+                reason = "accumulated_role_evidence_expired"
+                if (self.last_supported is not None
+                        and now - self.last_supported > config.role_continuity_hold_seconds):
+                    self.leave_view()
+                    return State.UNKNOWN, reason
+        if state != State.UNKNOWN:
+            if (physical and track.transition == "recovered" and self.gap_started_at is not None
+                    and self.last_supported is not None
+                    and now - self.last_supported <= config.track_presence_short_gap_seconds):
+                self.recovered_gap_at = self.gap_started_at
+            self.observe(now, direct=direct, recovered=track.transition == "recovered")
+        self.gap_started_at = None
+        return state, reason
 
     def observe(self, now: float, *, direct: bool, recovered: bool) -> None:
         if direct:
@@ -35,21 +131,28 @@ class PrimaryTeacherAssociation:
         else:
             self.status = "recovering" if recovered else "tracking"
 
-    def miss(self, now: float, tolerance: float) -> None:
+    def miss(self, now: float, tolerance: float, *, gap_eligible: bool = False) -> None:
         if self.status != "departed":
             self.status = ("occluded" if self.last_supported is not None
                            and now - self.last_supported <= tolerance else "uncertain")
+        if gap_eligible and self.status == "occluded":
+            if self.gap_started_at is None:
+                self.gap_started_at = now
+        else:
+            self.gap_started_at = None
 
     def depart(self, *, release: bool = False) -> None:
         self.status = "departed"
         if release:
             self.track_id = None
             self.last_direct = self.last_supported = None
+            self._clear_evidence()
 
     def leave_view(self) -> None:
         self.track_id = None
         self.last_direct = self.last_supported = None
         self.status = "uncertain"
+        self._clear_evidence()
         self.seen_while_supported.clear()
 
 
@@ -123,6 +226,9 @@ class RoleIntelligenceConfig:
     switch_confirmation_observations: int = 3
     tracked_continuity_hold_seconds: float = 5.0
     perspective_ambiguity: bool = False
+    track_presence_smoothing_seconds: float = 0.0
+    track_presence_contradiction_seconds: float = 2.0
+    track_presence_short_gap_seconds: float = 0.9
 
     def __post_init__(self):
         if (self.mode not in {"baseline", "temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}
@@ -139,6 +245,9 @@ class RoleIntelligenceConfig:
                 or not 0 <= self.switch_margin <= 1
                 or self.switch_confirmation_observations < 1
                 or not math.isfinite(self.tracked_continuity_hold_seconds) or self.tracked_continuity_hold_seconds < 0
+                or any(not math.isfinite(value) or value < 0 for value in (
+                    self.track_presence_smoothing_seconds, self.track_presence_contradiction_seconds,
+                    self.track_presence_short_gap_seconds))
                 or not math.isfinite(self.role_continuity_hold_seconds) or self.role_continuity_hold_seconds < 0
                 or not math.isfinite(self.continuity_decay_per_second) or self.continuity_decay_per_second < 0
                 or self.confirmation_observations < 1 or self.release_contradiction_bins < 1

@@ -71,3 +71,7 @@ FastAPI serves the Jinja templates and modules in `classpulse/static/js`. The op
 The audit uses the existing 35-recording benchmark, the authorized Day25 and Mar31 comparison, the SCB5 validation scope documented in the model manifest, and controlled fixtures. The cached replay runs tracking and role inference on the original model predictions. Its wall time excludes neural inference.
 
 The follow-up adds effective-date revisions for recurring slots, configurable institutional closure dates, and audited idle retention. The preview renderer keeps one latest frame and one prioritized evidence frame, including near scheduled deadlines. The deployment still requires authoritative institutional calendar data and an approved retention policy.
+
+### Track-aware temporal presence
+
+Recorded G3 and newly scheduled live and webcam sessions share an established lecturer association with timestamp-based role evidence. Direct presence requires a current teacher observation at the profile threshold. A lower or unavailable role score can retain tracking support when current geometry passes motion association and sufficient role evidence remains. The ledger can retrospectively revise a short, clean detection gap after a compatible return. It preserves missing footage and confirmed absence as separate states. Studio and exports consume the canonical observation and intervals. See [Temporal Presence Stability](TEMPORAL_PRESENCE_STABILITY_REPORT.md).

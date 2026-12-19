@@ -495,12 +495,16 @@ def start_webcam(request: WebcamStartRequest, _auth: AuthContext = Depends(requi
         identifier = uuid.uuid4().hex
         lecture_context = None
         classroom_id = None
+        geometry = None
         if request.lecture_occurrence_id:
             found = TimetableRepository().get_occurrence_with_classroom(request.lecture_occurrence_id)
             if not found:
                 raise HTTPException(422, "Selected lecture occurrence was not found.")
             occ, cls_row = found
             classroom_id = occ["classroom_id"]
+            if cls_row.get("calibration"):
+                from .calibration import CameraCalibration
+                geometry = CameraCalibration.from_dict(cls_row["calibration"])
             lecture_context = {
                 "occurrence_id": occ["id"],
                 "classroom_id": classroom_id,
@@ -514,19 +518,21 @@ def start_webcam(request: WebcamStartRequest, _auth: AuthContext = Depends(requi
                 "scheduled_start_at": occ["scheduled_start_at"],
                 "scheduled_end_at": occ["scheduled_end_at"],
             }
+        role_profile = DEFAULT_RECORDED_PROFILE if lecture_context else DEFAULT_PROFILE
         snapshot = dict(session_id=identifier, source_id=None, source_mode="webcam_neural",
             lecture_context=lecture_context,
             lifecycle="RUNNING", duration=0.0, elapsed=0.0, frame_width=None, frame_height=None,
             model_version="E02 + YOLO11n", tracker="ByteTrack + anonymous temporal tracker",
-            performance=dict(configuration=dict(profile="hybrid_g", image_size=640, sampling_fps=5),
+            performance=dict(configuration=dict(profile=role_profile, image_size=640, sampling_fps=5),
                              requested_device="mps", actual_device=None, frames_processed=0, dropped_preview_frames=0))
         repo = StudioRepository()
         try:
             persist(lambda: repo.create_analysis(
-                identifier, None, source_type="webcam", classroom_id=classroom_id,
+                identifier, None, source_type="webcam", model_profile=role_profile, classroom_id=classroom_id,
                 lecture_occurrence_id=request.lecture_occurrence_id,
             ), session_id=identifier, stage="session_registration")
-            webcam.start(device="mps", camera_label=request.camera_label)
+            webcam.start(device="mps", camera_label=request.camera_label,
+                         classroom_context=bool(lecture_context), geometry=geometry, role_profile=role_profile)
             persist(lambda: repo.save_snapshot(snapshot), session_id=identifier, stage="session_persistence")
         except Exception as exc:
             if webcam.active:
