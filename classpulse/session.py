@@ -492,9 +492,9 @@ class Session:
                 return
             key = round(float(ts), 6)
             candidate_packets[key] = packet
-            if len(candidate_packets) > 32:
-                # Retain the earliest candidate frames and drop stale middle entries.
-                oldest = sorted(candidate_packets)[16]
+            if len(candidate_packets) > 8:
+                # Retain the earliest 4 candidate frames and drop stale middle entries.
+                oldest = sorted(candidate_packets)[4]
                 candidate_packets.pop(oldest, None)
 
         def capture_report_evidence(synced_records: list[dict], now: float, current_packet: Frame | None) -> bool:
@@ -1152,8 +1152,40 @@ class Session:
                             selected = None
                     if selected is None:
                         # A gap through a competing or ambiguous detection is never bridged.
-                        primary.miss(t, self.tracking_config.occlusion_tolerance_seconds,
-                                     gap_eligible=track_aware and not tracked and not self.fusion.raw_teacher_candidates)
+                        competing_teacher_present = any(
+                            tr.track_id != primary.track_id
+                            and tr.observations
+                            and tr.last_seen == t
+                            and (
+                                (tr.observations[-1].teacher_confidence or 0.0) >= self.role_confirmation_threshold
+                                or (tr.ambiguous and (tr.observations[-1].teacher_confidence or 0.0) >= MIN_ROLE_CONFIDENCE)
+                            )
+                            for tr in tracked
+                        ) or any(
+                            c.confidence >= self.role_confirmation_threshold
+                            for c in self.fusion.raw_teacher_candidates
+                        )
+                        if (
+                            track_aware
+                            and not competing_teacher_present
+                            and role_config.track_presence_debounce_seconds > 0
+                            and primary.role_evidence is not None
+                            and primary.role_evidence >= role_config.minimum_confidence
+                            and primary.last_supported is not None
+                            and 0 < (t - primary.last_supported) <= role_config.track_presence_debounce_seconds
+                            and historical is not None
+                            and not historical.ambiguous
+                        ):
+                            selected = historical
+                            direct_support = False
+                            physical_support = True
+                            presence_reason = "temporal_debounce_hold"
+                        else:
+                            primary.miss(
+                                t,
+                                self.tracking_config.occlusion_tolerance_seconds,
+                                gap_eligible=track_aware and not competing_teacher_present,
+                            )
                         if primary.gap_started_at is not None:
                             presence_reason = "temporarily_unobserved"
                         if (historical is not None and historical.last_seen < t

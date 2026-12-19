@@ -262,3 +262,19 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 - Exact resume point. Continue browser/export postflight using the saved isolated session ID in `private-data/audits/temporal_presence/browser-session.txt` and `browser_resume.py` if needed. Once system swap is stable, use `browser.py` from the same directory with the isolated database for a new full neural run. Preserve the cancelled session, cached replay, historical report, and all 280 prior regressions.
 - Verified batch. **287 tests and 10 subtests** passed with real RTSP, 17 targeted tests passed, and Pyright reported zero diagnostics across 134 files. The cached Studio run, verified report and annotated video completed. The next unverified execution is the fresh 10 FPS neural run after the memory prerequisite is satisfied. The commit containing this entry is the implementation checkpoint.
 - Local deployment. Replaced the idle, stale port-8000 worker with the verified implementation at `a96e86a` and confirmed ready health and the updated Studio controls. The remaining resume target is a full fresh 10 FPS neural run on a host with stable swap. Existing reports and completed cached acceptance can be reused.
+
+## Temporal Presence Engine V2, Gap Stabilization & Memory Optimization from `94b08dd` — 2026-12-19
+
+- **Transition Root Cause & Episode Stabilization ([intelligence.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/intelligence.py), [session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py)):**
+  - Fixed `primary.miss(..., gap_eligible=...)` in `session.py` where `not tracked` was `False` whenever seated students remained in `tracked`, blocking retrospective short-gap (`<= 0.9s`) continuity on 1-frame teacher misses. Replaced with `not competing_teacher_present` and allowed `evaluate_current` to bridge clean `<= 0.9s` gaps across `{"recovered", "continued", "steady"}` transitions.
+  - Added opt-in `track_presence_debounce_seconds` on `RoleIntelligenceConfig` (tested in [test_temporal_engine_v2.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_temporal_engine_v2.py)) and provenance fields (`temporal_engine_version`, `track_recovery_enabled`) in [monitor.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/monitor.py).
+- **Memory Optimization & 5 vs 10 FPS Fresh Neural Inference ([detectors.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/detectors.py), [session.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/session.py)):**
+  - Wrapped `LocalDetector.predict()` in `torch.inference_mode()`, explicitly freed tensor references, added periodic `torch.mps.empty_cache()` every 150 MPS calls, and bounded `candidate_packets` to 8 frames (~150 MB reduction).
+  - **Fresh `Mar31` (`5 FPS`):** `70.61s` wall, `631.0 MB` peak RSS, `242.84s` present + `31.63s` inferred (`274.47s` supported), `63.13s` unknown.
+  - **Fresh `Day25` (`5 FPS`):** `94.19s` wall, `631.0 MB` peak RSS, `329.73s` present + `33.43s` inferred (`363.16s` supported), `117.98s` unknown.
+  - **Fresh `Day25` (`10 FPS`, completed all 4,812 samples):** `171.23s` wall, `631.0 MB` peak RSS, `+51.1 MB` swap delta, `218.02s` present + `23.42s` inferred (`241.44s` supported), `239.71s` unknown.
+- **Verification:**
+  - Pyright: `0` errors, `0` warnings across `135` files; `node --check`, `compileall`, and `git diff --check` passed.
+  - Playwright Chrome verified `/studio` and `/api/health` (`hybrid_g3`, `allow_track_recovery=True`, `0` page errors, `0` HTTP 5xx).
+  - Full `pytest` with MediaMTX + FFmpeg RTSP: **`289 passed, 10 subtests passed, 0 failed`** (`41.27s`).
+  - Remaining gates: 15-minute / multi-camera endurance capacity and independent field accuracy (unverified without human-reviewed labels).

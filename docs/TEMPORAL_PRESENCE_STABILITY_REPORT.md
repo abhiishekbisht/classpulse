@@ -59,3 +59,18 @@ In isolated Studio session `e12a8f5b-4f30-470e-b711-163d0e497da9`, Chrome verifi
 A bounded persistence probe wrote 400 matching observations in 16 transactions for each configuration, with three runs per configuration in isolated PostgreSQL. Median write time was 300.7 ms for frozen rows and 295.3 ms for corrected rows. Median report-generation time was 262.9 ms and 244.8 ms respectively. These differences are within the observed run-to-run variation. Raw timings are in `persistence-overhead.jsonl`.
 
 The stale port-8000 Studio worker was restarted after confirming there were no recent running sessions or due camera assignments. The replacement is loopback-only. Its health endpoint reported ready with Hybrid G3, and the live Studio HTML served the new presence controls. The isolated reanalysis and the unchanged original report remain available separately.
+
+## Temporal Presence Engine V2 Stabilization & Memory Optimization — 2026-12-19
+
+- **Root Cause of Remaining Short Uncertainty Dips:**
+  - In `classpulse/session.py`, `primary.miss(..., gap_eligible=track_aware and not tracked and not self.fusion.raw_teacher_candidates)` evaluated to `False` whenever seated students remained in `tracked`, preventing retrospective short-gap (`<= 0.9s`) reconciliation on 1-frame teacher misses (`68` short runs `<= 1.0s` in Day25, `79` in Mar31).
+  - Updated `gap_eligible` to check `not competing_teacher_present` (ignoring unrelated seated students) and allowed `evaluate_current` to bridge clean `<= 0.9s` gaps across `{"recovered", "continued", "steady"}` transitions on the same track. Added opt-in `track_presence_debounce_seconds` on `RoleIntelligenceConfig` (tested in `tests/test_temporal_engine_v2.py`, kept `0.0` in `hybrid_g3` so live per-frame `observation_state` preserves unbridged `unknown` during raw occlusion).
+- **Matched 5 FPS Cached Replay (`candidate4`):**
+  - `Day25`: `325.125s` direct + `41.441s` inferred = `366.566s` supported (`114.581s` unknown vs `134.201s` baseline).
+  - `Mar31`: `235.235s` direct + `37.638s` inferred = `272.873s` supported (`64.731s` unknown vs `66.733s` baseline).
+- **Memory Optimization & Complete 5 FPS vs 10 FPS Fresh Neural Inference:**
+  - Wrapped `LocalDetector.predict()` in `torch.inference_mode()`, explicitly released `results`/`result`/`boxes` tensor references, added periodic `torch.mps.empty_cache()` every 150 MPS calls, and reduced `candidate_packets` frame cache from `32` to `8` entries (~150 MB reduction).
+  - **Fresh `Mar31_CamD_1_Credits.mp4` (`5 FPS`, `337.60s`):** `70.61s` wall (`4.78x` real-time), `631.0 MB` peak RSS, `242.84s` present + `31.63s` inferred (`274.47s` supported), `63.13s` unknown.
+  - **Fresh `Day25_CamD_1.mp4` (`5 FPS`, `481.15s`):** `94.19s` wall (`5.11x` real-time), `631.0 MB` peak RSS, `329.73s` present + `33.43s` inferred (`363.16s` supported), `117.98s` unknown.
+  - **Fresh `Day25_CamD_1.mp4` (`10 FPS`, `481.15s`, completed all 4,812 samples without hitting the 1 GiB swap guard):** `171.23s` wall (`2.81x` real-time), `631.0 MB` peak RSS, `+51.1 MB` swap delta, `218.02s` present + `23.42s` inferred (`241.44s` supported), `239.71s` unknown. **5 FPS** is faster and more stable than 10 FPS under `track_buffer_seconds=2.5`.
+- **Verification:** Pyright `0` errors / `0` warnings across `135` files; `node --check`, `compileall`, and `git diff --check` passed; Playwright Studio verified (`hybrid_g3`, `allow_track_recovery=True`, `0` errors); full `pytest` passed **`289 passed, 10 subtests passed, 0 failed`** (`41.27s`).

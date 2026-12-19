@@ -114,7 +114,8 @@ class PrimaryTeacherAssociation:
                     self.leave_view()
                     return State.UNKNOWN, reason
         if state != State.UNKNOWN:
-            if (physical and track.transition == "recovered" and self.gap_started_at is not None
+            if ((direct or physical) and track.transition in {"recovered", "continued", "steady"}
+                    and self.gap_started_at is not None
                     and self.last_supported is not None
                     and now - self.last_supported <= config.track_presence_short_gap_seconds):
                 self.recovered_gap_at = self.gap_started_at
@@ -229,6 +230,7 @@ class RoleIntelligenceConfig:
     track_presence_smoothing_seconds: float = 0.0
     track_presence_contradiction_seconds: float = 2.0
     track_presence_short_gap_seconds: float = 0.9
+    track_presence_debounce_seconds: float = 0.0
 
     def __post_init__(self):
         if (self.mode not in {"baseline", "temporal", "temporal_spatial", "adaptive_v2", "adaptive_v3"}

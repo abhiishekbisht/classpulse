@@ -101,6 +101,7 @@ class LocalDetector:
         self.actual_device: str | None = None
         self.last_timing = {"preprocessing_ms": None, "inference_ms": None, "postprocessing_ms": None}
         self.initialization_ms = 0.0
+        self._predict_calls = 0
         if not math.isfinite(nms_iou) or not 0 <= nms_iou <= 1:
             raise ValueError("NMS IoU must be in [0, 1]")
         self.nms_iou = nms_iou
@@ -164,28 +165,44 @@ class LocalDetector:
             raise ModelError("Loaded detector cannot predict")
         started = perf_counter()
         options = {"imgsz": self.resolution} if self.resolution else {}
-        results = predict(frame.image, conf=self.threshold, iou=self.nms_iou,
-                          device=self.device, verbose=False, **options)
-        result = next(iter(results), None) if isinstance(results, Iterable) else None
-        elapsed_ms = (perf_counter() - started) * 1000
-        speed = getattr(result, "speed", {}) or {}
-        self.last_timing = {"preprocessing_ms": speed.get("preprocess"),
-                            "inference_ms": speed.get("inference", elapsed_ms),
-                            "postprocessing_ms": speed.get("postprocess")}
-        predictor = getattr(self.model, "predictor", None)
-        actual = getattr(predictor, "device", None) or getattr(self.model, "device", None)
-        self.actual_device = str(actual) if actual is not None else f"requested:{self.device} (backend did not report actual device)"
-        boxes = getattr(result, "boxes", None)
-        if boxes is None:
-            return []
-        return [
-            Prediction(frame.identifier, frame.timestamp, (float(x1), float(y1), float(x2), float(y2)),
-                       self.spec.identifier, self.spec.version, self.spec.label,
-                       float(score), self.spec.backend, class_id=int(label))
-            for label, score, (x1, y1, x2, y2) in zip(
-                boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist(), strict=True,
-            ) if int(label) == self.class_id
-        ]
+        try:
+            import torch
+            ctx = torch.inference_mode()
+        except ImportError:
+            torch = None
+            from contextlib import nullcontext
+            ctx = nullcontext()
+        with ctx:
+            results = predict(frame.image, conf=self.threshold, iou=self.nms_iou,
+                              device=self.device, verbose=False, **options)
+            result = next(iter(results), None) if isinstance(results, Iterable) else None
+            elapsed_ms = (perf_counter() - started) * 1000
+            speed = getattr(result, "speed", {}) or {}
+            self.last_timing = {"preprocessing_ms": speed.get("preprocess"),
+                                "inference_ms": speed.get("inference", elapsed_ms),
+                                "postprocessing_ms": speed.get("postprocess")}
+            predictor = getattr(self.model, "predictor", None)
+            actual = getattr(predictor, "device", None) or getattr(self.model, "device", None)
+            self.actual_device = str(actual) if actual is not None else f"requested:{self.device} (backend did not report actual device)"
+            boxes = getattr(result, "boxes", None)
+            if boxes is None:
+                out: list[Prediction] = []
+            else:
+                out = [
+                    Prediction(frame.identifier, frame.timestamp, (float(x1), float(y1), float(x2), float(y2)),
+                               self.spec.identifier, self.spec.version, self.spec.label,
+                               float(score), self.spec.backend, class_id=int(label))
+                    for label, score, (x1, y1, x2, y2) in zip(
+                        boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist(), strict=True,
+                    ) if int(label) == self.class_id
+                ]
+        del results, result, boxes
+        self._predict_calls += 1
+        if torch is not None and str(self.device).startswith("mps") and self._predict_calls % 150 == 0:
+            mps_mod = getattr(torch, "mps", None)
+            if mps_mod is not None and hasattr(mps_mod, "empty_cache"):
+                mps_mod.empty_cache()
+        return out
 
 
 

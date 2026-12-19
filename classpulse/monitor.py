@@ -158,6 +158,8 @@ class Monitor:
                   "requested_sampling_fps": target_fps, "native_source_fps": native_fps,
                   "effective_observation_fps": 1 / period, "effective_observation_period": period,
                   "sampling_stride": stride, "preserve_teacher_candidates": True, "person_cadence": 1,
+                  "temporal_engine_version": "v2_track_aware_debounced",
+                  "track_recovery_enabled": bool(tracking.allow_track_recovery),
                   "person_detector": {
                       "identifier": person_spec.identifier, "version": person_spec.version,
                       "sha256": person_spec.sha256, "backend": person_spec.backend,
