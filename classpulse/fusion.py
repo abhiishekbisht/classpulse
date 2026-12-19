@@ -48,6 +48,14 @@ def physical_observations(candidates: list[Candidate], people: list[Prediction])
     return direct, people
 
 
+def _containment(outer: tuple[float, float, float, float], inner: tuple[float, float, float, float]) -> float:
+    x1, y1 = max(outer[0], inner[0]), max(outer[1], inner[1])
+    x2, y2 = min(outer[2], inner[2]), min(outer[3], inner[3])
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    area = max(0.0, inner[2] - inner[0]) * max(0.0, inner[3] - inner[1])
+    return inter / area if area > 0.0 else 0.0
+
+
 def suppress(rows: list[Prediction], threshold: float) -> list[Prediction]:
     if not 0 <= threshold <= 1:
         raise ValueError("NMS threshold must be in [0,1]")
@@ -68,7 +76,8 @@ class Fusion:
                  minimum_containment: float = .85, max_center_distance: float = .08,
                  max_relative_area: float = 25.0, ambiguity_margin: float = .05,
                  selective_crop_fallback: bool = False,
-                 crop_region: tuple[float, float, float, float] | None = None):
+                 crop_region: tuple[float, float, float, float] | None = None,
+                 suppress_unmatched_halos: bool = False):
         if (cadence < 1 or not 0 < association <= 1 or not 0 <= role_confirmation_confidence <= 1
                 or nms is not None and not 0 <= nms <= 1
                 or not 0 <= minimum_containment <= 1 or not 0 < max_center_distance <= 1
@@ -89,6 +98,7 @@ class Fusion:
         self.ambiguity_margin = ambiguity_margin
         self.selective_crop_fallback = selective_crop_fallback
         self.crop_region = crop_region
+        self.suppress_unmatched_halos = suppress_unmatched_halos
         self.evidence: list[AssociationEvidence] = []
         self.raw_teacher_candidates: list[Prediction] = []
         self.stale_people: list[Prediction] = []
@@ -192,6 +202,24 @@ class Fusion:
         matches = maximum_weight_one_to_one(matrix)
         assignments = {ti:(pi,matrix[ti][pi]) for ti,pi in matches.items()}
         assigned_people = set(matches.values())
+        suppressed_halos: set[int] = set()
+        if self.suppress_unmatched_halos and person_observed and assignments:
+            for ti, teacher in enumerate(teachers):
+                if ti in assignments:
+                    continue
+                for other_ti, (other_pi, _) in assignments.items():
+                    if other_ti == ti:
+                        continue
+                    pbox = people[other_pi].box
+                    if max(_containment(teacher.box, pbox), _containment(pbox, teacher.box)) >= 0.80 and not any(
+                        pj != other_pi and max(
+                            _containment(teacher.box, people[pj].box),
+                            _containment(people[pj].box, teacher.box),
+                        ) >= 0.50
+                        for pj in range(len(people))
+                    ):
+                        suppressed_halos.add(ti)
+                        break
         unmatched_people = []
         self.evidence = []
         for person in self.stale_people:
@@ -201,6 +229,8 @@ class Fusion:
             self.evidence.append(AssociationEvidence(frame.identifier, frame.timestamp,
                                    "coordinate_mismatch", None, person, None, len(teachers)))
         for ti, teacher in enumerate(teachers):
+            if ti in suppressed_halos:
+                continue
             match = None
             score = None
             ambiguous = ti in ambiguous_teachers

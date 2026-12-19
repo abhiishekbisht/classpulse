@@ -79,3 +79,11 @@ The screenshot’s Day25 session used an older Hybrid G worker with persistent t
   - 15-minute single-camera (`900.02 s`): `4,364` observations (`4.843 FPS`), `60.39 ms` median inference, `338.7 MB` peak RSS, `0` preview drops, `report_ready: true`.
   - 2-minute 2-camera (`120.02 s`): `578` + `581` observations (`4.73` / `4.81 FPS`), `404.2 MB` peak RSS, `0` drops, `report_ready: true` on both cameras.
 - **Verification:** `300 passed, 10 subtests passed` (`pytest -q`, `50.22s`), `0` Pyright errors/warnings across `139` files, Chrome E2E across `1440x900` and `390x844` passed with `0` overflow and `0` page errors.
+
+## Phase V4 Field Accuracy Evaluation & Rejection Gate — 2026-12-19
+
+- See [V4_FIELD_ACCURACY_EVALUATION.md](V4_FIELD_ACCURACY_EVALUATION.md) and [V4_VIDEO_BENCHMARK.md](V4_VIDEO_BENCHMARK.md).
+- Inventoried `92` video files (`45` distinct authorized originals) and `87` human-verified frames (`59` MIT B2 + `28` Mass DOE; `393` pending).
+- **V3 default (retained):** `TP=52, FP=2` (`96.30%` precision, `80.00%` strict recall; `MIT B2` `100.0%` precision / `88.10%` recall / `+0.200 s` arrival error).
+- **`v4_exp2` (`suppress_unmatched_halos=True`):** Rejected as default due to `+1 FP` regression on `Mass DOE` (`88.24% → 83.33%` precision, `0` extra TP); kept opt-in (`default=False`) with 4 unit tests in `tests/test_v4_halo_suppression.py`.
+- **Verification:** `0` Pyright errors/warnings across `141` files; full `pytest` `303 passed, 10 subtests passed` (+ transient RTSP smoke test `1 passed` on rerun). Project is **not** declared production-ready until field accuracy targets and remaining annotations are completed.

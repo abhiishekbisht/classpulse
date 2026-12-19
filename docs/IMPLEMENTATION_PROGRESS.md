@@ -320,3 +320,12 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
   - 15-minute single-camera RTSP endurance (`900.02 s`): `4,364` observations (`4.843 FPS`), `60.39 ms` median inference, `338.7 MB` peak RSS, `report_ready: true`.
   - 2-minute 2-camera RTSP endurance (`120.02 s`): `578` + `581` observations (`4.73` / `4.81 FPS`), `404.2 MB` peak RSS, `report_ready: true` on both cameras.
   - Pyright: `0` errors, `0` warnings across `139` files; `node --check`, `compileall`, `git diff --check` passed; full `pytest`: **`300 passed, 2 warnings, 10 subtests passed in 50.22s`**.
+
+## Phase V4 — Field Accuracy, Halo Diagnosis & Acceptance Gate from `2e35d5c` — 2026-12-19
+
+- **Inventory & Annotations ([V4_VIDEO_BENCHMARK.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/V4_VIDEO_BENCHMARK.md)):** `92` video files (`45` distinct authorized originals), `87` human-verified frames (`59` MIT B2 + `28` Mass DOE), `393` pending human review.
+- **Root-Cause Diagnosis & Controlled Experiments ([V4_FIELD_ACCURACY_EVALUATION.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/V4_FIELD_ACCURACY_EVALUATION.md), [v4_field_eval.py](file:///Users/datalynx/Downloads/classpulse_starter/scripts/v4_field_eval.py)):**
+  - Found unmatched E02 wide halo (`MIT B2`) and inner torso (`Nw4R3HwwiUY`) duplicate boxes (`person_conf=0`) triggering phantom tracks and `physical_correspondence_unverified`.
+  - Added opt-in `suppress_unmatched_halos: bool = False` in [fusion.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/fusion.py) with 4 safety/suppression tests in [test_v4_halo_suppression.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_v4_halo_suppression.py).
+  - `v4_exp2` improved `MIT B2` (`TP 37→40, FP 0, F1 93.67%→97.56%`) and `HyDTdzEc6mA` (`unknown -27.53 s`), **but added `+1 FP` on `Mass DOE` (`prec 88.24%→83.33%`)** → **rejected as default** (`default=False`).
+- **Verification:** Pyright `0` errors / `0` warnings across `141` files; targeted report/safety suite `43 passed in 3.11s`; full `pytest` `303 passed, 10 subtests passed` with transient RTSP smoke `1 passed in 9.13s` on rerun.

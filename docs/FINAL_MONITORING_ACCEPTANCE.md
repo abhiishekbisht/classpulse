@@ -57,3 +57,10 @@
 - **Static Checks:** `node --check classpulse/static/js/*.js`, `python -m compileall -q classpulse tests scripts ml`, `git diff --check` all passed.
 - **Full `pytest` (isolated PostgreSQL + MediaMTX/FFmpeg RTSP):** **`300 passed, 2 warnings, 10 subtests passed in 50.22s`**.
 - **Remaining Limitations:** Real-world teacher-role field accuracy remains unverified without human-reviewed ground truth; host swap remains high (`~7.23 / 8.19 GiB` host-wide) on the 8 GB M2, constraining concurrent multi-camera MPS runs.
+
+## 7. Phase V4 Field Accuracy Gate & Halo-Suppression Experiment (`2e35d5c`+)
+
+- See [V4_FIELD_ACCURACY_EVALUATION.md](V4_FIELD_ACCURACY_EVALUATION.md) and [V4_VIDEO_BENCHMARK.md](V4_VIDEO_BENCHMARK.md).
+- Audited `87` human-verified frames (`59` MIT B2 + `28` Mass DOE; `393` pending). On frozen V3 (`suppress_unmatched_halos=False`): combined `TP=52, FP=2, unk_pos=13, unk_neg=20` (**`96.30%` precision**, **`80.00%` strict recall**, `MIT B2` confirmed arrival error **`+0.200 s`**).
+- Symmetric unmatched halo/torso suppression (`suppress_unmatched_halos=True`, opt-in in `classpulse/fusion.py`) eliminated `3/3` halo misses on `MIT B2` (`TP 37→40, FP 0`) and reduced `HyDTdzEc6mA` unknown `-27.53 s`, **but introduced `+1 FP` (`prec 88.24%→83.33%`) on the `28` verified Mass DOE frames**, so it was **rejected as default** (`default=False`).
+- **Regression suite:** Pyright `0` errors / `0` warnings across `141` files; full `pytest`: `303 passed, 10 subtests passed` with `test_scheduled_rtsp_monitor_real_stream_smoke` passing on immediate rerun (`1 passed in 9.13s`). Not declared production-ready.
