@@ -62,4 +62,6 @@ The CPU and MPS runs of the same short clip agreed on all canonical state totals
 
 The production code validates a configured HTTPS origin for uploads and browser WebSockets, requires recent authentication for temporary-file deletion, and refuses unisolated restore targets. The default inference cap is one. The production process, databases, historical exports, sources, and model weights were preserved.
 
+The follow-up Chrome check used authenticated requests with the session's CSRF token. It rejected invalid stream input, connected and disconnected from a live loopback RTSP source, and verified the missing-evidence state. Dynamic browser reconnection and rendering a matched evidence frame remain open.
+
 See the [release gates](RELEASE_ACCEPTANCE_CHECKLIST.md), [same-clip benchmarks](PERFORMANCE_BENCHMARK.md), [live capacity results](MULTI_CAMERA_CAPACITY.md), and [recovery procedures](DISASTER_RECOVERY.md). Persistent logs and isolated browser/PDF evidence are under `private-data/audits/stabilization/`.

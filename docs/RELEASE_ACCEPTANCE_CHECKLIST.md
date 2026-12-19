@@ -14,7 +14,7 @@
 | Backup and isolated restore | PASS | Real PostgreSQL backup and atomic restore, with six pre- and post-restore table row counts compared. |
 | Evidence protection | PASS | Authenticated paths, validated hashes, session linkage, and missing or invalid artifact regressions. |
 | Storage safeguards | PASS | Reserve, retention preview and apply fixtures, recent auth, active-session protection, and restore target guard. |
-| Browser acceptance | PARTIAL | Chrome verified seven running pages and the policy dialog at four widths, including sign-in redirect, local time display, Urbanist, no root overflow, and PDF download. Browser display of real reconnection and positive matched evidence during live monitoring remains open. |
+| Browser acceptance | PARTIAL | Chrome verified seven running pages and the policy dialog at four widths, including sign-in redirect, local time display, Urbanist, no root overflow, and PDF download. A separate loopback check verified input validation, camera connect and disconnect, and the missing-evidence state. Browser display of live reconnection and matched captured evidence remains open. |
 | Sustainable development capacity | BLOCKED | One-camera run hit the swap-growth limit. Two-camera escalation awaits a stable single-camera run. |
 | Actual endurance duration documented | PASS | 211.13 wall seconds of the 900-second target. |
 | 15-minute endurance | FAIL | The resource guard stopped the attempted run. |
