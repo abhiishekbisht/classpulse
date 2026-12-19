@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from ..auth import AuthContext, require_recent_auth, require_super_admin
 from ..data_management import (
     cleanup_temp_files,
+    clear_all_analysis_data,
     create_backup,
     execute_factory_reset,
     execute_selective_reset,
@@ -83,6 +84,17 @@ def post_factory_reset(body: FactoryResetRequest, auth: AuthContext = Depends(re
     require_recent_auth(auth)
     try:
         return execute_factory_reset(body.confirmation, actor_id=auth.user.admin_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/storage/clear-analysis-data")
+def post_clear_analysis_data(body: FactoryResetRequest, auth: AuthContext = Depends(require_super_admin)):
+    require_recent_auth(auth)
+    try:
+        return clear_all_analysis_data(body.confirmation, actor_id=auth.user.admin_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:

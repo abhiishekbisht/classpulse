@@ -13,7 +13,7 @@ function fmtBytes(b) {
 async function reqJson(url, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   if (opts.method && opts.method !== "GET") {
-    const csrf = await api.csrfToken();
+    const csrf = await api.ensureCsrf();
     headers["X-CSRF-Token"] = csrf;
   }
   const r = await fetch(url, { credentials: "same-origin", ...opts, headers });
@@ -72,15 +72,18 @@ async function loadAll() {
 
     const c = st.counts || {};
     const s = st.storage || {};
+    const h = st.host_resources || {};
     const kpis = [
       ["PostgreSQL Size", fmtBytes(st.database_size_bytes)],
-      ["Disk Free", `${fmtBytes(st.disk_free_bytes)} / ${fmtBytes(st.disk_total_bytes)}`],
-      ["Observations", String(c.observations ?? 0)],
-      ["Sessions", `${c.sessions ?? 0} (${c.running_sessions ?? 0} running)`],
-      ["Recordings", `${fmtBytes(s.recordings_bytes)} (${s.recordings_files ?? 0} files)`],
+      ["Reclaimable Operational", fmtBytes(s.reclaimable_operational_bytes)],
+      ["Uploaded Recordings", `${fmtBytes(s.recordings_bytes)} (${s.recordings_files ?? 0} files)`],
       ["Outputs & Reports", `${fmtBytes(s.outputs_bytes)} (${s.outputs_files ?? 0} files)`],
-      ["Temp Files", `${fmtBytes(s.temp_bytes)} (${s.temp_files ?? 0} files)`],
-      ["Last Backup", st.last_backup ? formatDateTime(st.last_backup.created_at) : "None"],
+      ["External Datasets", `${fmtBytes(s.external_testing_bytes)} (${s.external_testing_files ?? 0} files)`],
+      ["Sources / Processed", `${fmtBytes(s.sources_bytes)} / ${fmtBytes(s.processed_bytes)}`],
+      ["Observations / Sessions", `${c.observations ?? 0} / ${c.sessions ?? 0} (${c.running_sessions ?? 0} running)`],
+      ["Host Disk Free", `${fmtBytes(h.disk_free_bytes ?? st.disk_free_bytes)} / ${fmtBytes(h.disk_total_bytes ?? st.disk_total_bytes)}`],
+      ["Host RAM Available", `${fmtBytes(h.ram_available_bytes)} / ${fmtBytes(h.ram_total_bytes)}`],
+      ["Host Swap Used", fmtBytes(h.swap_used_bytes)],
     ];
     document.getElementById("cp-st-kpis").innerHTML = kpis
       .map(
@@ -209,10 +212,34 @@ async function boot() {
           body: JSON.stringify({ scopes }),
         })
       );
-      showToast(`Selective reset completed: ${JSON.stringify(res.deleted_rows)}`, "success");
+      showToast(`Selective reset completed: ${res.deleted_files || 0} files (${fmtBytes(res.reclaimed_bytes)}) reclaimed.`, "success");
       await loadAll();
     } catch (err) {
       if (err.message !== "Cancelled.") showToast(err.message || "Selective reset failed.", "error");
+    }
+  });
+
+  document.getElementById("cp-st-clear-all")?.addEventListener("click", async () => {
+    try {
+      const phrase = await promptDialog({
+        title: "Clear All Analysis Data",
+        message: "Deletes uploaded recordings, outputs, reports, evidence, sessions, and observations while preserving admin accounts, classrooms, timetables, models, and external datasets. Type CLEAR ALL ANALYSIS DATA to confirm.",
+        label: "Confirmation Phrase",
+        placeholder: "CLEAR ALL ANALYSIS DATA",
+        confirmText: "Clear Now",
+      });
+      if (!phrase) return;
+      const res = await withReauth(() =>
+        reqJson("/api/admin/storage/clear-analysis-data", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmation: phrase }),
+        })
+      );
+      showToast(`Cleared ${res.deleted_files || 0} files (${fmtBytes(res.reclaimed_bytes)}).`, "success");
+      await loadAll();
+    } catch (err) {
+      if (err.message !== "Cancelled.") showToast(err.message || "Clear all analysis data failed.", "error");
     }
   });
 

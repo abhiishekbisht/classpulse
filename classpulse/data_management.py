@@ -33,6 +33,42 @@ _RESET_LOCK = threading.Lock()
 ALLOWED_SCOPES = {"observations", "completed_sessions", "reports", "recordings", "temp_files"}
 
 
+def _safe_delete_children(target_dir: Path, allowed_root: Path) -> tuple[int, int, list[str]]:
+    """Safely delete files/subdirs inside target_dir without following symlinks or escaping allowed_root."""
+    base = target_dir.resolve()
+    root_res = allowed_root.resolve()
+    if not base.exists() or not base.is_relative_to(root_res):
+        return 0, 0, []
+    removed = 0
+    reclaimed = 0
+    failed: list[str] = []
+    # Delete files first, deepest first, never following symlinks
+    entries = sorted(base.rglob("*"), key=lambda p: len(p.parts), reverse=True)
+    for item in entries:
+        try:
+            if item.is_symlink():
+                item.unlink(missing_ok=True)
+                removed += 1
+                continue
+            resolved = item.resolve()
+            if not resolved.is_relative_to(base):
+                failed.append(str(item))
+                continue
+            if item.is_file():
+                sz = item.stat().st_size
+                item.unlink()
+                removed += 1
+                reclaimed += sz
+            elif item.is_dir():
+                try:
+                    item.rmdir()
+                except OSError:
+                    pass
+        except OSError:
+            failed.append(str(item))
+    return removed, reclaimed, failed
+
+
 def _dir_stats(path: Path) -> tuple[int, int]:
     if not path.exists():
         return 0, 0
@@ -92,10 +128,24 @@ def storage_overview(root: Path = ROOT) -> dict[str, Any]:
         ]
 
     du = shutil.disk_usage(root)
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        sw = psutil.swap_memory()
+        ram_total = int(vm.total)
+        ram_avail = int(vm.available)
+        swap_used = int(sw.used)
+    except Exception:
+        ram_total = ram_avail = swap_used = 0
     rec_bytes, rec_files = _dir_stats(root / "private-data" / "recordings")
     out_bytes, out_files = _dir_stats(root / "private-data" / "outputs")
     tmp_bytes, tmp_files = _dir_stats(root / "private-data" / "runtime" / "tmp")
     bkp_bytes, bkp_files = _dir_stats(_backups_dir(root))
+    ext_bytes, ext_files = _dir_stats(root / "private-data" / "external-testing")
+    src_bytes, src_files = _dir_stats(root / "private-data" / "sources")
+    proc_bytes, proc_files = _dir_stats(root / "private-data" / "processed")
+    audit_bytes, audit_files = _dir_stats(root / "private-data" / "audits")
+    models_bytes, models_files = _dir_stats(root / "artifacts" / "models")
     warnings = []
     if du.free < 2 * 1024 * 1024 * 1024:
         warnings.append("Available disk space is below 2 GiB.")
@@ -104,6 +154,14 @@ def storage_overview(root: Path = ROOT) -> dict[str, Any]:
         "database_size_bytes": db_size,
         "disk_free_bytes": du.free,
         "disk_total_bytes": du.total,
+        "host_resources": {
+            "disk_total_bytes": du.total,
+            "disk_used_bytes": du.used,
+            "disk_free_bytes": du.free,
+            "ram_total_bytes": ram_total,
+            "ram_available_bytes": ram_avail,
+            "swap_used_bytes": swap_used,
+        },
         "counts": {
             "observations": obs_count,
             "sessions": sess_count,
@@ -121,6 +179,17 @@ def storage_overview(root: Path = ROOT) -> dict[str, Any]:
             "temp_files": tmp_files,
             "backups_bytes": bkp_bytes,
             "backups_files": bkp_files,
+            "external_testing_bytes": ext_bytes,
+            "external_testing_files": ext_files,
+            "sources_bytes": src_bytes,
+            "sources_files": src_files,
+            "processed_bytes": proc_bytes,
+            "processed_files": proc_files,
+            "audits_bytes": audit_bytes,
+            "audits_files": audit_files,
+            "models_bytes": models_bytes,
+            "models_files": models_files,
+            "reclaimable_operational_bytes": rec_bytes + out_bytes + tmp_bytes,
         },
         "tables": tables,
         "last_backup": backups[0] if backups else None,
@@ -305,7 +374,7 @@ def execute_selective_reset(scopes: list[str], *, actor_id: str | None = None, r
                 deleted_rows["analysis_sessions"] = (
                     db.connection().execute(delete(AnalysisSession).where(AnalysisSession.lifecycle_status != "RUNNING")).rowcount
                 )
-            if "recordings" in selected and "completed_sessions" in selected:
+            if "recordings" in selected:
                 deleted_rows["recordings"] = db.connection().execute(delete(Recording)).rowcount
             db.add(
                 SecurityAuditLog(
@@ -315,11 +384,45 @@ def execute_selective_reset(scopes: list[str], *, actor_id: str | None = None, r
                     detail_json={"scopes": sorted(selected), "deleted_rows": deleted_rows},
                 )
             )
+        deleted_files = 0
+        reclaimed_bytes = 0
+        failed_paths: list[str] = []
         if "temp_files" in selected:
-            cleanup_temp_files(root, dry_run=False)
-        return {"status": "completed", "deleted_rows": deleted_rows, "preserved": prev["preserved"]}
+            r_cnt, r_bytes, r_fail = _safe_delete_children(root / "private-data" / "runtime" / "tmp", root / "private-data")
+            deleted_files += r_cnt
+            reclaimed_bytes += r_bytes
+            failed_paths.extend(r_fail)
+        if "reports" in selected or "completed_sessions" in selected:
+            r_cnt, r_bytes, r_fail = _safe_delete_children(root / "private-data" / "outputs", root / "private-data")
+            deleted_files += r_cnt
+            reclaimed_bytes += r_bytes
+            failed_paths.extend(r_fail)
+        if "recordings" in selected:
+            r_cnt, r_bytes, r_fail = _safe_delete_children(root / "private-data" / "recordings" / "uploads", root / "private-data")
+            deleted_files += r_cnt
+            reclaimed_bytes += r_bytes
+            failed_paths.extend(r_fail)
+        return {
+            "status": "partial" if failed_paths else "completed",
+            "deleted_rows": deleted_rows,
+            "deleted_files": deleted_files,
+            "reclaimed_bytes": reclaimed_bytes,
+            "failed_paths": failed_paths,
+            "preserved": prev["preserved"],
+        }
     finally:
         _RESET_LOCK.release()
+
+
+def clear_all_analysis_data(confirmation: str, *, actor_id: str | None = None, root: Path = ROOT) -> dict[str, Any]:
+    """Delete operational analysis data (uploads, outputs, reports, sessions) while preserving config & models."""
+    if confirmation != "CLEAR ALL ANALYSIS DATA":
+        raise ValueError("Confirmation phrase must match 'CLEAR ALL ANALYSIS DATA'.")
+    return execute_selective_reset(
+        ["temp_files", "observations", "reports", "completed_sessions", "recordings"],
+        actor_id=actor_id,
+        root=root,
+    )
 
 
 def execute_factory_reset(confirmation: str, *, actor_id: str | None = None, root: Path = ROOT) -> dict[str, Any]:

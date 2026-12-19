@@ -278,3 +278,20 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
   - Playwright Chrome verified `/studio` and `/api/health` (`hybrid_g3`, `allow_track_recovery=True`, `0` page errors, `0` HTTP 5xx).
   - Full `pytest` with MediaMTX + FFmpeg RTSP: **`289 passed, 10 subtests passed, 0 failed`** (`41.27s`).
   - Remaining gates: 15-minute / multi-camera endurance capacity and independent field accuracy (unverified without human-reviewed labels).
+
+## Operational Storage Reset, Data Management Repair & 35.9-Min Benchmark from `55b1bb6` — 2026-12-19
+
+- **Data & Storage Management Root Causes & Fixes ([data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/data_management.py), [api/data_management.py](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/api/data_management.py), [admin_storage.html](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/templates/admin_storage.html), [admin_storage.js](file:///Users/datalynx/Downloads/classpulse_starter/classpulse/static/js/admin_storage.js)):**
+  - Fixed `api.csrfToken()` → `api.ensureCsrf()` in `admin_storage.js` (previously broke all mutating admin storage buttons client-side).
+  - Fixed `execute_selective_reset()` to delete actual filesystem files in `private-data/runtime/tmp`, `private-data/outputs`, and `private-data/recordings/uploads` with strict symlink/path-containment checks (`_safe_delete_children()`), and fixed `recordings` row deletion independence.
+  - Added `clear_all_analysis_data()` (`POST /api/admin/storage/clear-analysis-data`) and separate **ClassPulse Storage** vs **Host Resources** (`RAM`, `Swap`, `Disk`) metrics.
+- **Authorized One-Time Operational Cleanup ([STORAGE_CLEANUP_AND_REPORT_VALIDATION.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/STORAGE_CLEANUP_AND_REPORT_VALIDATION.md)):**
+  - Marked 3 stale orphaned `RUNNING` sessions from Dec 14/18 as `FAILED`.
+  - Deleted `99,069` observations, `330` sessions, `511` outputs, `4` lecture events, `19` recordings, and **`3,115` files** (`4,625,629,982` bytes = **`4.31 GiB`** reclaimed, `0` failures). Disk free increased **`14.62 GiB` → `18.92 GiB`**. Preserved admin accounts, classrooms, timetables, audit logs, models, external datasets, sources, and audits.
+- **5 FPS vs 10 FPS Temporal Isolation & 35.9-Min Classroom Benchmark ([LONG_DURATION_CLASSROOM_BENCHMARK.md](file:///Users/datalynx/Downloads/classpulse_starter/docs/LONG_DURATION_CLASSROOM_BENCHMARK.md)):**
+  - Experiment A (common cached `Day25` 100s slice, `1x` vs `2x` upsampling): identical `84.28s` present / `3.80s` inferred / `12.01s` unknown, proving the `121.72s` fresh-inference gap comes from detection/tracking variability across intermediate crowd frames, not temporal state-machine frame-rate bias.
+  - Fresh `Nw4R3HwwiUY.mp4` (`35.9 min`, `10,760` samples, `5 FPS`, Hybrid G3): `404.91s` wall (`5.32x` real-time), **`413.6 MB` peak RSS**, `-261.5 MB` swap delta, `850.05s` present + `207.01s` inferred (`1,057.06s` supported), `1,097.06s` unknown.
+- **Verification:**
+  - Playwright Chrome (`/admin/storage` across `1440x900`, `1280x800`, `768x1024`, `390x844`): `ADMIN_STORAGE_PLAYWRIGHT_OK`, `Running=0`, `401` unauthorized, `0` errors, `0` HTTP 5xx.
+  - Combined `09:00–09:55` report fixture ([test_storage_and_combined_reports.py](file:///Users/datalynx/Downloads/classpulse_starter/tests/test_storage_and_combined_reports.py)): `LATE_START` (`480s`), `ENDED_EARLY_DID_NOT_RETURN` (`2,100s` presence, `1,200s` absence, `300s` temp absence, `420s` final early departure, `63.64%`).
+  - Pyright: `0` errors, `0` warnings across `136` files; `node --check`, `compileall`, `git diff --check` passed; full `pytest` with MediaMTX + FFmpeg RTSP: **`292 passed, 10 subtests passed, 0 failed`** (`52.45s`).
