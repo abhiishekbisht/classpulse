@@ -128,3 +128,27 @@ def test_live_gap_and_outage_have_distinct_accounting():
     assert totals["no_data"] == pytest.approx(.4)
     assert snapshot["departures"] == []
     assert len(snapshot["revisions"]) == 1
+
+
+@pytest.mark.parametrize("gap,compatible", [(3., True), (3., False), (3.2, True), (15., True), (15.2, True)])
+def test_experimental_three_second_gap_requires_compatible_return(gap, compatible):
+    from dataclasses import replace
+
+    profile = replace(CONFIG, track_presence_short_gap_seconds=3.)
+    tracker = TrackManager(config=TrackingConfig(allow_track_recovery=True, occlusion_tolerance_seconds=3.))
+    primary = PrimaryTeacherAssociation()
+    original = tracker.update([detection(0., .9)], timestamp=0.)[0]
+    primary.acquire(original.track_id, 0.)
+    primary.evaluate_current(original, 0., profile, direct_threshold=THRESHOLD)
+    for index in range(1, round(gap * 5)):
+        stamp = index / 5
+        tracker.update([], timestamp=stamp)
+        primary.miss(stamp, 3., gap_eligible=True)
+        assert primary.status in {"occluded", "uncertain"}
+    box = BOX if compatible else (430., 40., 480., 145.)
+    returned = tracker.update([detection(gap, .9, box)], timestamp=gap)[0]
+    state, _ = primary.evaluate_current(returned, gap, profile, direct_threshold=THRESHOLD)
+    if gap == 3. and compatible:
+        assert state == State.PRESENT and primary.recovered_gap_at == .2
+    else:
+        assert state == State.UNKNOWN and primary.recovered_gap_at is None

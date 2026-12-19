@@ -351,3 +351,9 @@ Phase 15. Start with `Session._process.flush_detections` and its callers. Replac
 
 - Both new `01.mp4` jobs stopped at the same 831.23-second decoder boundary. Studio now rejects an identical retry after two terminal failures at that boundary and shows the saved decoder message in Notifications.
 - FFmpeg remuxed an explicitly truncated, separate 830.095933-second excerpt and decoded it successfully with fatal-error checking. The excerpt is `private-data/audits/submission/01-readable-prefix.mp4`. The corrupt original and all saved analysis rows remain intact. A complete original-duration analysis still requires an intact source.
+
+### Fixed CCTV precision gate from `e985c1f`
+
+- Preserved the descendant retry fix and all production tracking, reporting and halo defaults. No production candidate was promoted. Day25 and Mar31 have zero reviewed frames and unreviewed temporal intervals. The 87 reviewed MIT B2 and Mass DOE stills cannot validate identity across the proposed gaps or establish an earlier arrival timestamp.
+- Frozen baseline behavior passed 34 targeted tests. The expanded track-aware suite passed 12 tests. A test-only 3-second window bridged a compatible return, rejected incompatible geometry despite numeric ID reuse, and left longer gaps through and beyond 15 seconds unknown without departure evidence. No independently measured accuracy difference is available.
+- Exact next step. With verified temporal CCTV examples spanning disappearance, return and arrival, compare the 3-second policy against the frozen baseline for additional false confirmations before changing the production 0.9-second gap or arrival rules.
